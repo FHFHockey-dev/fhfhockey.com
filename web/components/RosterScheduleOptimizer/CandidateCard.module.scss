@@ -71,6 +71,7 @@
 .action.action { min-height: v.$control-height-xs; padding-block: v.$space-xxs; padding-inline: v.$space-sm; background: v.$primary-color; color: s.$on-accent; font-weight: s.$weight-bold; }
 .actions { display: flex; flex: none; gap: v.$space-xs; }
 .tryAction.tryAction { min-height: v.$control-height-xs; padding-block: v.$space-xxs; padding-inline: v.$space-sm; }
+.chosen { align-self: center; padding: 1px v.$space-sm; border-radius: s.$radius-small; background: v.$primary-color-opaque; color: v.$color-white; font-size: 15px; }
 .tryAction.tryAction[aria-pressed="true"] { @include s.toggle-on; }
 .textButton.textButton { min-height: 28px; padding: 0 !important; background: transparent !important; border: 0 !important; color: s.$ink-muted; font-size: s.$text-xs; text-decoration: underline; }
 @media (max-width: 1100px) {

@@ -1,0 +1,10 @@
+@use "styles/vars" as v;
+@use "scale" as s;
+
+// Over the week: what is chosen, or that nothing is. 15 px.
+.chosen { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: v.$space-xs 12px; margin-bottom: v.$space-xs; padding: v.$space-xs 12px; border: v.$border-subtle; border-radius: s.$radius-small; color: s.$ink; font-size: 15px; line-height: 1.4; }
+.chosen[data-chosen] { border: 2px solid v.$primary-color; }
+.chosen p, .chosen ul { margin: 0; padding: 0; list-style: none; }
+.tag { padding: 1px v.$space-sm; border-radius: s.$radius-small; background: v.$primary-color-opaque; color: v.$color-white; font-weight: s.$weight-bold; }
+.chosen .back { min-height: 32px; margin-left: auto; padding: 2px 10px; border: 1px solid v.$draft-border; background: v.$draft-input; color: s.$ink; font-size: 15px; }
+@media (max-width: 1100px) { .chosen .back { min-height: v.$touch-target-min; } }

@@ -176,8 +176,8 @@ describe("the plan drawn on the week grid (TJ #322)", () => {
     expect(within(cells()).getAllByRole("button", { name: /Useful Pickup, .*Streaming spot: held/ }).map(cell => cell.getAttribute("aria-label")!.match(/2026-10-\d\d/)![0])).toEqual(expect.arrayContaining(["2026-10-21", "2026-10-24"]));
     // Thursday and Friday his only slot is taken, so the folded bench names him.
     expect(within(cells()).getAllByText(/^Pickup (sits|off)$/)).toHaveLength(2);
-    const last = [...within(cells()).getByRole("rowheader", { name: /then the running total/ }).closest("tr")!.querySelectorAll("td")].at(-1)!;
-    expect(last.textContent).toContain(`Running total ${within(plan()).getByRole("group", { name: "Plan against Hold" }).textContent!.match(/Net gain (\+\d+) AGP/)![1]} AGP`);
+    const last = [...within(cells()).getByRole("rowheader", { name: /then total so far/ }).closest("tr")!.querySelectorAll("td")].at(-1)!;
+    expect(last.textContent).toContain(`Total so far ${within(plan()).getByRole("group", { name: "Plan against Hold" }).textContent!.match(/Net gain (\+\d+) AGP/)![1]} AGP`);
   });
   it("moves the grid, its drop and its totals together when another plan is picked, and opens on the chosen plan after a reload", async () => {
     mount(CLASH); await plans("DROP Early Star"); option(/drop Weak Holder/);

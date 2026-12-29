@@ -38,6 +38,6 @@ export default function PlanDayCards({ dates, plan, players, games, pointsFor }:
       {rest.length > 0 && <ul className={styles.rest} aria-label="Rest of the lineup">{rest.map(row => { const info = rows(row.playerId, date);
         return <li key={row.playerId}><b>{info.slot}</b><span>{lastName(nameOf(row.playerId))} <small>{info.opponent}</small></span><strong data-tier={info.tier}>{info.points}</strong></li>; })}</ul>}
       {day.displaced.length > 0 && <p className={styles.open}>Without {day.displaced.map(row => nameOf(row.playerId)).join(", ")}, who would start if you hold</p>}
-      <footer>Running total <b>{startsNet(day.totalGames, day.totalStarts)}</b>{plan.pointsLeague && ` · ${signedPoints(day.totalPoints)} FPts${day.totalConditional && day.totalPoints !== null ? ` ${IF_MINIMUM_REACHED}` : ""}`}{partial(day.totalPoints, day.totalPartial, day.totalStarts)}</footer>
+      <footer>Total so far <b>{startsNet(day.totalGames, day.totalStarts)}</b>{plan.pointsLeague && ` · ${signedPoints(day.totalPoints)} FPts${day.totalConditional && day.totalPoints !== null ? ` ${IF_MINIMUM_REACHED}` : ""}`}{partial(day.totalPoints, day.totalPartial, day.totalStarts)}</footer>
     </li>; })}</ol>;
 }

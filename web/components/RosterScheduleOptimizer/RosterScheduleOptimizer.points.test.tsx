@@ -397,7 +397,7 @@ describe("RSO Best Fit player details", () => {
     const { fetcher } = await mount({ stats: { GOALS: 1, ASSISTS: 0 }, pickup: "open spot" });
     const browser = screen.getByRole("region", { name: "Candidate browser" }), before = JSON.stringify(savedIntent());
     const tabs = within(screen.getByRole("navigation", { name: "Workspace views" })), tab = () => tabs.getAllByRole("button").find(button => button.getAttribute("aria-current"))!.textContent; fireEvent.click(tabs.getByRole("button", { name: "Candidates" }));
-    const tryIt = await within(browser).findByRole("button", { name: /^Preview this move: Useful pickup/ }), summary = screen.getByLabelText("Plan summary"), totals = summary.textContent;
+    const tryIt = await within(browser).findByRole("button", { name: /^Preview this move: Useful pickup/ }), summary = screen.getByLabelText("Plan summary"), totals = summary.textContent!, lvrp = [...summary.querySelectorAll("article")].find(row => row.textContent!.startsWith("LVRP"))!.textContent!;
     const stored = () => JSON.stringify(Object.entries(localStorage).sort());
     // The page may still be remembering the lineup it shows, preview or not: compare from the moment the storage is quiet.
     for (let last = "", quiet = 0; quiet < 5; last = stored()) { await new Promise(resolve => setTimeout(resolve, 50)); quiet = stored() === last ? quiet + 1 : 0; } const kept = stored(), calls = fetcher.mock.calls.length;
@@ -406,7 +406,7 @@ describe("RSO Best Fit player details", () => {
     await waitFor(() => expect(trial.textContent).toContain("What changes: +12.0 pts, +1 start, compared with making no moves.")); expect(within(trial).getByRole("status").textContent).toBe("Useful pickup in from Fri, Oct 23, nobody out. The other days are worked out again. Your plan hasn't changed.");
     expect(within(screen.getByRole("region", { name: "Week" })).getByRole("button", { name: /^Useful pickup, C, 2026-10-23/ })).toBeTruthy();
     // P5: the totals on top stay those of the plan, and say so. P6: nothing is stored and nobody is asked.
-    expect(summary.textContent).toBe(`Without this move${totals}`); expect(tryIt.getAttribute("aria-pressed")).toBe("true");
+    expect(summary.textContent).toBe(`Without this move${totals.replace(lvrp, "")}`); // the box and My Roster name the next drop expect(tryIt.getAttribute("aria-pressed")).toBe("true");
     await new Promise(resolve => setTimeout(resolve, 100)); expect(JSON.stringify(savedIntent())).toBe(before); expect(stored()).toBe(kept);
     expect([tab(), document.activeElement === trial]).toEqual(["Week", true]);
     fireEvent.click(within(trial).getByRole("button", { name: "Go back" })); expect(screen.queryByRole("region", { name: "Preview" })).toBeNull(); expect(tab()).toBe("Candidates"); expect(JSON.stringify(savedIntent())).toBe(before); expect(stored()).toBe(kept); expect(fetcher.mock.calls.length).toBe(calls); expect(summary.textContent).toBe(totals);
@@ -416,6 +416,15 @@ describe("RSO Best Fit player details", () => {
     await within(again).findByRole("button", { name: /^Choose this move/ }); expect(use().disabled).toBe(true); expect(within(again).getByText(/^Check your league/)).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: /^Confirm/ })[0]); await waitFor(() => expect(use().disabled).toBe(false)); fireEvent.click(use());
     await waitFor(() => expect(savedIntent().steps.map((step: { playerId: string }) => step.playerId)).toEqual(["9"])); expect(screen.queryByRole("region", { name: "Preview" })).toBeNull();
+  });
+  it("tells a chosen move from a suggested one, says that it is saved, and takes it back (TJ 2026-12-28)", async () => {
+    await mount({ stats: { GOALS: 2, ASSISTS: 0 }, ownership: 10, benchStats: { GOALS: 1, ASSISTS: 0 }, pickup: "full roster" });
+    const browser = screen.getByRole("region", { name: "Candidate browser" }), strip = () => screen.getByRole("region", { name: "Chosen moves" }).textContent!, none = "No moves chosen yet. Suggested moves aren't saved until you choose one."; await waitFor(() => expect(strip()).toBe(none));
+    fireEvent.click(await within(browser).findByRole("button", { name: /^Preview this move: Useful pickup in/ })); const box = await screen.findByRole("region", { name: "Preview" }); expect(screen.queryByRole("region", { name: "Chosen moves" })).toBeNull(); await within(box).findByRole("button", { name: /^Choose this move/ });
+    fireEvent.click(screen.getAllByRole("button", { name: /^Confirm/ })[0]); const choose = () => within(browser).getByRole("button", { name: /^Choose this move: Useful pickup in/ }) as HTMLButtonElement; await waitFor(() => expect(choose().disabled).toBe(false)); const out = choose().getAttribute("aria-label")!.match(/, (.*) out$/)![1]; fireEvent.click(choose());
+    await waitFor(() => expect(strip()).toBe(`CHOSEN, saved on this deviceAdd Useful pickup, drop ${out}, from Fri, Oct 23.Take it back`)); expect(savedIntent().steps).toHaveLength(1); await waitFor(() => expect(within(browser).getByText("Chosen")).toBeTruthy());
+    const drops = await screen.findByText(/^(Selected|Suggested) drop$/); expect(drops.closest("p")!.textContent).toContain(out); expect((await screen.findByText("Next drop after that")).closest("p")!.textContent).not.toContain(out);
+    fireEvent.click(screen.getByRole("button", { name: "Take it back" })); await waitFor(() => expect(strip()).toBe(none)); expect(savedIntent().steps).toEqual([]);
   });
   it("My Roster names the same next drop as the preview, and its own again afterwards (TJ 2026-12-28)", async () => {
     await mount({ stats: { GOALS: 2, ASSISTS: 0 }, ownership: 10, benchStats: { GOALS: 1, ASSISTS: 0 }, pickup: "full roster" });

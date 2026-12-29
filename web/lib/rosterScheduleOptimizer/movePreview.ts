@@ -1,7 +1,7 @@
 import { planningDay } from "./planningDates";
 import { nextDrop, type NextDrop } from "./nextDrop";
 import { evaluatePlan } from "./planning";
-import type { LeagueRules, PlanIntent, PlanningObjective, PlanningSnapshot, PlanStep } from "./planningTypes";
+import type { LeagueRules, PlanEvaluation, PlanIntent, PlanningObjective, PlanningSnapshot, PlanStep } from "./planningTypes";
 import { ruledOutGames } from "./ruledOut";
 
 /** What Preview knows beyond the move itself. */
@@ -28,8 +28,11 @@ export function addsLeftAfter(rules: Pick<LeagueRules, "acquisitionCost" | "peri
 }
 
 /** Who would be dropped next, once the previewed moves are made. It names somebody and nothing more: no step, no plan. */
-export function nextAfter(snapshot: PlanningSnapshot, intent: PlanIntent, objective: PlanningObjective, steps: PlanStep[], { weekPlan, chosen }: PreviewAsk, /** The league's own add periods. */ rules = snapshot.rules): NextDrop {
+export const nextAfter = (snapshot: PlanningSnapshot, intent: PlanIntent, objective: PlanningObjective, steps: PlanStep[], ask: PreviewAsk, /** The league's own add periods. */ rules = snapshot.rules): NextDrop =>
+  nextWithin(snapshot, intent, evaluatePlan(snapshot, intent, objective, steps, false), ask, rules);
+/** The same for a plan that is worked out already, such as the chosen moves. */
+export function nextWithin(snapshot: PlanningSnapshot, intent: PlanIntent, evaluation: PlanEvaluation, { weekPlan, chosen }: PreviewAsk, rules = snapshot.rules): NextDrop {
   const out = ruledOutGames(snapshot);
-  return nextDrop({ snapshot, intent, evaluation: evaluatePlan(snapshot, intent, objective, steps, false), weekPlan, chosen,
-    addsLeft: addsLeftAfter(rules, steps, snapshot.context.endDate), misses: (playerId, gameId) => out.has(`${playerId}:${gameId}`) });
+  return nextDrop({ snapshot, intent, evaluation, weekPlan, chosen,
+    addsLeft: addsLeftAfter(rules, evaluation.steps, snapshot.context.endDate), misses: (playerId, gameId) => out.has(`${playerId}:${gameId}`) });
 }

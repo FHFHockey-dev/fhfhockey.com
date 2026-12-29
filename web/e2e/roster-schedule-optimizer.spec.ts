@@ -2992,7 +2992,7 @@ test("the Plan grid names whose starts a partial net leaves out, on desktop and 
   const plan = await openPlanGrid(page, [["Riley Rock", "NJD", "C", true, [1, 3, 5], 4], ["Kai Storm", "UTA", "C", true, [2, 4], null], ["Hollis Hold", "BUF", "C", true, [], 0, true], ["Finley First", "TOR", "C", false, [0, 2, 6], 2]], { C: 1, BN: 2 }, 1);
   await expect(plan.getByText("Partial: leaves out starts with no projected points: Kai Storm.")).toBeVisible();
   await expect(plan.getByRole("group", { name: "Plan against Hold" }).locator("[data-net]")).toContainText("partial");
-  const nets = plan.getByRole("row", { name: /^Net against Hold/ }).getByRole("cell");
+  const nets = plan.getByRole("row", { name: /^Change that day/ }).getByRole("cell");
   await expect(nets.nth(1)).not.toContainText("*"); await expect(nets.nth(2)).toContainText("*"); await expect(nets.nth(2)).toHaveAttribute("title", /Kai Storm/);
   const move = plan.locator("[data-move]");
   await expect(move).toHaveAttribute("aria-label", /Streaming spot: add 1 of 1, add Finley First, drop Hollis Hold.*Finley First's projected points: 2\.0/);
@@ -3056,7 +3056,7 @@ test("the Plan grid keeps projected goalie starts apart from active games and na
     { "Pax Glover": () => .8, "Gale Guard": day => day === 3 ? null : .35 });
   await expect(plan.getByRole("group", { name: "Plan against Hold" }).locator("[data-net]")).toContainText("+3 AGP, +1.05 proj. G starts");
   await expect(plan.getByText("Partial: start chance not known for Gale Guard.")).toBeVisible();
-  const nets = plan.getByRole("row", { name: /^Net against Hold/ }).getByRole("cell");
+  const nets = plan.getByRole("row", { name: /^Change that day/ }).getByRole("cell");
   await expect(nets.nth(0)).toContainText("+.35G"); await expect(nets.nth(3)).toContainText("G?");
   // The partial mark at the end of the longest line is on screen, not cut.
   expect(await nets.nth(6).evaluate(cell => [...cell.querySelectorAll("b > span[aria-hidden]")].filter(mark => mark.textContent === "*").every(mark => mark.getBoundingClientRect().right <= cell.getBoundingClientRect().right))).toBe(true);

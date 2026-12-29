@@ -84,7 +84,7 @@ function reasonFor(plan: CandidatePlan, categories: boolean, drops: number, goal
 }
 
 export default function CandidateCard({ player, rank, plan, comparison, diagnostic, evaluationState = "completed", snapshot, categories, excluded,
-  select, add, selectPlan, tryPlan, trying = false, canSelectPlan, selectPlanReasonId, actionsExpired, manual, markAvailable, compare, calendar, upcomingGames, goalieBoost, players, injuredWeek, projection, pointsPartial = false, pointsWithout = null, emphasis = "points", goal = emphasis, weekPlan, focus = null, holdUnknown = false,
+  select, add, selectPlan, tryPlan, trying = false, chosen = false, canSelectPlan, selectPlanReasonId, actionsExpired, manual, markAvailable, compare, calendar, upcomingGames, goalieBoost, players, injuredWeek, projection, pointsPartial = false, pointsWithout = null, emphasis = "points", goal = emphasis, weekPlan, focus = null, holdUnknown = false,
   nameOf = id => (players ?? snapshot?.players)?.find(row => row.id === id)?.name ?? id }: {
   player: PlanningPlayer; rank: number | null; calendar?: CanonicalSchedule; upcomingGames?: number | null; plan?: CandidatePlan; comparison?: CandidateComparison;
   snapshot: PlanningSnapshot | null; categories: boolean; excluded: boolean;
@@ -94,7 +94,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   select: (id: string) => void; add: (player: PlanningPlayer) => void;
   selectPlan?: (steps: PlanStep[]) => void;
   /** Shows the swap in the week without choosing it (TJ #497); `canUse` is whether this card lets it be chosen. */
-  tryPlan?: (steps: PlanStep[], canUse: boolean) => void; trying?: boolean; canSelectPlan?: boolean; selectPlanReasonId?: string; actionsExpired?: boolean; manual: boolean; markAvailable: (player: PlanningPlayer) => void;
+  tryPlan?: (steps: PlanStep[], canUse: boolean) => void; trying?: boolean; /** This very move is among the chosen ones. */ chosen?: boolean; canSelectPlan?: boolean; selectPlanReasonId?: string; actionsExpired?: boolean; manual: boolean; markAvailable: (player: PlanningPlayer) => void;
   compare?: (id: string) => void; nameOf?: (id: string) => string; goalieBoost?: boolean;
   /** The list's sort (TJ 2026-12-06): its metric reads larger, Net AGP for starts, Net Pts (else projected FP) for points. */
   emphasis?: "points" | "games";
@@ -315,7 +315,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
         </div>
         {plan && (tryPlan || selectPlan) ? <div className={styles.actions}>{tryPlan ? <button type="button" className={styles.tryAction} disabled={actionsExpired} aria-pressed={trying}
           aria-label={moveName("Preview", [player.name], drops.map(nameOf))} onClick={() => tryPlan(plan.steps, Boolean(selectionAvailable))}>Preview</button> : null}
-        {selectPlan ? <button className={styles.action} disabled={!canSelectPlan || !selectionAvailable}
+        {chosen ? <strong className={styles.chosen}>Chosen</strong> : selectPlan ? <button className={styles.action} disabled={!canSelectPlan || !selectionAvailable}
           aria-describedby={!canSelectPlan ? selectPlanReasonId : lossReasonId ?? allowanceReasonId}
           aria-label={`${moveName("Choose", [player.name], drops.map(nameOf))}${focus ? `, for ${focusLabel}` : ""}`}
           onClick={() => selectPlan(plan.steps)}>{focus ? `Choose for ${focusLabel}` : "Choose"}</button> : null}</div> : null}

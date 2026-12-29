@@ -255,7 +255,7 @@ describe("a streaming move in the day's cell (TJ #355)", () => {
   });
   it("marks a day's net that leaves out an unprojected player's start, and names that player", () => {
     show(`${dates[0]}T11:00:00Z`, starts, {}, undefined, { ...held, partial: ["b"], totalPartial: ["b"] });
-    const row = screen.getByRole("rowheader", { name: /^Net against Hold/ }).closest("tr")!, text = "Partial: leaves out starts with no projected points: Nick Suzuki";
+    const row = screen.getByRole("rowheader", { name: /^Change that day/ }).closest("tr")!, text = "Partial: leaves out starts with no projected points: Nick Suzuki";
     expect(within(row).getAllByText("*")).toHaveLength(3); expect(row.querySelector("td")!.title).toBe(text); expect(row.textContent).toContain(text); cleanup();
     show(`${dates[0]}T11:00:00Z`, starts); expect(screen.queryByText("*")).toBeNull();
   });
