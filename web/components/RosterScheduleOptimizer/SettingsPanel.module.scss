@@ -1,0 +1,25 @@
+@use "styles/vars" as v;
+@use "scale" as s;
+
+// The settings over the page: at the right on a computer, the whole window on a phone. 16 px throughout.
+.panel { position: fixed; inset: 0 0 0 auto; width: min(480px, 100vw); max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; overflow-y: auto; overscroll-behavior: contain; border: 0; border-left: v.$border-control; background: v.$surface-1; color: s.$ink; font-size: s.$text-lg; line-height: 1.4; }
+.panel::backdrop { background: rgba(v.$color-neutral-950, 0.6); }
+.panel [hidden] { display: none; }
+// It stays in reach however far the list is scrolled, also above a phone's keyboard.
+.head { position: sticky; top: 0; z-index: 1; display: grid; gap: v.$space-sm; padding: v.$space-sm 12px; border-bottom: v.$border-subtle; background: v.$surface-1; }
+.title { display: flex; align-items: center; justify-content: space-between; gap: v.$space-sm; }
+.title h2 { margin: 0; font-size: s.$text-xl; }
+.title button { @include s.house-button; min-height: 40px; padding: v.$space-xs 14px; border-radius: s.$radius-small; font: inherit; font-weight: s.$weight-bold; cursor: pointer; }
+.head input { width: 100%; min-height: 40px; padding: v.$space-xs 10px; border: v.$border-control; border-radius: s.$radius-small; background: v.$color-neutral-950; color: s.$ink; font: inherit; }
+.group h3 { margin: 0; padding: 12px 12px v.$space-xs; color: s.$ink-strong; font-size: s.$text-lg; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 40px; padding: v.$space-xs 12px; border: 0; border-top: v.$border-subtle; background: none; color: s.$ink; font: inherit; text-align: left; cursor: pointer; }
+.row:hover { background: v.$button-tint; }
+.row[aria-expanded="true"] { background: v.$primary-color-opaque; color: v.$color-white; font-weight: s.$weight-bold; }
+.value { min-width: 0; overflow: hidden; color: s.$ink-muted; font-weight: s.$weight-regular; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.row[aria-expanded="true"] .value { color: v.$color-white; }
+.value[data-ask] { flex-shrink: 0; color: s.$warn; }
+.body { padding: 10px 12px 14px; background: v.$color-neutral-950; }
+.none { margin: 0; padding: 12px; }
+.panel button:focus-visible, .panel input:focus-visible { @include s.focus-ring(-2px); }
+
+@media (max-width: 1100px) { .panel { width: 100vw; border-left: 0; } .row, .title button, .head input { min-height: 44px; } }
