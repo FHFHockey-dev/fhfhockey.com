@@ -15,19 +15,29 @@
 .head input { width: 100%; min-height: 40px; padding: v.$space-xs 10px; border: v.$border-control; border-radius: s.$radius-small; background: v.$color-neutral-950; color: s.$ink; font: inherit; }
 .head input::placeholder { color: s.$ink-muted; opacity: 1; }
 .group h3 { margin: 0; padding: 12px 12px v.$space-xs; color: s.$ink-strong; font-size: s.$text-lg; }
-.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 40px; padding: v.$space-xs 12px; border: 0; border-top: v.$border-subtle; background: none; color: s.$ink; font: inherit; text-align: left; cursor: pointer; }
-.row:hover { background: v.$button-tint; }
-.row[aria-expanded="true"] { background: v.$primary-color-opaque; color: v.$color-white; font-weight: s.$weight-bold; }
-.row > span:first-child { flex: 0 0 auto; max-width: 60%; }
+.panel .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 40px; padding: v.$space-xs 12px; border: 0; border-top: v.$border-subtle; background: none; color: s.$ink; font: inherit; text-align: left; cursor: pointer; }
+.panel .row:hover { background: v.$button-tint; }
+.panel .row[aria-expanded="true"] { background: v.$primary-color-opaque; color: v.$color-white; font-weight: s.$weight-bold; }
+.panel .row > span:first-child { flex: 0 0 auto; max-width: 60%; }
 // A long value wraps; nothing is cut off.
 .value { min-width: 0; color: s.$ink-muted; font-weight: s.$weight-regular; text-align: right; overflow-wrap: anywhere; }
-.row[aria-expanded="true"] .value { color: v.$color-white; }
+.panel .row[aria-expanded="true"] .value { color: v.$color-white; }
 .value[data-ask] { flex-shrink: 0; color: s.$warn; }
 .body { padding: 10px 12px 14px; background: v.$color-neutral-950; }
 // Also keeps a phone from zooming in on a field.
 .body input, .body select, .body textarea, .body button { font: inherit; }
+// The fields come from many places; in here they share one size and one shape: the name at the left, the field beside it.
+.panel .body :is(label, p, li, small, legend, h3, summary, strong, span, input, select, button) { font-size: s.$text-lg; line-height: 1.4; letter-spacing: 0; text-transform: none; }
+.panel .body :is(p, ul, h3) { margin: v.$space-xs 0; }
+.panel .body ul { padding: 0; list-style: none; }
+.panel .body :is(fieldset, div) { display: grid; grid-template-columns: minmax(0, 1fr); gap: v.$space-sm; min-width: 0; max-width: none; margin: 0; padding: 0; border: 0; background: none; }
+.panel .body [hidden] { display: none; }
+.panel .body label { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: v.$space-xs 12px; max-width: none; color: s.$ink; }
+.panel .body label :is(input, select) { flex: 0 1 190px; width: 190px; max-width: 100%; min-height: 36px; }
+.panel .body button { justify-self: start; min-height: 36px; padding: v.$space-xs 12px; white-space: normal; }
+@media (max-width: 1100px) { .panel .body :is(button, input, select) { min-height: 44px; } }
 .none { margin: 0; padding: 12px; }
 .panel button:focus-visible, .panel input:focus-visible { @include s.focus-ring(-2px); }
 
-@media (max-width: 1100px) { .row, .title button, .head input { min-height: 44px; } }
+@media (max-width: 1100px) { .panel .row, .panel .title button, .panel .head input { min-height: 44px; } }
 @media (max-width: 767px) { .panel { width: 100vw; border-left: 0; } }

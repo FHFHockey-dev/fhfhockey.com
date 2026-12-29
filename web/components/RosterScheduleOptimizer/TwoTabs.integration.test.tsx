@@ -15,6 +15,7 @@ import { ANONYMOUS_WORKSPACE_KEY, contextStorageKey, defaultWorkspace, readWorks
 import { parkedPlan, parkPlan } from "lib/rosterScheduleOptimizer/newerPlan";
 import { currentRsoUsePolicy } from "lib/player-forecasts/rsoUsePolicy";
 import type { PlanningWorkspace } from "lib/rosterScheduleOptimizer/planningTypes";
+import { closeSettings, openSetting } from "./openSetting.fixture";
 
 // A manual one-week plan, Dec 14 to 20. "The other tab" writes storage as a second page would; jsdom has no second page.
 const players = [["1", "Kept Center", "NJD"], ["2", "Other Center", "LAK"]].map(([id, name, team], index) => ({ id, nhlId: index + 1, nhlTeamId: index + 1, rosterRevision: `r${id}`, name, teamAbbreviation: team,
@@ -148,7 +149,7 @@ describe("one plan open in two tabs", () => {
     await start(); await otherTab(20); for (const name of ["Keep mine", "Load newer"]) { screen.getByRole("button", { name }).focus(); await press(name); expect(document.activeElement).toBe(screen.getByRole("button", { name: "Undo" })); await otherTab(30 + name.length); }
   });
   it("doesn't carry an old plan into the next week over a newer one", async () => {
-    await start(); await press(/^Planner setup/); vi.setSystemTime(new Date("2026-12-21T17:00:00Z")); await otherTab(20, { event: false }); await press("Current week"); expect(notice()).not.toBeNull(); expect(inStorage().realized).toEqual({ GOALS: 20 });
+    await start(); openSetting("Week and dates"); vi.setSystemTime(new Date("2026-12-21T17:00:00Z")); await otherTab(20, { event: false }); await press("Current week"); expect(notice()).not.toBeNull(); expect(inStorage().realized).toEqual({ GOALS: 20 });
     await press("Load newer"); await press("Current week"); expect(readWorkspace(localStorage, { ...plan.context, startDate: "2026-12-21", endDate: "2026-12-27" })).not.toBeNull(); expect(inStorage().realized).toEqual({ GOALS: 20 });
   });
   it("waits for a drag to end before showing", async () => {
@@ -209,7 +210,7 @@ describe("two different copies of one plan in this browser (TJ #556)", () => {
     apart(); const before = everything(); await again("2026-12-21T17:00:00Z"); expect(notice()).not.toBeNull(); expect(everything()).toBe(before);
     await press("Keep this one"); await press("Undo"); expect(inStorage().realized).toEqual({ GOALS: 9 }); expect(lastOpened().realized).toEqual({ GOALS: 9 }); expect((screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement).disabled).toBe(true);
     apart(); await again("2026-12-21T17:00:00Z"); await press("Load the other"); expect(inStorage().realized).toEqual({ GOALS: 9 }); expect(lastOpened().realized).toEqual({ GOALS: 9 }); await press("Undo"); expect(inStorage().realized).toEqual({ GOALS: 12 });
-    await press(/^Planner setup/); await press("Current week"); expect(lastOpened().context.startDate).toBe("2026-12-21"); expect(inStorage().realized).toEqual({ GOALS: 12 });
+    openSetting("Week and dates"); await press("Current week"); expect(lastOpened().context.startDate).toBe("2026-12-21"); expect(inStorage().realized).toEqual({ GOALS: 12 });
   });
   it("on an old week with the same scores it moves on, keeps both copies, and asks when that week is opened again", async () => {
     apart(saved => ({ ...saved, intent: { ...saved.intent, protectedPlayerIds: ["2"] } })); await again("2026-12-21T17:00:00Z"); expect(notice()).toBeNull(); expect(lastOpened().context.startDate).toBe("2026-12-21");
@@ -258,7 +259,7 @@ describe("two different copies of one plan in this browser (TJ #556)", () => {
     await settle(); await settle(); expect(reads).toBe(1); expect(notice()).not.toBeNull();
     const asSaved = (GOALS: number) => { for (const stored of [inStorage("owner"), lastOpened("owner")]) { expect(stored.roster).toEqual(plan.roster); expect(stored.manualPlayers).toEqual(plan.manualPlayers); expect(stored.rules).toEqual(plan.rules); expect(stored.context).toEqual(plan.context); expect(stored.intent.protectedPlayerIds).toEqual(plan.intent.protectedPlayerIds); expect(stored.realized).toEqual({ GOALS }); } };
     const [picked, back] = choice === "Keep this one" ? [12, 9] : [9, 12];
-    await press(choice); expect(notice()).toBeNull(); asSaved(picked); await press(/^Planner setup/); await press("Refresh provider"); await settle(); expect(reads).toBe(2); asSaved(picked);
+    await press(choice); expect(notice()).toBeNull(); asSaved(picked); openSetting("League and team"); await press("Refresh provider"); await settle(); expect(reads).toBe(2); asSaved(picked);
     await press("Undo"); asSaved(back); expect(undoOff()).toBe(true);
   });
   it("Keep this one after a Yahoo week ended keeps an edit made while it was live, with that week's own roster", async () => {
@@ -268,7 +269,7 @@ describe("two different copies of one plan in this browser (TJ #556)", () => {
       return { ok: true, status: 200, json: async () => ({ success: true, snapshot: { id: `yahoo:${reads}`, context: { ...plan.context, asOf: new Date().toISOString() }, players: players.map(player => ({ ...player })), games: [], forecasts: [], roster: reads === 1 ? plan.roster : [{ playerId: "2", position: "active" }],
         rules: plan.rules, lockedAssignments: [], realized: {}, opponent: null, evidence: {} }, capabilities: { roster: true, availability: true, limitations: [] } }) } as Response; }));
     await settle(); await settle(); await edit(); const mine = tick().checked; vi.setSystemTime(new Date("2026-12-21T17:00:00Z")); act(() => { document.dispatchEvent(new Event("visibilitychange")); }); await settle();
-    await press(/^Planner setup/); await press("Refresh provider"); await settle(); expect(reads).toBeGreaterThan(1); await press("Keep this one"); expect(ticked(inStorage("owner"))).toBe(mine); expect(inStorage("owner").roster).toEqual(plan.roster);
+    openSetting("League and team"); await press("Refresh provider"); await settle(); expect(reads).toBeGreaterThan(1); await press("Keep this one"); expect(ticked(inStorage("owner"))).toBe(mine); expect(inStorage("owner").roster).toEqual(plan.roster);
   });
   for (const choice of ["Keep this one", "Load the other"]) it(`${choice} after a Yahoo week ended never loses a score typed while it was live`, async () => {
     auth.user = { id: "owner" }; plan = save(saved => { saved.context.provider = "yahoo"; }, "owner"); plan = readWorkspace(localStorage, undefined, "owner")!; localStorage.setItem(workspaceStorageKey("owner"), JSON.stringify({ ...plan, realized: { GOALS: 12 } }));
@@ -277,7 +278,7 @@ describe("two different copies of one plan in this browser (TJ #556)", () => {
       return { ok: true, status: 200, json: async () => ({ success: true, snapshot: { id: `yahoo:${reads}`, context: { ...plan.context, asOf: new Date().toISOString() }, players: players.map(player => ({ ...player })), games: [], forecasts: [], roster: reads === 1 ? plan.roster : [{ playerId: "2", position: "active" }],
         rules: plan.rules, lockedAssignments: [], realized: {}, opponent: null, evidence: {} }, capabilities: { roster: true, availability: true, limitations: [] } }) } as Response; }));
     await settle(); await settle(); const total = screen.getByLabelText("Your totals so far GOALS total"); fireEvent.change(total, { target: { value: "15" } }); fireEvent.blur(total); await settle(); expect(notice()).not.toBeNull();
-    vi.setSystemTime(new Date("2026-12-21T17:00:00Z")); act(() => { document.dispatchEvent(new Event("visibilitychange")); }); await settle(); await press(/^Planner setup/); await press("Refresh provider"); await settle(); expect(reads).toBeGreaterThan(1);
+    vi.setSystemTime(new Date("2026-12-21T17:00:00Z")); act(() => { document.dispatchEvent(new Event("visibilitychange")); }); await settle(); openSetting("League and team"); await press("Refresh provider"); await settle(); expect(reads).toBeGreaterThan(1);
     await press(choice); if (choice === "Load the other") { expect(inStorage("owner").realized).toEqual({ GOALS: 9 }); await press("Undo"); } expect(inStorage("owner").realized).toEqual({ GOALS: 15 }); expect(inStorage("owner").roster).toEqual(plan.roster);
   });
   for (const choice of ["Keep this one", "Load the other"]) it(`Undo of ${choice} once a Yahoo week ended keeps the roster refreshed while it was still live`, async () => {
@@ -286,7 +287,7 @@ describe("two different copies of one plan in this browser (TJ #556)", () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => { if (!url.endsWith("/provider")) return other(url, init); reads++;
       return { ok: true, status: 200, json: async () => ({ success: true, snapshot: { id: `yahoo:${reads}`, context: { ...plan.context, asOf: new Date().toISOString() }, players: players.map(player => ({ ...player })), games: [], forecasts: [], roster: reads === 1 ? plan.roster : [{ playerId: "2", position: "active" }],
         rules: plan.rules, lockedAssignments: [], realized: {}, opponent: null, evidence: {} }, capabilities: { roster: true, availability: true, limitations: [] } }) } as Response; }));
-    await settle(); await settle(); await press(choice); await press(/^Planner setup/); await press("Refresh provider"); await settle(); expect(inStorage("owner").roster).toEqual([{ playerId: "2", position: "active" }]);
+    await settle(); await settle(); await press(choice); openSetting("League and team"); await press("Refresh provider"); await settle(); expect(inStorage("owner").roster).toEqual([{ playerId: "2", position: "active" }]);
     vi.setSystemTime(new Date("2026-12-21T17:00:00Z")); act(() => { document.dispatchEvent(new Event("visibilitychange")); }); await settle(); await press("Undo");
     expect(inStorage("owner").realized).toEqual({ GOALS: choice === "Keep this one" ? 9 : 12 }); expect(inStorage("owner").roster).toEqual([{ playerId: "2", position: "active" }]);
   });
@@ -312,7 +313,7 @@ describe("two different copies of one plan in this browser (TJ #556)", () => {
   });
   it("a draft stored only as the last opened plan gets its own copy before the next week takes its place", async () => {
     plan = save(); const key = contextStorageKey(plan.context), draft = lastOpened(); for (const item of Object.keys(localStorage)) if (item !== ANONYMOUS_WORKSPACE_KEY) localStorage.removeItem(item);
-    await again(); expect(localStorage.getItem(key)).toBeNull(); act(() => { vi.setSystemTime(new Date("2026-12-21T17:00:00Z")); document.dispatchEvent(new Event("visibilitychange")); }); await settle(); await press(/^Planner setup/); await press("Current week");
+    await again(); expect(localStorage.getItem(key)).toBeNull(); act(() => { vi.setSystemTime(new Date("2026-12-21T17:00:00Z")); document.dispatchEvent(new Event("visibilitychange")); }); await settle(); openSetting("Week and dates"); await press("Current week");
     expect(lastOpened().context.startDate).toBe("2026-12-21"); expect(JSON.parse(localStorage.getItem(key)!)).toEqual(draft);
   });
   it("the same draft opened a week later keeps its week too", async () => {
@@ -449,7 +450,7 @@ describe("the four actions that store outside an ordinary save take the same loc
   const monday = async () => { vi.setSystemTime(new Date("2026-12-21T17:00:00Z")); act(() => { document.dispatchEvent(new Event("visibilitychange")); }); await settle(); };
   /** Opens the page, up to the button. `shown`: the dates on screen, `next`: the dates the action goes to, `stored`: goals found there after it. */
   const actions = {
-    "Current week": { shown: undefined, next: weekTwo, stored: undefined, principal: null, open: async () => { await start(); await press(/^Planner setup/); await monday(); }, button: "Current week" },
+    "Current week": { shown: undefined, next: weekTwo, stored: undefined, principal: null, open: async () => { await start(); openSetting("Week and dates"); await monday(); }, button: "Current week" },
     "This matchup continues": { shown: weekTwo, next: both, stored: 9, principal: null, open: async () => { plan = save(); open("2026-12-21T17:00:00Z"); await settle(); fireEvent.click(screen.getByRole("button", { name: "This matchup continues" })); }, button: "Bring it back" },
     "Open newer changes": { shown: undefined, next: both, stored: 33, principal: null, open: async () => { const first = save(); writeWorkspace(localStorage, twoWeeks(first)); plan = save(); open(NOON); await settle(); }, button: "Open newer changes (Dec 14–Dec 27)" },
     "Load an account save": { shown: undefined, next: both, stored: 33, principal: "owner", open: async () => { auth.user = { id: "owner" }; plan = save(undefined, "owner"); account = () => ({ data: null, other: { workspace: twoWeeks(plan), snapshot: null, version: 3, updatedAt: "2026-12-16T17:30:00Z" } }); open(NOON); await settle(); }, button: "Load newer" },
@@ -532,7 +533,7 @@ describe("a failed Yahoo refresh with Planner Setup folded (TJ #522)", () => {
     const again = screen.getByRole("button", { name: "Refresh provider" }); expect(message.contains(again)).toBe(true);
     again.focus(); fireEvent.click(again); expect(document.activeElement).toBe(screen.getByRole("group", { name: "Status messages" })); await settle(); expect(reads).toBe(2);
     // With Planner Setup open its own button is on screen, so there is still only one.
-    await press(/^Planner setup/); expect(message.contains(screen.getByRole("button", { name: "Refresh provider" }))).toBe(false); expect(message.textContent).toContain("Try Refresh provider again.");
+    openSetting("League and team"); expect(message.contains(screen.getByRole("button", { name: "Refresh provider" }))).toBe(false); expect(message.textContent).toContain("Try Refresh provider again.");
   });
   it("says until when the refresh is paused, offers no Refresh there meanwhile, and offers it again once the pause is over (TJ #542)", async () => {
     auth.user = { id: "owner" }; capabilities = ["rso_sync"]; plan = save(saved => { saved.context.provider = "yahoo"; }, "owner"); open(NOON);
@@ -544,8 +545,8 @@ describe("a failed Yahoo refresh with Planner Setup folded (TJ #522)", () => {
     const paused = () => { expect(message.textContent).toContain(until); expect(message.textContent).not.toContain("Try Refresh provider again"); expect(within(message).queryByRole("button")).toBeNull(); };
     paused(); expect(message.textContent).toContain("Yahoo asked us to slow down.");
     // Planner Setup's own button only brings up the same message while it lasts.
-    await press(/^Planner setup/); paused(); fireEvent.click(screen.getByRole("button", { name: "Refresh provider" })); await settle(); expect(reads).toBe(1); paused();
-    await press(/^Planner setup/); paused();
+    openSetting("League and team"); paused(); fireEvent.click(screen.getByRole("button", { name: "Refresh provider" })); await settle(); expect(reads).toBe(1); paused();
+    closeSettings(); paused();
     vi.setSystemTime(new Date(Date.parse(NOON) + 1000));
     const again = await waitFor(() => within(message).getByRole("button", { name: "Refresh provider" }), { timeout: 3000 }); expect(message.textContent).not.toContain("paused until");
     fireEvent.click(again); await settle(); expect(reads).toBe(2);
@@ -582,7 +583,7 @@ describe("a finished Yahoo week (TJ #497)", () => {
       return { ok: true, status: 200, json: async () => ({ success: true, snapshot: answer(reads.length), capabilities: { roster: true, availability: true, limitations: [] } }) } as Response; }));
     await settle(); await settle(); expect(reads).toHaveLength(1); expect(inStorage("owner").roster).toEqual([{ playerId: "2", position: "active" }]);
     vi.setSystemTime(new Date("2026-12-22T17:00:00Z")); await act(async () => { document.dispatchEvent(new Event("visibilitychange")); }); await settle();
-    const kept = JSON.stringify(inStorage("owner")); await press(/^Planner setup/); await press("Refresh provider"); await settle(); expect(reads).toHaveLength(2);
+    const kept = JSON.stringify(inStorage("owner")); openSetting("League and team"); await press("Refresh provider"); await settle(); expect(reads).toHaveLength(2);
     expect(JSON.stringify(inStorage("owner"))).toBe(kept); expect(screen.getByTitle("Goalie starts so far this week / league minimum").textContent).toMatch(/2/);
     // The provider supplies a connected league's results, so they can't be corrected by hand (TJ #508).
     const total = screen.getByLabelText("Your totals so far GOALS total") as HTMLInputElement, shown = total.value; expect(total.closest("[inert]")).not.toBeNull();

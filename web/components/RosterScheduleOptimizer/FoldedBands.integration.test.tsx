@@ -10,6 +10,7 @@ import RosterScheduleOptimizer from "./RosterScheduleOptimizer";
 import { contextStorageKey, defaultWorkspace, writeWorkspace } from "lib/rosterScheduleOptimizer/workspace";
 import { currentRsoUsePolicy } from "lib/player-forecasts/rsoUsePolicy";
 import type { PlanningWorkspace } from "lib/rosterScheduleOptimizer/planningTypes";
+import { closeSettings, openSetting } from "./openSetting.fixture";
 
 const TUESDAY = "2026-12-22T17:00:00Z";
 const players = [["1", "Kept Center", "NJD"], ["2", "Other Center", "LAK"]].map(([id, name, team], index) => ({ id, nhlId: index + 1, nhlTeamId: index + 1, rosterRevision: `r${id}`, name, teamAbbreviation: team,
@@ -42,43 +43,21 @@ const now = plan("2026-12-21", "2026-12-27", 2);
 // The page keeps its week in the address, so each test starts from a clean one.
 afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); vi.restoreAllMocks(); localStorage.clear(); sessionStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-describe("Planner Setup and the Top 5 rest as title-bar buttons on desktop (TJ #522)", () => {
-  const setup = () => screen.getByRole("button", { name: /^Planner setup/ }), topFive = () => screen.getByRole("button", { name: /^Top 5 team schedules/ });
+// The Planner Setup half of this file went with the tabs: the settings are a panel over the page now (TJ, December 28, 2026, layout A).
+describe("the Top 5 rests as a title-bar button on desktop (TJ #522), and Settings opens over the page", () => {
+  const settings = () => screen.getByRole("button", { name: /^Settings/ }), topFive = () => screen.getByRole("button", { name: /^Top 5 team schedules/ }), panel = () => screen.queryByRole("dialog", { name: "Settings" });
   const start = async () => { writeWorkspace(localStorage, now, [], null); await open(); };
-  it("starts with both folded; each opens on one click and stays open until it is folded", async () => {
-    await start();
-    expect(setup().getAttribute("aria-expanded")).toBe("false"); expect(topFive().getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(topFive()); expect(topFive().getAttribute("aria-expanded")).toBe("true"); expect(setup().getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(setup()); expect(document.getElementById("rso-setup-body")!.hidden).toBe(false);
-    const views = within(screen.getByRole("group", { name: "Schedule view" }));
-    for (const view of [/^Plan/, /position/i]) fireEvent.click(views.getByRole("button", { name: view }));
-    expect(setup().getAttribute("aria-expanded")).toBe("true"); expect(topFive().getAttribute("aria-expanded")).toBe("true");
-    fireEvent.click(topFive()); expect(topFive().getAttribute("aria-expanded")).toBe("false"); expect(setup().getAttribute("aria-expanded")).toBe("true");
-    fireEvent.click(setup()); expect(document.getElementById("rso-setup-body")!.hidden).toBe(true);
+  it("starts folded, opens on one click and stays open until it is folded, whatever else is opened", async () => {
+    await start(); expect(topFive().getAttribute("aria-expanded")).toBe("false"); expect(panel()).toBeNull();
+    fireEvent.click(topFive()); expect(topFive().getAttribute("aria-expanded")).toBe("true"); openSetting("Time zone"); expect(panel()).not.toBeNull(); closeSettings(); expect(panel()).toBeNull();
+    const views = within(screen.getByRole("group", { name: "Schedule view" })); for (const view of [/^Plan/, /position/i]) fireEvent.click(views.getByRole("button", { name: view }));
+    expect(topFive().getAttribute("aria-expanded")).toBe("true"); fireEvent.click(topFive()); expect(topFive().getAttribute("aria-expanded")).toBe("false");
   });
-  it("hands the keyboard focus from the button pressed to the one that takes its place, and only on those presses", async () => {
-    Element.prototype.scrollIntoView ??= vi.fn(); await start(); const focused = () => document.activeElement as HTMLElement;
-    for (const [button, panel] of [[setup, "rso-setup-body"], [topFive, "rso-team-schedules"]] as const) {
-      const folded = button(); folded.focus(); fireEvent.click(folded);
-      expect(focused()).toBe(button()); expect(focused()).not.toBe(folded); expect(focused().closest("section")!.contains(document.getElementById(panel))).toBe(true);
-      const open = focused(); fireEvent.click(open); expect(focused()).toBe(button()); expect(focused().closest("section")).toBeNull();
-    }
-    // A link into Planner Setup keeps its own target.
-    const link = screen.getAllByRole("button", { name: /^League settings/ })[0]; link.focus(); fireEvent.click(link); await settle();
-    expect(setup().getAttribute("aria-expanded")).toBe("true"); expect(focused()).not.toBe(setup());
+  it("hands the keyboard focus from the button pressed to the one that takes its place, and gives it back after the settings", async () => {
+    Element.prototype.scrollIntoView ??= vi.fn(); await start(); const focused = () => document.activeElement as HTMLElement, folded = topFive(); folded.focus(); fireEvent.click(folded);
+    expect(focused()).toBe(topFive()); expect(focused()).not.toBe(folded); expect(focused().closest("section")!.contains(document.getElementById("rso-team-schedules"))).toBe(true); fireEvent.click(focused()); expect(focused()).toBe(topFive()); expect(focused().closest("section")).toBeNull();
+    settings().focus(); openSetting("Time zone"); closeSettings(); expect(focused()).toBe(settings());
   });
-  it("folds Planner Setup when the window narrows past the desktop layout, as before", async () => {
-    await start(); fireEvent.click(setup()); expect(setup().getAttribute("aria-expanded")).toBe("true");
-    await act(async () => { Object.defineProperty(window, "innerWidth", { value: 820, configurable: true }); window.dispatchEvent(new Event("resize")); });
-    expect(setup().getAttribute("aria-expanded")).toBe("false");
-  });
-  it("keeps the mark on the folded button while something needs an answer", async () => {
-    await start();
-    expect(setup().getAttribute("aria-expanded")).toBe("false"); expect(setup().textContent).toMatch(/needs attention.*!/);
-  });
-  it("keeps one week control: in the title bar while Planner Setup is folded, in its Workspace tab while it is open", async () => {
-    await start(); const week = () => screen.getAllByRole("group", { name: "Matchup week" }), body = document.getElementById("rso-setup-body")!;
-    expect(week()).toHaveLength(1); expect(body.contains(week()[0])).toBe(false);
-    fireEvent.click(setup()); expect(week()).toHaveLength(1); expect(body.contains(week()[0])).toBe(true);
-  });
+  it("marks the button while something needs an answer, and the row that holds it", async () => { await start(); expect(settings().textContent).toMatch(/needs an answer.*!/); fireEvent.click(settings()); expect(within(panel()!).getAllByText("Needs an answer").length).toBeGreaterThan(0); });
+  it("keeps one week control, in the title bar, with the settings open or closed", async () => { await start(); const week = () => screen.getAllByRole("group", { name: "Matchup week" }); expect(week()).toHaveLength(1); openSetting("Week and dates"); expect(week()).toHaveLength(1); expect(panel()!.contains(week()[0])).toBe(false); });
 });

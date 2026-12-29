@@ -11,6 +11,7 @@ import { contextStorageKey, defaultWorkspace, workspaceStorageKey } from "lib/ro
 import { plansInOtherZones } from "lib/rosterScheduleOptimizer/newerPlan";
 import { currentRsoUsePolicy } from "lib/player-forecasts/rsoUsePolicy";
 import type { PlanningWorkspace } from "lib/rosterScheduleOptimizer/planningTypes";
+import { openSetting } from "./openSetting.fixture";
 
 // A plan is stored under its time zone. The league's own zone (Pacific) can become known only after the week has turned.
 const DEVICE = "America/New_York", LEAGUE = "America/Los_Angeles", SUNDAY = "2026-12-20T17:00:00Z", MONDAY = "2026-12-21T17:00:00Z";
@@ -54,7 +55,7 @@ async function open(instant: string, zone: string | null) {
     return json({ data: null });
   }));
   render(<RosterScheduleOptimizer />); await settle(); await settle();
-  fireEvent.click(document.querySelector<HTMLButtonElement>('button[aria-controls="rso-setup-body"][aria-expanded="false"]')!); await settle();
+  openSetting("Week and dates"); await settle();
 }
 const again = async (instant: string, zone: string | null) => { cleanup(); window.history.replaceState(null, "", "/"); await open(instant, zone); };
 const step = async (name: "Previous matchup week" | "Next matchup week" | "Current week") => { fireEvent.click(screen.getAllByRole("button", { name })[0]); await settle(); await settle(); };

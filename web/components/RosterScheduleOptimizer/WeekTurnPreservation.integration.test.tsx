@@ -12,6 +12,7 @@ import { leagueConfirmationsKey, writeLeagueConfirmations } from "lib/rosterSche
 import { parkPlan } from "lib/rosterScheduleOptimizer/newerPlan";
 import { currentRsoUsePolicy } from "lib/player-forecasts/rsoUsePolicy";
 import type { PlanningWorkspace } from "lib/rosterScheduleOptimizer/planningTypes";
+import { openSetting } from "./openSetting.fixture";
 
 /** TJ, Dec 27, 2026: "A failed save must leave the old plan and unsaved edits intact." Every way RSO turns a plan to this
  * week, for every kind of plan, with storage that fails in every way it can. Dec 14 to 20 is last week; today is Wed, Dec 23. */
@@ -86,7 +87,7 @@ const first = () => screen.getByRole("group", { name: "Status messages" }).query
 /** What a provider answers for these dates. */
 const answered = (kind: Provider, { startDate, endDate }: typeof last, change: object = {}) => { const base = plan(kind, { startDate, endDate }), asOf = "2026-12-23T16:59:00Z";
   return { id: "s", context: { ...base.context, asOf }, players, roster: base.roster, games: [], forecasts: [], rules: { ...base.rules, periods: [] }, lockedAssignments: [], realized: {}, opponent: null, evidence: { roster: { source: "synthetic", asOf, seasonId: 20262027, completeness: "complete", limitations: [] } }, ...change }; };
-const again = async () => { const setup = screen.queryAllByRole("button", { name: /^Planner setup/ })[0]; if (setup?.getAttribute("aria-expanded") === "false") fireEvent.click(setup); const button = screen.queryAllByRole("button", { name: "Refresh provider" })[0]; if (button) fireEvent.click(button); await settle(); };
+const again = async () => { if (screen.queryByRole("button", { name: /^Settings/ })) openSetting("League and team"); const button = screen.queryAllByRole("button", { name: "Refresh provider" })[0]; if (button) fireEvent.click(button); await settle(); };
 const FAULTS: Fault[] = ["full", "dropped", { partial: "last-opened" }, { partial: "undo" }, "blocked", "differs"];
 const each = (kinds: Provider[]) => kinds.flatMap(kind => FAULTS.map(fault => [kind, name(fault), fault] as const));
 
@@ -323,7 +324,7 @@ describe("Yahoo's own matchup dates arrive and are longer than this week", () =>
     const empty = (dates: typeof last) => plan("yahoo", dates, item => { item.intent.steps = []; });
     writeWorkspace(localStorage, empty(matchup), [], "owner"); writeWorkspace(localStorage, empty(last), [], "owner"); await open(TODAY); await access(); expect(shown()).toEqual(current);
   }
-  const refresh = async () => { provided = snapshot; const setup = screen.queryAllByRole("button", { name: /^Planner setup/ })[0]; if (setup?.getAttribute("aria-expanded") === "false") fireEvent.click(setup); fireEvent.click(screen.getAllByRole("button", { name: "Refresh provider" })[0]); await settle(); await settle(); };
+  const refresh = async () => { provided = snapshot; if (screen.queryByRole("button", { name: /^Settings/ })) openSetting("League and team"); fireEvent.click(screen.getAllByRole("button", { name: "Refresh provider" })[0]); await settle(); await settle(); };
   it("goes to the matchup's dates when nothing is unsaved", async () => { await waiting(); await refresh(); expect(shown()).toEqual(matchup); expect(warned("Dec 21–27")).toBeNull(); });
   it("goes to them without room too when only Yahoo's own inputs are new", async () => { await waiting(); fail("full"); await refresh(); expect(shown()).toEqual(matchup); });
   it("changed: stays, warns and keeps an edit that can't be stored", async () => {

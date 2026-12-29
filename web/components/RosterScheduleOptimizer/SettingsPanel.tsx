@@ -65,7 +65,7 @@ export default function SettingsPanel({ open, onClose, opener, rows, groups, sho
       {rows.filter(row => row.group === id).map(row => { const unfolded = shown === row.id || only === row.id, body = `${base}-${row.id}`; return <div key={row.id} hidden={!hits.includes(row)}>
         <button type="button" className={styles.row} data-setting={row.id} aria-expanded={unfolded} aria-controls={body} onClick={() => onShow(shown === row.id ? null : row.id)}>
           <span>{row.name}</span><span className={styles.value} data-ask={row.ask || undefined}>{row.ask ? "Needs an answer" : row.value}</span></button>
-        <div id={body} className={styles.body} hidden={!unfolded}>{row.body}</div>
+        <div id={body} className={styles.body} data-setting-body={row.id} hidden={!unfolded}>{row.body}</div>
       </div>; })}
     </section>)}
     {wanted && !hits.length && <p role="status" className={styles.none}>No setting found for “{query.trim()}”. Try another word, like “adds” or “goalie”.</p>}

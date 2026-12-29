@@ -97,12 +97,6 @@ async function mount(scenario: Scenario) {
   return { cell: within(cell), fetcher };
 }
 
-/** Opens a Planner Setup tab (layout brief, TJ 2026-12-19): below desktop widths the band header opens first. Lookup only. */
-function openSetupTab(name: string) {
-  const header = screen.queryByRole("button", { name: /^Planner setup/ });
-  if (header?.getAttribute("aria-expanded") === "false") fireEvent.click(header);
-  fireEvent.click(screen.getByRole("tab", { name: new RegExp(`^${name}`) }));
-}
 describe("RSO live grid points callback", () => {
   it("shows individual projections across the entire free-agent pool before comparing or selecting anyone", async () => {
     const { fetcher } = await mount({ stats: { GOALS: 1, ASSISTS: 0 }, freeAgents: true });
@@ -111,7 +105,7 @@ describe("RSO live grid points callback", () => {
     const top = await within(browser).findByRole("article", { name: "Free agent 24 compared acquisition" });
     expect(within(top).getByLabelText("Projected fantasy points for the range").textContent).toContain("72.0");
     expect(within(top).getByLabelText("Expected fantasy points: 72.0")).toBeTruthy();
-    openSetupTab("Filters"); fireEvent.change(screen.getByRole("searchbox", { name: "Find candidate" }), { target: { value: "Free agent 0" } });
+    fireEvent.click(screen.getByRole("button", { name: /Find & filter/ })); fireEvent.change(screen.getByRole("searchbox", { name: "Find candidate" }), { target: { value: "Free agent 0" } });
     const last = within(browser).getByRole("article", { name: "Free agent 0 compared acquisition" });
     expect(within(last).getByLabelText("Expected fantasy points: 0.0")).toBeTruthy();
     expect(fetcher.mock.calls.filter(([url]) => url.includes("/data?"))).toHaveLength(1);

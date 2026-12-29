@@ -9,6 +9,7 @@ import RosterScheduleOptimizer from "./RosterScheduleOptimizer";
 import { contextStorageKey, defaultWorkspace, writeWorkspace } from "lib/rosterScheduleOptimizer/workspace";
 import { currentRsoUsePolicy } from "lib/player-forecasts/rsoUsePolicy";
 import type { PlanningWorkspace } from "lib/rosterScheduleOptimizer/planningTypes";
+import { openSetting } from "./openSetting.fixture";
 
 // A finished week (P10 case E6): on Tuesday, Dec 22 the manager steps back to Dec 14 to 20.
 const TUESDAY = "2026-12-22T17:00:00Z";
@@ -37,7 +38,7 @@ async function open(instant = TUESDAY) {
       read: { nonce: (init?.headers as Record<string, string>)?.["X-RSO-Read-Nonce"], evaluatedAt: at } }) } as Response;
   }));
   render(<RosterScheduleOptimizer />); await settle();
-  fireEvent.click(screen.getByRole("button", { name: /^Planner setup/ })); // holds the week controls, folded on desktop (TJ #522)
+  openSetting("Week and dates"); // holds the dates and "Current week"
 }
 const last = plan("2026-12-14", "2026-12-20", 9), now = plan("2026-12-21", "2026-12-27", 2);
 const slot = (saved: PlanningWorkspace) => localStorage.getItem(contextStorageKey(saved.context, null));
