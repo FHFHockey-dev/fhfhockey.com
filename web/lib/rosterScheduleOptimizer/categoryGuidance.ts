@@ -2,6 +2,7 @@ import { compareCandidatePlans, type CandidateComparison, type CandidatePlan } f
 import { forecastAllows } from "./planning";
 import type { GameForecast, PlanEvaluation, PlanningSnapshot, ScoringCategory, StatLine } from "./planningTypes";
 import { providerListsOut } from "./retention";
+import { ruledOutGames } from "./ruledOut";
 import { netStarts, startChance, startCounts } from "./startCounts";
 
 /** Category guidance (TJ #344). It reads the planner's own category values and projections: no weights, no blended score
@@ -90,12 +91,12 @@ function remainingPool(snapshot: PlanningSnapshot): Pool {
   const owned = new Set(snapshot.roster.map(row => row.playerId));
   const games = snapshot.games.filter(game => game.status === "scheduled" && game.date >= startDate && game.date <= endDate
     && (!game.startsAt || Date.parse(game.startsAt) > Date.parse(asOf)));
-  const rosterGames: Pool["rosterGames"] = [], available: Pool["available"] = new Map();
+  const out = ruledOutGames(snapshot), rosterGames: Pool["rosterGames"] = [], available: Pool["available"] = new Map();
   for (const player of snapshot.players) {
     // Listed out by the provider: the planner never counts his games either.
     if (!owned.has(player.id) && player.availability === "rostered" || providerListsOut(player)) continue;
     for (const game of games) {
-      if (game.teamAbbreviation !== player.teamAbbreviation) continue;
+      if (game.teamAbbreviation !== player.teamAbbreviation || out.has(`${player.id}:${game.id}`)) continue;
       const forecast = forecasts.get(`${player.id}:${game.id}`) ?? null;
       if (owned.has(player.id)) rosterGames.push({ playerId: player.id, forecast, goalie: player.playerClass === "goalie" });
       // A goalie with a game and no projection has an unknown chance, not none.

@@ -12,6 +12,7 @@ import { IF_MINIMUM_REACHED, againstHold, type LineupGoal } from "lib/rosterSche
 import type { PlanIntent, PlanningPlayer, PlanningResult, PlanningSnapshot, PlanStep, ScoringCategory } from "lib/rosterScheduleOptimizer/planningTypes";
 import type { InjuredOutWeek, PlayerRangeProjection } from "lib/rosterScheduleOptimizer/planning";
 import { providerListsOut } from "lib/rosterScheduleOptimizer/retention";
+import { gamesMissed } from "lib/rosterScheduleOptimizer/ruledOut";
 import { planningDayEnd, planningDayStart } from "lib/rosterScheduleOptimizer/planningDates";
 import { weeklyLockNote } from "lib/rosterScheduleOptimizer/turnTimes";
 import styles from "./RosterScheduleOptimizer.module.scss";
@@ -228,10 +229,11 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
         const clocksKnown = teamGames.every(game => Number.isFinite(Date.parse(game.startTimeUTC ?? "")));
         const statesKnown = teamGames.every(game => typeof game.gameState === "string" && game.gameState.trim().length > 0);
         const upcomingGames = calendar?.complete && clocksKnown && statesKnown && teamKnown && Number.isFinite(discoveryAsOf)
-          ? teamGames.filter(game => Date.parse(game.startTimeUTC ?? "") > discoveryAsOf && !["LIVE", "CRIT", "OFF", "FINAL", "CNCL", "POST"].includes(game.gameState ?? "")).length : null;
+          ? teamGames.filter(game => Date.parse(game.startTimeUTC ?? "") > discoveryAsOf && !["LIVE", "CRIT", "OFF", "FINAL", "CNCL", "POST"].includes(game.gameState ?? "")).length
+            - (snapshot ? gamesMissed(snapshot, player).filter(({ game }) => game.status === "scheduled" && Date.parse(game.startsAt ?? "") > discoveryAsOf).length : 0) : null;
         return { player, projection: projections?.get(player.id), eligibilityKnown, availabilityKnown, comparison, plan, alternative, diagnostic: diagnostics.get(player.id), upcomingGames, activeGames: plan?.netAGP ?? null, points: plan?.netPoints ?? null, activePoints: plan?.netPoints ?? null, losing, ...(focused ? { focusUncertain: focusUnsure.has(player.id), focusUnknown: focusUnknown.has(player.id), focusRank: focusOrder.get(player.id) ?? null } : {}) };
       });
-  }, [players, rosterIds, projections, metrics, sort, goal, categories, focus, holdUnknown, calendar, discoveryAsOf]);
+  }, [players, rosterIds, projections, metrics, sort, goal, categories, focus, holdUnknown, calendar, discoveryAsOf, snapshot]);
   const teams = [...new Set(candidates.map(row => row.player.teamAbbreviation).filter((value): value is string => Boolean(value)))].sort();
   const positions = [...new Set(candidates.flatMap(row => normalizeEligibility(row.player.eligiblePositions).positions))].sort();
   const filtered = candidates.filter(({ player }) => (!team || player.teamAbbreviation === team)

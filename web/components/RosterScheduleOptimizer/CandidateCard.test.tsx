@@ -535,3 +535,15 @@ describe("what a swap card says", () => {
     expect((screen.getByRole("button", swap) as HTMLButtonElement).disabled).toBe(true);
   });
 });
+
+it("a free agent ruled out of a game carries the date, the reason and the advice to check (P5-12)", () => {
+  const workspace = defaultWorkspace(new Date("2026-10-13T12:00:00Z"));
+  const game = (id: string, date: string) => ({ id, date, startsAt: `${date}T23:00:00Z`, teamAbbreviation: "CAR", opponent: "OTT", home: true, status: "scheduled" as const });
+  const line = (gameId: string, appearanceProbability: number | null) => ({ playerId: "add", gameId, appearanceProbability, issuedAt: "2026-10-13T12:00:00Z", limitations: [], stats: {} });
+  const snapshot = (chance: number | null) => ({ ...workspace, context: { ...workspace.context, startDate: "2026-10-13", endDate: "2026-10-16" }, id: "range", players: [player], games: [game("1", "2026-10-14"), game("2", "2026-10-16")],
+    forecasts: [line("1", chance), line("2", null)], lockedAssignments: [], evidence: {}, opponent: null, realized: {} }) as never;
+  const view = render(<CandidateCard {...props} snapshot={snapshot(0)} />);
+  expect(screen.getByText("Ruled out Oct 14").getAttribute("title")).toMatch(/^Ruled out for this game, so he isn't counted\. Source: .* Check his status before adding\.$/);
+  view.rerender(<CandidateCard {...props} snapshot={snapshot(null)} />);
+  expect(screen.queryByText(/Ruled out/)).toBeNull();
+});

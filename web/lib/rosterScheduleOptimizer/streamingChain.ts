@@ -2,6 +2,7 @@ import { localDate, planningDay, planningDayEnd, planningDayStart, undatedGameCu
 import { canEligibilityOccupySlot, normalizeEligibility } from "./eligibility";
 import { expandActiveSlots } from "./slots";
 import { acquisitionEffectiveAt } from "./planningTimeline";
+import { ruledOutGames } from "./ruledOut";
 import { dropEligible, HIGH_DEMAND_OWNERSHIP_PCT, providerListsOut, reservedPlayerIds } from "./retention";
 import { byProvenStarts, goalieNet, netStarts, PLANNED_START_PROBABILITY, START_TOLERANCE, startChance, startScale, startWeight, type NetStarts } from "./startCounts";
 import { againstHold, comparablePointsDelta, gainIsConditional, goaliePointsOf, partialNet, ratioCategoriesWorse, totalsComplete } from "./pointsComparison";
@@ -197,6 +198,9 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   const open = (game: PlanningGame) => game.status === "scheduled" && (game.startsAt ? time(game.startsAt) >= time(asOf) : game.date > undatedCutoff);
   const gameOn = new Map<string, PlanningGame>();
   for (const game of snapshot.games) if (open(game)) gameOn.set(`${game.teamAbbreviation}:${game.date}`, game);
+  /** His own game that day: his team's, unless he is ruled out of it. */
+  const ruledOut = ruledOutGames(snapshot);
+  const gameFor = (player: PlanningPlayer, date: string) => { const game = gameOn.get(`${player.teamAbbreviation}:${date}`); return game && !ruledOut.has(`${player.id}:${game.id}`) ? game : undefined; };
   const elig = (player: PlanningPlayer): Elig => { const value = normalizeEligibility(player.eligiblePositions); return { ...value, key: value.positions.join(",") }; };
   const players = new Map(snapshot.players.map(player => [player.id, player]));
   const owned = new Set(snapshot.roster.map(entry => entry.playerId));
@@ -210,7 +214,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
     const flexible = snapshot.roster.flatMap(entry => {
       const player = players.get(entry.playerId);
       return player && !RESERVES.has(entry.position) && !held.has(player.id) && !providerListsOut(player)
-        && gameOn.has(`${player.teamAbbreviation}:${date}`) ? [player] : [];
+        && gameFor(player, date) ? [player] : [];
     });
     return { fixed: taken.size, slots: activeSlots.filter(slot => !taken.has(slot.id)).map(slot => slot.type as string), flexible };
   });
@@ -229,7 +233,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
     // Out per the provider: the evaluator never lines him up, so he must not take a proposal slot (TJ, 2026-11-16).
     && !providerListsOut(player)
     && !intent.excludedPlayerIds.includes(player.id) && !!player.teamAbbreviation && elig(player).valid
-    && elig(player).playerClass === player.playerClass && dates.some(date => gameOn.has(`${player.teamAbbreviation}:${date}`)));
+    && elig(player).playerClass === player.playerClass && dates.some(date => gameFor(player, date)));
   if (!pool.length) { plan.limitations.push("No available player has a remaining game to stream."); return plan; }
   const reserved = reservedPlayerIds(snapshot.roster);
   const drops = snapshot.roster.flatMap(entry => players.get(entry.playerId) ?? [])
@@ -266,7 +270,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   /** Per player: games he would start on each day, their projected points and the first-day claim for each window start. */
   const streamRows = (used: ReadonlySet<string>, gainsOf: (player: PlanningPlayer) => number[], likely = false) => pool.filter(player => !used.has(player.id)).map(player => {
     const gains = gainsOf(player);
-    const games = dates.map(date => gameOn.get(`${player.teamAbbreviation}:${date}`));
+    const games = dates.map(date => gameFor(player, date));
     const starts = games.map((game, day) => !!game && gains[day] > 0 && !(likely && player.playerClass === "goalie" && !likelyStart(chanceOf(player, game.id))));
     const points = games.map((game, day) => starts[day] ? inputs.points(player.id, game!.id) : 0);
     const scores = games.map((game, day) => starts[day] ? blended(player, game!.id) : 0);
@@ -563,7 +567,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
     // Between equal plans the search keeps the player listed first: free agents, then better form (blueprint B04), then id.
     const ordered = [...pool].sort((a, b) => Number(isWaiver(a)) - Number(isWaiver(b)) || byForm(recent(a), recent(b)) || (a.id < b.id ? -1 : 1));
     const players = ordered.flatMap((player): JointPlayer[] => {
-      const games = dates.map(date => gameOn.get(`${player.teamAbbreviation}:${date}`)), clears = isWaiver(player) ? time(player.waiverClearsAt!) : -Infinity;
+      const games = dates.map(date => gameFor(player, date)), clears = isWaiver(player) ? time(player.waiverClearsAt!) : -Infinity;
       const points = games.map(game => game ? blended(player, game.id) : null);
       // An unknown projection can't support a points plan (decision 49).
       if (pointsFirst && games.some((game, day) => game && points[day] === null)) return [];
@@ -574,7 +578,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
     });
     const search = createJointSearch({ pool: players, budget, expired: () => Date.now() >= deadline,
       days: days.map((day, index) => ({ slots: day.slots.map(slot => rankTypes.indexOf(slot)),
-        roster: day.flexible.map(player => { const game = gameOn.get(`${player.teamAbbreviation}:${dates[index]}`)!; return { id: player.id, types: typeBits(player), weight: weight(player, game.id, blended(player, game.id)) }; }) })) });
+        roster: day.flexible.map(player => { const game = gameFor(player, dates[index])!; return { id: player.id, types: typeBits(player), weight: weight(player, game.id, blended(player, game.id)) }; }) })) });
     const firsts: JointDrop[] = [...Array.from({ length: Math.min(2, openSpots) }, () => ({ id: null, from: 0 })), ...drops.map(player => {
       const until = lockedUntil(player), from = timing.findIndex(item => !!item && time(item.effectiveAt) >= until);
       return { id: player.id, from: from < 0 ? Infinity : from };

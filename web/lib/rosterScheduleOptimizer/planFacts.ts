@@ -2,6 +2,7 @@ import { planningDay, planningDayEnd, undatedGameCutoff } from "./planningDates"
 import { comparablePointsDelta, gainIsConditional, goaliePointsOf, partialNet, pointsDeltaOn } from "./pointsComparison";
 import { netStarts, startCounts, START_TOLERANCE, type NetStarts, type WithStartCounts } from "./startCounts";
 import { HIGH_DEMAND_OWNERSHIP_PCT, retentionCaution } from "./retention";
+import { ruledOutGames } from "./ruledOut";
 import type { PlanEvaluation, PlanningAssignment, PlanningGame, PlanningSnapshot, PlanStep } from "./planningTypes";
 
 /** One league date of a plan against holding the roster: skater active games, projected goalie starts and projected points gained, and who the plan added
@@ -48,7 +49,8 @@ export function planFacts(snapshot: PlanningSnapshot, baseline: PlanEvaluation, 
   const { asOf, timeZone, startDate, endDate } = snapshot.context, today = planningDay(asOf), undated = undatedGameCutoff(asOf, timeZone);
   const teams = new Map(snapshot.players.map(player => [player.id, player.teamAbbreviation]));
   const open = (game: PlanningGame) => game.status === "scheduled" && (game.startsAt ? time(game.startsAt) >= time(asOf) : game.date > undated);
-  const gamesOf = (playerId: string, from: string, until = "9999-12-31") => snapshot.games.filter(game => open(game) && game.teamAbbreviation === teams.get(playerId)
+  const out = ruledOutGames(snapshot);
+  const gamesOf = (playerId: string, from: string, until = "9999-12-31") => snapshot.games.filter(game => open(game) && game.teamAbbreviation === teams.get(playerId) && !out.has(`${playerId}:${game.id}`)
     && game.date >= startDate && game.date <= endDate && (game.startsAt ? time(game.startsAt) >= time(from) : game.date > planningDay(from))
     && (game.startsAt ? time(game.startsAt) < time(until) : game.date < planningDay(until)));
   const added = steps.filter(step => step.type === "add");

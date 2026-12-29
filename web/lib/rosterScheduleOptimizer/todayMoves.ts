@@ -10,6 +10,7 @@ import type { PlanEvaluation, PlanIntent, PlanStep, PlanningGame, PlanningPlayer
 import { againstHold, comparablePointsDelta, gainIsConditional, pointsDeltaOn, totalsComplete, type LineupGoal } from "./pointsComparison";
 import { recentPointsPerGame } from "./recentForm";
 import { dropEligible, providerListsOut, reservedPlayerIds } from "./retention";
+import { ruledOutGames } from "./ruledOut";
 import { expandActiveSlots } from "./slots";
 import { byProvenStarts, goalieNet, netStarts, rowStarts, startChance, startScale, startWeight, withStarts, type NetStarts, type WithStartCounts } from "./startCounts";
 
@@ -71,7 +72,8 @@ function rankDay(source: PlanningSnapshot, intent: PlanIntent, { hold, dropOrder
   const effective = (player: PlanningPlayer) => { const value = acquisitionEffectiveAt(source, player, at); return value && time(value) < lock ? value : null; };
   const teamGames = new Map<string, PlanningGame[]>();
   for (const game of open) teamGames.set(game.teamAbbreviation, [...teamGames.get(game.teamAbbreviation) ?? [], game]);
-  const gamesOf = (player: PlanningPlayer, from: string) => (teamGames.get(player.teamAbbreviation ?? "") ?? []).filter(game => game.startsAt ? time(game.startsAt) >= time(from) : game.date > planningDay(from));
+  const out = ruledOutGames(source);
+  const gamesOf = (player: PlanningPlayer, from: string) => (teamGames.get(player.teamAbbreviation ?? "") ?? []).filter(game => out.has(`${player.id}:${game.id}`) ? false : game.startsAt ? time(game.startsAt) >= time(from) : game.date > planningDay(from));
   const pool = source.players.flatMap(player => {
     const eligibility = normalizeEligibility(player.eligiblePositions);
     if (owned.has(player.id) || intent.excludedPlayerIds.includes(player.id) || player.eligibilityVerified !== true || !eligibility.valid || eligibility.playerClass !== player.playerClass
@@ -114,7 +116,7 @@ function rankDay(source: PlanningSnapshot, intent: PlanIntent, { hold, dropOrder
     const taken = hold.assignments.filter(row => row.date === date && row.locked), lockedIds = new Set([...taken.map(row => row.playerId), ...source.lockedAssignments.filter(row => row.date === date).map(row => row.playerId)]);
     const usedSlots = new Set([...taken.map(row => row.slotId), ...source.lockedAssignments.flatMap(row => row.date === date && row.slotId ? [row.slotId] : [])]);
     return { slots: activeSlots.filter(slot => !usedSlots.has(slot.id)).map(slot => types.indexOf(slot.type as string)),
-      roster: held.flatMap(row => { const player = players.get(row.playerId), game = player && open.find(item => item.date === date && item.teamAbbreviation === player.teamAbbreviation);
+      roster: held.flatMap(row => { const player = players.get(row.playerId), game = player && open.find(item => item.date === date && item.teamAbbreviation === player.teamAbbreviation && !out.has(`${player.id}:${item.id}`));
         return player && game && !lockedIds.has(player.id) && !providerListsOut(player) ? [{ id: player.id, types: bits(player), weight: weight(player.id, game) }] : []; }) };
   });
   const drops = rooms.map(room => room.drop), slateDates = dates.map(date => slate.some(game => game.date === date));

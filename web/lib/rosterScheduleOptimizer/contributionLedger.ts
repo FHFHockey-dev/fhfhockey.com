@@ -3,15 +3,18 @@ import { planningDay, undatedGameCutoff, zonedMidnight } from "./planningDates";
 import { playerAssignedPoints } from "./planning";
 import { buildTimeline } from "./planningTimeline";
 import { expandActiveSlots } from "./slots";
+import { ruledOutGames, ruledOutSource } from "./ruledOut";
 import { rowStarts } from "./startCounts";
 import type { BenchDecision, PlanEvaluation, PlanIntent, PlanningSnapshot } from "./planningTypes";
 
 export type ContributionDay = {
   date: string; gameId: string | null;
-  state: "active" | "bench" | "reserve" | "outside_roster" | "ineligible" | "elapsed" | "cancelled" | "no_game" | "unknown";
+  state: "active" | "bench" | "reserve" | "outside_roster" | "ineligible" | "elapsed" | "cancelled" | "no_game" | "ruled_out" | "unknown";
   slotId?: string;
   reason?: BenchDecision["reason"];
   competingPlayerIds: string[];
+  /** `ruled_out`: who says so. */
+  source?: string;
 };
 export type PlayerContribution = {
   playerId: string;
@@ -40,7 +43,7 @@ export function contributionLedger(snapshot: PlanningSnapshot | null, evaluation
   const games = [...new Map(snapshot.games.filter(game => dates.includes(game.date))
     .map(game => [`${game.id}:${game.teamAbbreviation}`, game])).values()];
   const slots = expandActiveSlots(snapshot.rules.rosterSlots).activeSlots;
-  const assignments = evaluation?.assignments ?? [];
+  const assignments = evaluation?.assignments ?? [], out = ruledOutGames(snapshot);
   const legal = evaluation?.legal === true;
   const timeline = evaluation ? buildTimeline(snapshot, intent, evaluation.steps) : null;
   const membersAtGame = new Map<string, ReturnType<NonNullable<typeof timeline>["at"]>>();
@@ -78,6 +81,9 @@ export function contributionLedger(snapshot: PlanningSnapshot | null, evaluation
         if (!upcoming) { day.state = "elapsed"; continue; }
         const member = membersAtGame.get(`${game.id}:${game.teamAbbreviation}`)?.get(playerId);
         if (timeline && !member) { day.state = "outside_roster"; continue; }
+        // Not one of his games: neither a start nor a bench game, and nothing about it is unknown.
+        const missed = out.get(`${playerId}:${game.id}`);
+        if (missed) { day.state = "ruled_out"; day.source = ruledOutSource(missed); continue; }
         gp++;
         if (!legal || !member || !player?.eligibilityVerified) continue;
         if (["IR", "IR+", "NA"].includes(member.position)) { day.state = "reserve"; continue; }

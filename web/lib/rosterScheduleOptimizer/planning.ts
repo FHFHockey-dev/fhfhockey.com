@@ -10,6 +10,7 @@ import { lineupLockProblem } from "./lineupLocks";
 import { acquisitionEffectiveAt, buildTimeline } from "./planningTimeline";
 import { deferBenchDecisions, explainBenchDecisions, reserveBenchEvaluation, type BenchEvaluationBudget } from "./benchDecisions";
 import { againstHold, comparablePointsDelta, gainIsConditional, partialNet, ratioCategoriesWorse, totalsComplete, type WithGoaliePoints } from "./pointsComparison";
+import { missedSummary, gamesMissed, ruledOutGames } from "./ruledOut";
 import { dropEligible, droppedOwnership, knownDropOrder, orderDropCandidates, providerListsOut, reservedPlayerIds, userMarkedDrop } from "./retention";
 import { byProvenStarts, compareStarts, countStarts, goalieChoicesFor, goalieRanks, netGamesOf, netStarts, PLANNED_START_PROBABILITY, START_MASS_TOLERANCE, START_TOLERANCE, settledStarts, startChance, startChances, startValue, withStarts, type NetStarts, type WithStartCounts } from "./startCounts";
 import { buildStreamingChains, chainFromPlan, type StreamingPlanWithAlternatives } from "./streamingChain";
@@ -302,7 +303,8 @@ export function injuredOutWeek(snapshot: PlanningSnapshot, playerId: string, rea
  * 0 is not his ability: no drop surface ranks or nominates him on it (Astra, 2026-11-23). An unknown team is not "no
  * games", and an unknown value stays unknown (`playerValueKnown`). */
 export function noGamesLeft(snapshot: PlanningSnapshot, player: PlanningPlayer): boolean {
-  return !!player.teamAbbreviation && !snapshot.games.some(game => game.teamAbbreviation === player.teamAbbreviation
+  const out = ruledOutGames(snapshot);
+  return !!player.teamAbbreviation && !snapshot.games.some(game => game.teamAbbreviation === player.teamAbbreviation && !out.has(`${player.id}:${game.id}`)
     && ["scheduled", "live"].includes(game.status) && game.date >= snapshot.context.startDate
     && game.date <= snapshot.context.endDate && eligibleGame(game, snapshot));
 }
@@ -428,12 +430,12 @@ export function candidateHorizonPoints(input: PlanningSnapshot): Map<string, num
   const snapshot = sanitizeForecastInputs(resolvePlanningContributions(sanitizeForecastInputs(input), { consumer: "rso", usePolicy: currentRsoUsePolicy() }));
   const applicability = statApplicability(snapshot);
   const forecasts = new Map(snapshot.forecasts.map(row => [`${row.playerId}:${row.gameId}`, row]));
-  const points = new Map<string, number | null>();
+  const points = new Map<string, number | null>(), out = ruledOutGames(snapshot);
   for (const player of snapshot.players) {
     const weights = Object.entries(snapshot.rules.scoring.weights).filter(([key, weight]) => weight !== 0 && applies(key, player.playerClass, applicability));
     // Out per the provider: his games are no lineup option, so they never rank him for Best Fit (TJ, 2026-11-16).
     if (providerListsOut(player)) { points.set(player.id, null); continue; }
-    const games = snapshot.games.filter(game => game.teamAbbreviation === player.teamAbbreviation && game.status === "scheduled"
+    const games = snapshot.games.filter(game => game.teamAbbreviation === player.teamAbbreviation && game.status === "scheduled" && !out.has(`${player.id}:${game.id}`)
       && game.date >= snapshot.context.startDate && game.date <= snapshot.context.endDate && eligibleGame(game, snapshot));
     let value = 0;
     const eligibility = normalizeEligibility(player.eligiblePositions);
@@ -988,6 +990,7 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
   const today = planningDay(snapshot.context.asOf);
   const slotLocked = (playerId: string, date: string) => snapshot.lockedAssignments.some(lock => lock.date === date && lock.playerId === playerId && lock.slotId !== null);
   const startedPlays: Play[] = [], startedRows: PlanningAssignment[] = [];
+  const ruledOut = ruledOutGames(snapshot), absent = new Set<string>();
   const slateGames = lockProblem || snapshot.rules.lineupMode !== "daily" ? [] : snapshot.games.filter(game => ["scheduled", "live", "final"].includes(game.status)
     && game.date >= snapshot.context.startDate && game.date <= snapshot.context.endDate && slateDay(game) === today);
   for (const slateDate of new Set(slateGames.map(game => game.date))) {
@@ -1002,7 +1005,7 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
         for (const game of todayGames.filter(game => game.teamAbbreviation === player.teamAbbreviation)) {
           const gameStarted = started(game);
           // Current injury status does not establish where a player was locked at puck drop.
-          if (!gameStarted && providerListsOut(player) && !slotLocked(player.id, slateDate)) continue;
+          if (!gameStarted && (providerListsOut(player) || ruledOut.has(`${player.id}:${game.id}`)) && !slotLocked(player.id, slateDate)) continue;
           const play = { player, game, forecast: allForecasts.get(`${player.id}:${game.id}`) ?? null };
           preStart.push(play);
           if (gameStarted) startedToday.push(play);
@@ -1035,8 +1038,10 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
       if (!player || player.teamAbbreviation !== game.teamAbbreviation || ["IR", "IR+", "NA"].includes(member.position) || time(member.since) >= time(gameTime(game, snapshot.context.timeZone))) continue;
       if (!game.startsAt && time(member.since) >= time(zonedMidnight(game.date, snapshot.context.timeZone))) continue;
       // Out per the provider (IR/O): not a lineup option, so his missing projection can't block the totals.
-      if (providerListsOut(player)) {
-        injuredOut.add(player.name);
+      // The same for a skater ruled out of this one game; his other games are judged by their own lines.
+      const misses = ruledOut.has(`${id}:${game.id}`);
+      if (providerListsOut(player) || misses) {
+        if (providerListsOut(player)) injuredOut.add(player.name); else absent.add(id);
         if (snapshot.rules.lineupMode === "daily" && slotLocked(id, date)) {
           heldByDate.set(date, [...heldByDate.get(date) ?? [], { player, game, forecast: null }]);
           heldKeys.add(`${id}:${game.id}`);
@@ -1052,6 +1057,8 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
     scheduledGames += plays.length;
   }
   if (injuredOut.size) limitations.add(`Not lined up while injured (provider IR/out): ${[...injuredOut].sort().join(", ")}.`);
+  if (absent.size) limitations.add(`Not lined up for games they are ruled out of: ${[...absent].map(id => players.get(id)!).sort((a, b) => a.name.localeCompare(b.name))
+    .map(player => `${player.name} (${missedSummary(gamesMissed(snapshot, player))!.replace("Ruled out ", "")})`).join("; ")}.`);
   if (lockProblem) {
     // Keep the schedule and transaction diagnostics, but never score a partial or inferred lineup.
     timeline.at("9999-12-31T23:59:59Z");
@@ -1656,7 +1663,8 @@ export function scheduleFits(snapshot: PlanningSnapshot, intent: PlanIntent, bas
     if (includeZero && (!player.eligibilityVerified || !normalizeEligibility(player.eligiblePositions).valid
       || normalizeEligibility(player.eligiblePositions).playerClass !== player.playerClass)) continue;
     // Teammates in goal share a schedule but not a start chance, so each goalie is his own group.
-    const key = `${player.teamAbbreviation}:${[...player.eligiblePositions].sort().join(",")}${player.playerClass === "goalie" ? `:${player.id}` : ""}`;
+    // So is a skater who misses a game his teammates play.
+    const key = `${player.teamAbbreviation}:${[...player.eligiblePositions].sort().join(",")}${player.playerClass === "goalie" || gamesMissed(snapshot, player).length ? `:${player.id}` : ""}`;
     groups.set(key, [...(groups.get(key) ?? []), player]);
   }
   const ordered = [...groups].sort(([a], [b]) => a.localeCompare(b));
@@ -1687,10 +1695,10 @@ export function scheduleFits(snapshot: PlanningSnapshot, intent: PlanIntent, bas
 
 /** The free agents the sequence search may add. Most starts: added games first. Best projected points: `points` first, never
  * added games (TJ #336); an unknown projection comes last. */
-function shortlist(snapshot: PlanningSnapshot, intent: PlanIntent, limit: number, fits: NonNullable<PlanningResult["scheduleFits"]>, points?: ReadonlyMap<string, number | null>): PlanningPlayer[] {
+export function shortlist(snapshot: PlanningSnapshot, intent: PlanIntent, limit: number, fits: NonNullable<PlanningResult["scheduleFits"]>, points?: ReadonlyMap<string, number | null>): PlanningPlayer[] {
   const owned = new Set(snapshot.roster.map(entry => entry.playerId));
   const games = snapshot.games.filter(game => game.status === "scheduled" && game.date >= snapshot.context.startDate && game.date <= snapshot.context.endDate && eligibleGame(game, snapshot));
-  const forecasted = new Set(snapshot.forecasts.map(item => `${item.playerId}:${item.gameId}`));
+  const out = ruledOutGames(snapshot), forecasted = new Set(snapshot.forecasts.map(item => `${item.playerId}:${item.gameId}`));
   // Out players are never a planner candidate, so they never take a slot from a healthy one (TJ, 2026-11-16).
   const candidates = snapshot.players.filter(player => !owned.has(player.id) && !intent.excludedPlayerIds.includes(player.id) && ["free_agent", "manager_available", "waivers"].includes(player.availability)
     && !providerListsOut(player));
@@ -1699,7 +1707,7 @@ function shortlist(snapshot: PlanningSnapshot, intent: PlanIntent, limit: number
     .sort((a, b) => (points ? (points.get(b.player.id) ?? -1e9) - (points.get(a.player.id) ?? -1e9) : (fitScores.get(b.player.id) ?? 0) - (fitScores.get(a.player.id) ?? 0)) || b.coverage - a.coverage || a.player.id.localeCompare(b.player.id));
   const selected: PlanningPlayer[] = [], used = new Set<string>();
   for (const label of ["G", "C", "LW", "RW", "D", ...new Set(games.map(game => game.date).sort())]) {
-    const item = sorted.find(({ player }) => !used.has(player.id) && (label.match(/^\d{4}-/) ? games.some(game => game.date === label && game.teamAbbreviation === player.teamAbbreviation) : player.eligiblePositions.includes(label)));
+    const item = sorted.find(({ player }) => !used.has(player.id) && (label.match(/^\d{4}-/) ? games.some(game => game.date === label && game.teamAbbreviation === player.teamAbbreviation && !out.has(`${player.id}:${game.id}`)) : player.eligiblePositions.includes(label)));
     if (item && selected.length < limit) { selected.push(item.player); used.add(item.player.id); }
   }
   for (const item of sorted) if (selected.length < limit && !used.has(item.player.id)) { selected.push(item.player); used.add(item.player.id); }
@@ -1738,8 +1746,8 @@ function* extensions(snapshot: PlanningSnapshot, intent: PlanIntent, prior: Plan
     && (dropOrder?.has(player.id) || !onRoster.has(player.id))), () => null)
     .sort((a, b) => (dropOrder?.get(a.id) ?? Infinity) - (dropOrder?.get(b.id) ?? Infinity));
   const proposals: Array<{ player: PlanningPlayer; date: string; step: PlanStep }> = [];
-  const dueNow = latestEquivalentActionAt(snapshot);
-  const useful = candidates.map(player => ({ player, dates: owned.has(player.id) ? [] : dates.filter(date => snapshot.games.some(game => game.date === date && game.teamAbbreviation === player.teamAbbreviation)) }));
+  const dueNow = latestEquivalentActionAt(snapshot), out = ruledOutGames(snapshot);
+  const useful = candidates.map(player => ({ player, dates: owned.has(player.id) ? [] : dates.filter(date => snapshot.games.some(game => game.date === date && game.teamAbbreviation === player.teamAbbreviation && !out.has(`${player.id}:${game.id}`))) }));
   const maxDates = Math.max(0, ...useful.map(item => item.dates.length));
   for (let dateIndex = 0; dateIndex < maxDates; dateIndex++) for (const { player, dates: playerDates } of useful) {
     const date = playerDates[dateIndex];

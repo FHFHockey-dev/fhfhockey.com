@@ -2,6 +2,7 @@ import { candidatePlanForSort, type CandidateComparison, type CandidatePlan } fr
 import { contributionLedger } from "./contributionLedger";
 import { againstHold } from "./pointsComparison";
 import { incompleteLegalityInputs, noGamesLeft, playerValueKnown } from "./planning";
+import { ruledOutGames } from "./ruledOut";
 import { dropContribution, dropEligible, reservedPlayerIds, retentionCaution, suggestedDrop, type RetentionCaution } from "./retention";
 import { canEligibilityOccupySlot, normalizeEligibility } from "./eligibility";
 import { expandActiveSlots } from "./slots";
@@ -104,7 +105,7 @@ export function lineupGapReport(snapshot: PlanningSnapshot, intent: PlanIntent, 
     activeGames: dropRow?.activeGames ?? null,
     frees: group(baseline.assignments.filter(row => row.playerId === drop.id && playable.has(row.date) && slotType.has(row.slotId))
       .map(row => ({ date: row.date, slot: slotType.get(row.slotId)! }))), caution: retentionCaution(drop) } : null;
-  const adds: GapAdd[] = [];
+  const adds: GapAdd[] = [], out = ruledOutGames(snapshot);
   for (const comparison of candidates) {
     const anyPoints = comparison.plans.some(plan => plan.netPoints !== null);
     const byPoints = points && anyPoints, plan = candidatePlanForSort(comparison.plans, byPoints ? "points" : "schedule");
@@ -115,7 +116,7 @@ export function lineupGapReport(snapshot: PlanningSnapshot, intent: PlanIntent, 
     const eligibility = normalizeEligibility(player.eligiblePositions);
     const remaining = new Map([...gaps, ...(dropsBest ? bestDrop!.frees : [])].map(gap => [`${gap.date}|${gap.slot}`, gap]));
     const fills: GapAdd["fills"] = [];
-    for (const game of snapshot.games.filter(row => row.teamAbbreviation === player.teamAbbreviation && playable.has(row.date)
+    for (const game of snapshot.games.filter(row => row.teamAbbreviation === player.teamAbbreviation && playable.has(row.date) && !out.has(`${player.id}:${row.id}`)
       && (!effective || !row.startsAt || Date.parse(row.startsAt) >= Date.parse(effective))).sort((a, b) => a.date.localeCompare(b.date))) {
       const gap = [...remaining.values()].find(row => row.date === game.date && canEligibilityOccupySlot(eligibility, row.slot));
       if (gap && !fills.some(fill => fill.date === game.date)) fills.push({ date: game.date, slot: gap.slot });

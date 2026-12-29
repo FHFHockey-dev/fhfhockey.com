@@ -9,6 +9,7 @@ import type { GameForecast, PastLineup, PlanningAssignment, PlanningGame, Planni
 import { slateDay } from "lib/rosterScheduleOptimizer/planningDates";
 import { providerStartNote } from "lib/rosterScheduleOptimizer/providerGoalieStarts";
 import { injuryDisplay, notCountedText } from "lib/rosterScheduleOptimizer/retention";
+import { availabilityWarning, gamesMissed, ruledOutText } from "lib/rosterScheduleOptimizer/ruledOut";
 import InfoTooltip from "./InfoTooltip";
 import ForecastPoints from "./ForecastPoints";
 import PlanFromSlider, { type PlanFrom } from "./PlanFromSlider";
@@ -76,6 +77,12 @@ function NotCountedPoints({ player, value }: { player: PlanningPlayer; value: In
   </span>;
 }
 
+/** A game he is ruled out of: no points, with the reason and its source. */
+const RuledOutPoints = ({ text }: { text: string }) => <span className={styles.forecastPoints}>
+  <span className={styles.points} data-excluded="" title={text} aria-label={text}>0.0</span>
+</span>;
+/** A later game stays counted; the mark asks the manager to look again. */
+const CheckStatus = ({ text }: { text: string | null }) => text && <span className={styles.warnIcon} role="img" title={text} aria-label={text}>⚠</span>;
 
 /** Yahoo's goalie mark for this slate date, and whether it set that game's start chance. */
 function yahooStartMark(player: PlanningPlayer, date: string, forecast: GameForecast | undefined) {
@@ -106,6 +113,13 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
   const gameFor = (player: PlanningPlayer | undefined, date: string, gameId?: string) =>
     (gameId && player?.teamAbbreviation ? gameBySide.get(`${gameId}|${player.teamAbbreviation}`) : undefined)
     ?? games.find(game => game.date === date && player?.teamAbbreviation != null && game.teamAbbreviation === player.teamAbbreviation);
+  const missedCache = new Map<string, ReturnType<typeof gamesMissed>>();
+  /** The games he is ruled out of, and what that means for one date. */
+  const missedOn = (player: PlanningPlayer, date: string, game: PlanningGame | undefined) => {
+    if (!missedCache.has(player.id)) missedCache.set(player.id, forecasts ? gamesMissed({ forecasts, players, games }, player) : []);
+    const missed = missedCache.get(player.id)!, here = game && game.status === "scheduled" && missed.find(row => row.game.id === game.id);
+    return { out: here ? ruledOutText(here.forecast) : null, warning: game && !pastByDate.has(date) ? availabilityWarning(missed, date) : null };
+  };
   // The "before" picture for the animation: today's active players fill slots in roster order, as the provider lineup
   // carries forward day to day, and everyone else sits. It is display only; the plan comes from `assignments`.
   const rostered = roster.filter(entry => entry.position === "active" || entry.position === "bench");
@@ -277,20 +291,23 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
     }
     // A provider-locked Out player holds his slot without value; his projection shows greyed, not counted.
     const held = game && injuredFor ? injuredFor(player.id, game.id) : null;
-    const points = game && pointsFor && !held ? pointsFor(player.id, game.id) : null;
+    const missed = held ? { out: null, warning: null } : missedOn(player, date, game);
+    const points = game && pointsFor && !held && !missed.out ? pointsFor(player.id, game.id) : null;
     const name = lastName(player.name);
     return (
       <td key={date} role="cell" {...columnAttrs(date)}>
-        {wrap(player.id, `${player.name}, ${slot.type}, ${date}${held ? `, ${notCountedText(player, held)}` : ""}`, <>
+        {wrap(player.id, `${player.name}, ${slot.type}, ${date}${held ? `, ${notCountedText(player, held)}` : missed.out ? `, ${missed.out}` : missed.warning ? `, ${missed.warning}` : ""}`, <>
           <span className={styles.nameLine}>
             <Logo abbr={player.teamAbbreviation} />
             <span className={styles.name}>{name}</span>
             <InjuryFlag player={player} />
+            <CheckStatus text={missed.warning} />
             {assignment?.locked && <span className={styles.lock} title="Locked" aria-label="Locked">🔒</span>}
           </span>
           {/* The start mark sits on the opponent line so a goalie's name gets the whole top line (TJ 2026-11-23). */}
           {game ? <span className={styles.opp}>{game.home ? `vs${game.opponent}` : `@${game.opponent}`}{mark && <span className={styles.start} data-out={mark.out ? "" : undefined} title={mark.text} aria-label={mark.text}>{mark.glyph}</span>}</span> : <span className={styles.noGameTag}>No game</span>}
           {held && <NotCountedPoints player={player} value={held} />}
+          {missed.out && <RuledOutPoints text={missed.out} />}
           {points && <ForecastPoints points={points} missing={game && missingFor?.(player.id, game.id)} goalie={player.playerClass === "goalie"}
             tier={typeof points.expected === "number" ? tier(player.playerClass, points.expected) : undefined} />}
         </>, !game, undefined, date)}
@@ -304,23 +321,27 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
     const out = injuryDisplay(player) === "out";
     const futureGame = game?.status === "scheduled" && !pastByDate.has(date);
     const value = futureGame && out ? injuredFor?.(player.id, game.id) : null;
-    const points = futureGame && !out ? pointsFor?.(player.id, game.id) : null;
+    const missed = futureGame && !out ? missedOn(player, date, game) : { out: null, warning: null };
+    const points = futureGame && !out && !missed.out ? pointsFor?.(player.id, game.id) : null;
     const mark = game && yahooStartMark(player, slateDay(game), forecastAt.get(`${player.id}|${game.id}`));
-    const label = `${player.name}, ${position}, ${game ? "has a game" : "no game"}, ${date}${value ? `, ${notCountedText(player, value)}` : ""}`;
+    const label = `${player.name}, ${position}, ${game ? "has a game" : "no game"}, ${date}${value ? `, ${notCountedText(player, value)}` : missed.out ? `, ${missed.out}` : missed.warning ? `, ${missed.warning}` : ""}`;
     return <td key={date} role="cell" {...columnAttrs(date)}>
       {wrap(player.id, label, <>
         <span className={styles.nameLine}>
           <Logo abbr={player.teamAbbreviation} />
           <span className={styles.name}>{lastName(player.name)}</span>
           <InjuryFlag player={player} />
-          {game && !out && position === "bench" && <span className={styles.dust} title="Game on the bench" aria-label="Bench game" />}
+          <CheckStatus text={missed.warning} />
+          {game && !out && !missed.out && position === "bench" && <span className={styles.dust} title="Game on the bench" aria-label="Bench game" />}
           {mark && <span className={styles.start} data-out={mark.out ? "" : undefined} title={mark.text} aria-label={mark.text}>{mark.glyph}</span>}
         </span>
-        {game ? <span className={styles.opp}>{game.home ? `vs${game.opponent}` : `@${game.opponent}`}</span>
+        {missed.out ? <span className={styles.noGameTag} title={missed.out}>Ruled out</span>
+          : game ? <span className={styles.opp}>{game.home ? `vs${game.opponent}` : `@${game.opponent}`}</span>
           : <span className={styles.noGameTag} data-quiet="">{plan && position === "bench" ? "BN, no game" : "No game"}</span>}
         {value && <NotCountedPoints player={player} value={value} />}
+        {missed.out && <RuledOutPoints text={missed.out} />}
         {points && <ForecastPoints points={points} missing={game && missingFor?.(player.id, game.id)} goalie={player.playerClass === "goalie"} />}
-      </>, !game, position === "bench" ? game ? "playing" : "idle" : undefined, date)}
+      </>, !game, position === "bench" ? game && !missed.out ? "playing" : "idle" : undefined, date)}
     </td>;
   }
 

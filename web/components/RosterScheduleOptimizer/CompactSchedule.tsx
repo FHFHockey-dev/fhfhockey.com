@@ -11,6 +11,7 @@ import { predictedStartChance, signedStarts } from "lib/rosterScheduleOptimizer/
 import type { PlayerContribution } from "lib/rosterScheduleOptimizer/contributionLedger";
 import { injuredOutPointsReader, injuredOutWeek } from "lib/rosterScheduleOptimizer/planning";
 import { injuryDisplay, notCountedText } from "lib/rosterScheduleOptimizer/retention";
+import { availabilityWarning, gamesMissed, ruledOutText } from "lib/rosterScheduleOptimizer/ruledOut";
 import InfoTooltip from "./InfoTooltip";
 import PlanFromSlider, { type PlanFrom } from "./PlanFromSlider";
 
@@ -276,7 +277,10 @@ export default function CompactSchedule({ admittedSnapshot, snapshot, roster, ru
         : predictedStartChance(forecast) !== null ? " · Projected goalie starter" : " · Starter unknown";
       goalie = conflict ? "!" : forecast?.confirmedStart ? "✓" : predictedStartChance(forecast) !== null ? "~" : "?";
     }
-    return { text: `${game.home ? "vs" : "@"}${game.opponent}`, detail, assigned, goalie };
+    const missed = goalieEvidence ? gamesMissed(goalieEvidence, player) : [], here = game.status === "scheduled" && missed.find(row => row.game.id === game.id);
+    if (here) return { text: "Out", detail: `${game.home ? "vs" : "@"}${game.opponent} · ${ruledOutText(here.forecast)}`, assigned, goalie };
+    const warning = game.status === "scheduled" ? availabilityWarning(missed, day) : null;
+    return { text: `${game.home ? "vs" : "@"}${game.opponent}${warning ? " ⚠" : ""}`, detail: warning ? `${detail} · ${warning}` : detail, assigned, goalie };
   };
   const dayClass = (day: string) => `${day === date ? styles.chosenDay : ""} ${day < today ? styles.elapsedDay : ""} ${planFrom && day < planFrom.from ? styles.greyedDay : ""}`;
   const moveWeek = (offset: number) => {

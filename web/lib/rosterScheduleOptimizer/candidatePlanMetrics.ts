@@ -2,11 +2,12 @@ import { contributionLedger, startsLeft } from "./contributionLedger";
 import { normalizeEligibility } from "./eligibility";
 import { candidateAcquisitionSteps, candidateHorizonPoints, dropAllowed, evaluatePlan, hasKnownPointsComparison, unprojectedStats, scheduleAdmissionProblem, swapCategoryBreakdown, type CategorySwapRow } from "./planning";
 import { againstHold, comparablePointsDelta, gainIsConditional, totalsComplete, unknownStartChanges, type LineupGoal } from "./pointsComparison";
+import { gamesMissed, ruledOutGames } from "./ruledOut";
 import { dropContribution, droppedOwnership, knownDropOrder, providerListsOut } from "./retention";
 import { expandActiveSlots } from "./slots";
 import { byProvenStarts, goalieNet, netStarts, provenStarts, startCounts, START_TOLERANCE, type NetStarts } from "./startCounts";
 import { planningDayEnd, planningDayStart } from "./planningDates";
-import type { PlanEvaluation, PlanIntent, PlanningSnapshot, PlanStep } from "./planningTypes";
+import type { PlanEvaluation, PlanIntent, PlanningPlayer, PlanningSnapshot, PlanStep } from "./planningTypes";
 
 export type CandidatePlan = {
   objective: "agp" | "outcome"; steps: PlanStep[];
@@ -170,6 +171,10 @@ export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanInten
   const owned = new Set(snapshot.roster.map(row => row.playerId));
   const scheduledTeams = new Set<string | null>(snapshot.games.filter(game => game.status === "scheduled"
     && game.date >= snapshot.context.startDate && game.date <= snapshot.context.endDate).map(game => game.teamAbbreviation));
+  const out = ruledOutGames(snapshot);
+  const gameCount = (player: PlanningPlayer) => snapshot.games.filter(game => game.teamAbbreviation === player.teamAbbreviation && !out.has(`${player.id}:${game.id}`)
+    && game.status === "scheduled" && game.date >= snapshot.context.startDate && game.date <= snapshot.context.endDate
+    && (!game.startsAt || Date.parse(game.startsAt) >= Date.parse(snapshot.context.asOf))).length;
   const inputs = [...new Map(snapshot.players.map(player => [player.id, player])).values()].map(player => {
     const positions = normalizeEligibility(player.eligiblePositions);
     const reasons = [owned.has(player.id) && "Player is already on the original roster.",
@@ -180,14 +185,12 @@ export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanInten
       !["free_agent", "manager_available", "waivers"].includes(player.availability) && "League availability is not verified for acquisition.",
       !scheduledTeams.has(player.teamAbbreviation) && "No scheduled team game is in the selected range.",
       // TJ 2026-11-16: an Out player is never lined up, so he never takes a bounded evaluation slot from a healthy one.
-      providerListsOut(player) && "Listed out by the provider (IR or O): his projection isn't counted, so he isn't ranked."]
+      providerListsOut(player) && "Listed out by the provider (IR or O): his projection isn't counted, so he isn't ranked.",
+      gamesMissed(snapshot, player).length > 0 && scheduledTeams.has(player.teamAbbreviation) && !gameCount(player) && "Ruled out of every game left in the selected range."]
       .filter((reason): reason is string => typeof reason === "string");
     return { player, reasons };
   }).sort((a, b) => a.player.id.localeCompare(b.player.id));
   const horizonPoints = candidateHorizonPoints(snapshot);
-  const gameCount = (team: string | null) => snapshot.games.filter(game => game.teamAbbreviation === team
-    && game.status === "scheduled" && game.date >= snapshot.context.startDate && game.date <= snapshot.context.endDate
-    && (!game.startsAt || Date.parse(game.startsAt) >= Date.parse(snapshot.context.asOf))).length;
   // A shortlist is a heuristic, not a claim of optimality. Prefer supported
   // horizon value, then opportunities, retaining stable IDs only as a tie break.
   const eligible = inputs.filter(input => !input.reasons.length).map(input => input.player).sort((a, b) => {
@@ -197,7 +200,7 @@ export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanInten
       if (right == null) return -1;
       if (left !== right) return right - left;
     }
-    return gameCount(b.teamAbbreviation) - gameCount(a.teamAbbreviation) || a.id.localeCompare(b.id);
+    return gameCount(b) - gameCount(a) || a.id.localeCompare(b.id);
   });
   const requested = new Set(options.requestedPlayerIds ?? []);
   // A boost reserves a quarter of the bounded set for the leading goalie candidates.

@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { ownershipBrokeTie, type CandidateComparison, type CandidateDiagnostic, type CandidatePlan } from "lib/rosterScheduleOptimizer/candidatePlanMetrics";
 import { categoryUncertain } from "lib/rosterScheduleOptimizer/categoryGuidance";
 import { categoryFormatter, categoryLabel } from "lib/rosterScheduleOptimizer/categoryFormat";
+import { gamesMissed, missedSummary, ruledOutText } from "lib/rosterScheduleOptimizer/ruledOut";
 import { OWNERSHIP_TIE_NOTE, injuryDisplay, notCountedText, ownershipLabel, retentionCaution, retentionCautionText } from "lib/rosterScheduleOptimizer/retention";
 import type { GameForecastPoints, InjuredOutWeek, PlayerRangeProjection } from "lib/rosterScheduleOptimizer/planning";
 import { IF_MINIMUM_REACHED, againstHold, type HoldVerdict, type LineupGoal } from "lib/rosterScheduleOptimizer/pointsComparison";
@@ -123,6 +124,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   });
   const injuredText = injury === "out" ? injuredWeek ? notCountedText(player, injuredWeek, "week")
     : `Injured · not counted while he's listed ${player.injury!.label || player.injury!.status}.` : null;
+  const missed = snapshot && injury !== "out" ? gamesMissed(snapshot, player) : [];
   const drops = plan?.steps.flatMap(step => step.dropPlayerId ? [step.dropPlayerId] : []) ?? [];
   const reserves = plan?.steps.filter(step => step.type === "reserve") ?? [];
   const judged = categories ? "games" : goal, verdict = plan ? againstHold(judged, plan.starts ?? plan.netAGP, categories ? null : plan.netPoints, !plan.pointsIncomplete) : "unknown";
@@ -197,6 +199,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
             {player.injury && <Image className={styles.injury} src="/pictures/injured.png" width={12} height={12}
               alt={`${player.injury.label}${player.injury.note ? ` · ${player.injury.note}` : ""}`} title={`${player.injury.label}${player.injury.note ? ` · ${player.injury.note}` : ""}`} />}
             {injury && <span className={styles.injuredChip} data-injury={injury} title={injuredText ?? `${player.injury!.label}: still counted. Check his status before adding.`}>{injury === "out" ? "not counted" : player.injury!.status}</span>}
+            {missed.length > 0 && <span className={styles.injuredChip} data-injury="caution" title={`${ruledOutText(missed[0].forecast, snapshot!.context.timeZone)} Check his status before adding.`}>{missedSummary(missed)}</span>}
             {badge && <span className={styles.badge}>{badge}</span>}
             {formChip && <span className={styles.form} data-form={formChip.toLowerCase()}>{formChip}</span>}
             {deployment && player.playerClass !== "goalie" && (() => {

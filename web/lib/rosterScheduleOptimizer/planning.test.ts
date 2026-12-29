@@ -610,10 +610,9 @@ describe("planning engine", () => {
     const unavailable = planRoster(data, intent, { maxSteps: 0 });
     expect(unavailable.baseline.recommendation?.eligible).toBe(true);
     expect(unavailable.baseline.assignments.map(row => row.playerId).sort()).toEqual(["batherson", "knies"]);
-    const absence = unavailable.baseline.recommendation?.exclusions?.find(row => row.playerId === "kaprizov");
-    expect(absence?.evidence).toMatchObject({ selectedScore: 9, withPlayerScore: 5 });
-    expect(absence?.evidence?.sources).toContainEqual(expect.objectContaining({ playerId: "kaprizov",
-      participation: [{ gameId: "kaprizov", basis: "appearance", probability: 0, confirmed: false }] }));
+    // Ruled out of the game, he is no longer weighed against the players who play; the plan names him instead (P5-12).
+    expect(unavailable.baseline.recommendation?.exclusions?.some(row => row.playerId === "kaprizov")).toBe(false);
+    expect(unavailable.baseline.limitations.some(row => row.startsWith("Not lined up for games they are ruled out of:"))).toBe(true);
     data.forecasts = forecasts.map(row => row.playerId === "kaprizov" ? { ...row, stats: { pts: 4 } } : row);
     const tied = planRoster(data, intent, { maxSteps: 0 });
     expect(tied.baseline.recommendation?.exclusions?.[0]).toMatchObject({ reason: "equal_lineup_value",

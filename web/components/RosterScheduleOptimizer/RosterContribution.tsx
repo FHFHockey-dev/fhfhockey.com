@@ -15,7 +15,7 @@ const reasons: Partial<Record<NonNullable<ContributionDay["reason"]>, string>> =
 const labels: Record<ContributionDay["state"], string> = {
   active: "Starts", bench: "On the bench", reserve: "In a reserve slot", outside_roster: "Not on your roster that day",
   ineligible: "No open lineup spot", elapsed: "Played; start not confirmed", cancelled: "Postponed or cancelled",
-  no_game: "No game", unknown: "Not known yet",
+  no_game: "No game", ruled_out: "Ruled out for this game, so he isn't counted", unknown: "Not known yet",
 };
 
 export default function RosterContribution({ name, contribution, nameOf, excluded }: {
@@ -42,6 +42,7 @@ export default function RosterContribution({ name, contribution, nameOf, exclude
     {row ? <ul>{row.days.map(day => <li key={`${day.date}:${day.gameId ?? "none"}`}>
       <time dateTime={day.date}>{new Date(`${day.date}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}</time>
       {` · ${labels[day.state]}${day.slotId ? ` at ${day.slotId.replace(/#\d+$/, "")}` : ""}`}
+      {day.state === "ruled_out" && ` · Source: ${day.source}`}
       {day.state === "bench" && <> · {day.reason && reasons[day.reason] ? reasons[day.reason] : "Reason not known"}
         {day.competingPlayerIds.length > 0 && <span> · Starting in his spots: {day.competingPlayerIds.map(nameOf).join(", ")}</span>}</>}
     </li>)}</ul> : <p>Waiting for the schedule and your lineup.</p>}

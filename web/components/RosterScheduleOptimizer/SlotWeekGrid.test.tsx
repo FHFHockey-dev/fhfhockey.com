@@ -273,3 +273,26 @@ describe("room for the lineup (TJ #497)", () => {
   });
   it("changes nothing without it, as on phones", () => { show(false); expect(screen.getByRole("table").hasAttribute("data-fit")).toBe(false); expect(screen.getByRole("button", { name: "Jack Hughes, bench, has a game, 2026-10-19" })).toBeTruthy(); });
 });
+
+describe("a skater ruled out of one game (P5-12)", () => {
+  const TONIGHT = "2026-10-19", LATER = "2026-10-21", more = [...games, g("5", LATER, "PIT", "NYR", true), g("6", LATER, "NJD", "NYI", true)];
+  const line = (playerId: string, gameId: string, appearanceProbability: number | null) => ({ playerId, gameId, appearanceProbability, issuedAt: "2026-10-19T12:00:00Z", limitations: [],
+    stats: { GOALS: 0 }, conditioning: "unconditional" }) as unknown as GameForecast;
+  const show = (rows: GameForecast[]) => render(<SlotWeekGrid dates={dates} slots={slots} games={more} players={players} roster={roster} forecasts={rows} today={TONIGHT} benchCapacity={2} onSelectPlayer={vi.fn()}
+    assignments={[...assignments.filter(row => row.playerId !== "c"), { date: LATER, playerId: "a", gameId: "5", slotId: "C1", locked: false }]} pointsFor={() => ({ expected: 6, ifStarts: null })} />);
+  const cell = (name: RegExp) => screen.getByRole("button", { name });
+  it("shows 0.0 with the reason and source that night, and a warning on his later games, which keep their points", () => {
+    show([line("a", "1", 0), line("a", "5", null), line("c", "3", 0), line("c", "6", null)]);
+    const held = cell(/Sidney Crosby, C, 2026-10-19, Ruled out for this game, so he isn't counted\. Source: FORGE's forecast, forecast of Oct 19/);
+    expect(within(held).getByText("0.0").hasAttribute("data-excluded")).toBe(true);
+    const later = cell(/Sidney Crosby, C, 2026-10-21, Ruled out Oct 19\. Check his status before this game\./);
+    expect(within(later).getByRole("img", { name: "Ruled out Oct 19. Check his status before this game." })).toBeTruthy();
+    expect(later.textContent).toContain("6.0");
+    const bench = cell(/Jack Hughes, bench, .*2026-10-19, Ruled out for this game/);
+    expect([bench.textContent?.includes("Ruled out"), bench.getAttribute("data-bench")]).toEqual([true, "idle"]);
+  });
+  it("shows no mark for an unknown status, or once the line is corrected", () => {
+    show([line("a", "1", null), line("a", "5", null), line("c", "3", null)]);
+    expect(document.body.innerHTML).not.toMatch(/Ruled out|⚠/);
+  });
+});
