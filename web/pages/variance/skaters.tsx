@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import supabase from "lib/supabase";
+import { DEFAULT_SUPABASE_FILTER_CHUNK_SIZE } from "lib/supabase/pagination";
 import SkaterList from "components/SkaterPage/SkaterList";
 import Spinner from "components/Spinner/Spinner";
 import {
@@ -18,7 +19,7 @@ import type {
 import styles from "./variance.module.scss";
 
 const YAHOO_SKATER_SELECT_FIELDS = [
-  "player_id",
+  "player_key",
   "season",
   "player_name",
   "full_name",
@@ -35,37 +36,8 @@ const INITIAL_PAGE_SIZE = 200;
 // Keyset pages are cheap; 1000 matches the API row cap.
 const PAGE_SIZE = 1000;
 
-type YahooNhlPlayerMapRow = {
-  nhl_player_id: string | null;
-  yahoo_player_id: string | null;
-};
-
-const normalizeIntegerLike = (value: unknown): number | null => {
-  if (typeof value === "number") {
-    return Number.isSafeInteger(value) ? value : Math.trunc(value);
-  }
-
-  if (typeof value !== "string") {
-    return null;
-  }
-
-  const normalized = value.trim();
-  if (normalized.length === 0) {
-    return null;
-  }
-
-  const numericValue = Number(normalized);
-  if (Number.isFinite(numericValue)) {
-    return Math.trunc(numericValue);
-  }
-
-  const digitGroups = normalized.match(/-?\d+/g);
-  if (!digitGroups || digitGroups.length === 0) {
-    return null;
-  }
-
-  const parsed = Number(digitGroups[digitGroups.length - 1]);
-  return Number.isSafeInteger(parsed) ? parsed : null;
+type YahooSkaterHistory = Omit<YahooSkaterRow, "player_id"> & {
+  player_key: string | null;
 };
 
 async function fetchLatestSeasonId() {
@@ -107,97 +79,107 @@ function getYahooSeasonStringFromNhlSeasonId(seasonId: number) {
   return String(seasonId).slice(0, 4);
 }
 
+// A cut-off map can make a disputed key look unique. Refuse the entire batch
+// if any of its reads is incomplete, including the reverse identity check.
+async function readYahooChunks<T>(
+  values: Iterable<string>,
+  read: (ids: string[]) => PromiseLike<{
+    data: T[] | null;
+    error: unknown;
+    count: number | null;
+  }>
+) {
+  const ids = Array.from(new Set(values));
+  const rows: T[] = [];
+  const size = DEFAULT_SUPABASE_FILTER_CHUNK_SIZE;
+  for (let start = 0; start < ids.length; start += size) {
+    const { data, error, count } = await read(ids.slice(start, start + size));
+    if (error) throw error;
+    if (!Array.isArray(data) || data.length !== count) {
+      throw new Error("Incomplete Yahoo skater response");
+    }
+    rows.push(...data);
+  }
+  return rows;
+}
+
+function fetchYahooMappings(
+  column: "nhl_player_id" | "yahoo_player_id",
+  ids: Iterable<string>
+) {
+  return readYahooChunks(ids, (chunk) =>
+    supabase
+      .from("yahoo_nhl_player_map_read")
+      .select("nhl_player_id, yahoo_player_id", { count: "exact" })
+      .in(column, chunk)
+  );
+}
+
+// Repeated identical mappings are harmless. A conflict stays unresolved.
+function recordUnique<T>(
+  index: Map<string, T | null>,
+  key: string,
+  value: T | null
+) {
+  index.set(key, index.has(key) && index.get(key) !== value ? null : value);
+}
+
 async function fetchYahooSkaterRowsForNhlPlayerIds(
   seasonId: number,
   nhlPlayerIds: number[]
 ) {
-  const uniqueNhlPlayerIds = Array.from(new Set(nhlPlayerIds)).filter(
-    (playerId) => Number.isFinite(playerId)
-  );
-
-  if (uniqueNhlPlayerIds.length === 0) {
-    return [] as YahooSkaterRow[];
-  }
-
-  const { data: mappingData, error: mappingError } = await supabase
-    .from("yahoo_nhl_player_map_read")
-    .select("nhl_player_id, yahoo_player_id")
-    .in("nhl_player_id", uniqueNhlPlayerIds.map(String));
-
-  if (mappingError) {
-    throw mappingError;
-  }
-
-  const yahooSeason = getYahooSeasonFromNhlSeasonId(seasonId);
-  const yahooToNhlMap = new Map<string, number>();
-  const yahooLookupIds = new Set<string>(uniqueNhlPlayerIds.map(String));
-
-  ((mappingData ?? []) as unknown as YahooNhlPlayerMapRow[]).forEach((row) => {
-    if (!row.yahoo_player_id || !row.nhl_player_id) {
-      return;
+  const nhlIds = new Set(nhlPlayerIds.map(String));
+  const mappings = await fetchYahooMappings("nhl_player_id", nhlIds);
+  const forwardOwner = new Map<string, string | null>();
+  for (const { nhl_player_id, yahoo_player_id } of mappings) {
+    if (
+      nhl_player_id && nhlIds.has(nhl_player_id) &&
+      yahoo_player_id && /^\d+\.p\.\d+$/.test(yahoo_player_id)
+    ) {
+      recordUnique(forwardOwner, yahoo_player_id, nhl_player_id);
     }
-
-    const normalizedNhlId = normalizeIntegerLike(row.nhl_player_id);
-    if (normalizedNhlId === null) {
-      return;
-    }
-
-    yahooLookupIds.add(row.yahoo_player_id);
-    yahooToNhlMap.set(row.yahoo_player_id, normalizedNhlId);
-  });
-
-  const { data, error } = await supabase
-    .from("yahoo_players_with_normalized_history")
-    .select(YAHOO_SKATER_SELECT_FIELDS)
-    .eq("season", yahooSeason)
-    .in("player_id", Array.from(yahooLookupIds));
-
-  if (error) {
-    throw error;
   }
 
-  return ((data ?? []) as unknown as YahooSkaterRow[]).reduce<YahooSkaterRow[]>(
-    (normalizedRows, row) => {
-      const normalizedNhlId =
-        (row.player_id != null
-          ? yahooToNhlMap.get(String(row.player_id))
-          : undefined) ?? normalizeIntegerLike(row.player_id);
-
-      if (normalizedNhlId === null) {
-        return normalizedRows;
-      }
-
-      normalizedRows.push({
-        ...row,
-        player_id: normalizedNhlId
-      });
-
-      return normalizedRows;
-    },
-    []
+  // The map spans seasons. Only keys with a row in this season compete.
+  const season = getYahooSeasonFromNhlSeasonId(seasonId);
+  const history = await readYahooChunks(forwardOwner.keys(), (chunk) =>
+    supabase
+      .from("yahoo_players_with_normalized_history")
+      .select(YAHOO_SKATER_SELECT_FIELDS, { count: "exact" })
+      .eq("season", season)
+      .in("player_key", chunk)
   );
+  const byKey = new Map<string, YahooSkaterHistory | null>();
+  for (const row of history as unknown as YahooSkaterHistory[]) {
+    if (row.season === season && row.player_key && forwardOwner.has(row.player_key)) {
+      recordUnique(byKey, row.player_key, row);
+    }
+  }
+
+  // Another owner might only play on a later page, or have no games yet.
+  const reverse = await fetchYahooMappings("yahoo_player_id", byKey.keys());
+  const reverseOwner = new Map<string, string | null>();
+  for (const { nhl_player_id, yahoo_player_id } of reverse) {
+    if (yahoo_player_id) recordUnique(reverseOwner, yahoo_player_id, nhl_player_id);
+  }
+  const keyByPlayer = new Map<string, string | null>();
+  for (const { nhl_player_id, yahoo_player_id } of mappings) {
+    if (
+      nhl_player_id && nhlIds.has(nhl_player_id) &&
+      yahoo_player_id && byKey.has(yahoo_player_id)
+    ) {
+      recordUnique(keyByPlayer, nhl_player_id, yahoo_player_id);
+    }
+  }
+
+  const rows: YahooSkaterRow[] = [];
+  for (const [id, key] of keyByPlayer) {
+    if (!key || forwardOwner.get(key) !== id || reverseOwner.get(key) !== id) continue;
+    const row = byKey.get(key);
+    if (row) rows.push({ ...row, player_id: Number(id) });
+  }
+  return rows;
 }
-
-const mergeYahooRows = (
-  currentRows: YahooSkaterRow[],
-  nextRows: YahooSkaterRow[]
-) => {
-  const mergedByPlayerId = new Map<number, YahooSkaterRow>();
-
-  [...currentRows, ...nextRows].forEach((row) => {
-    const normalizedPlayerId = normalizeIntegerLike(row.player_id);
-    if (normalizedPlayerId === null) {
-      return;
-    }
-
-    mergedByPlayerId.set(normalizedPlayerId, {
-      ...row,
-      player_id: normalizedPlayerId
-    });
-  });
-
-  return Array.from(mergedByPlayerId.values());
-};
 
 async function fetchYahooMatchupWeeks(seasonId: number) {
   const yahooSeason = getYahooSeasonStringFromNhlSeasonId(seasonId);
@@ -242,6 +224,7 @@ export default function VarianceSkatersPage() {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMoreRows, setHasMoreRows] = useState(false);
+  const [yahooIncomplete, setYahooIncomplete] = useState(false);
   const [partialLoadError, setPartialLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -255,7 +238,8 @@ export default function VarianceSkatersPage() {
       rows.forEach((row) => {
         if (
           typeof row.player_id !== "number" ||
-          !Number.isFinite(row.player_id)
+          !Number.isSafeInteger(row.player_id) ||
+          row.player_id <= 0
         ) {
           return;
         }
@@ -283,6 +267,7 @@ export default function VarianceSkatersPage() {
           playerIds
         );
       } catch (yahooError) {
+        if (!cancelled) setYahooIncomplete(true);
         console.warn("Yahoo skater context is unavailable:", yahooError);
         return [] as YahooSkaterRow[];
       }
@@ -321,9 +306,7 @@ export default function VarianceSkatersPage() {
 
           setGameRows((currentRows) => [...currentRows, ...nextPage.rows]);
           if (nextYahooRows.length > 0) {
-            setYahooRows((currentRows) =>
-              mergeYahooRows(currentRows, nextYahooRows)
-            );
+            setYahooRows((currentRows) => [...currentRows, ...nextYahooRows]);
           }
           setHasMoreRows(nextPage.nextCursor !== null);
           cursor = nextPage.nextCursor;
@@ -348,6 +331,7 @@ export default function VarianceSkatersPage() {
       setLoadingMore(false);
       setHasMoreRows(false);
       setPartialLoadError(null);
+      setYahooIncomplete(false);
       setError(null);
       setGameRows([]);
       setYahooRows([]);
@@ -444,6 +428,11 @@ export default function VarianceSkatersPage() {
           <p className={styles.statusText}>{error}</p>
         ) : (
           <>
+            {yahooIncomplete ? (
+              <p className={styles.statusText} role="status">
+                Some Yahoo data could not be loaded. Ownership and ADP may be incomplete.
+              </p>
+            ) : null}
             <SkaterList
               seasonId={seasonId}
               gameRows={gameRows}
