@@ -1,0 +1,16 @@
+@use "styles/vars" as v;
+@use "scale" as s;
+
+// The next step, under the title bar. 16 and 18 px; what else waits unfolds under it.
+.steps { display: grid; flex-shrink: 0; gap: v.$space-sm; color: s.$ink; font-size: s.$text-lg; line-height: 1.4; }
+.steps button { @include s.house-button; min-height: 36px; padding: v.$space-xs 12px; border-radius: s.$radius-small; font: inherit; font-weight: s.$weight-bold; cursor: pointer; }
+.steps button:focus-visible { @include s.focus-ring; }
+.always { padding: 10px 14px; border: 2px solid s.$warn; border-radius: s.$radius-card; background: v.$surface-1; overflow-wrap: anywhere; }
+.line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: v.$space-sm 14px; padding: v.$space-sm 14px; border: 2px solid v.$primary-color; border-radius: s.$radius-card; background: v.$surface-1; }
+.step { display: flex; flex: 1 1 300px; flex-wrap: wrap; align-items: center; gap: v.$space-xs 12px; min-width: 0; font-size: 18px; }
+.rest { padding: 10px 14px; border: v.$border-subtle; border-radius: s.$radius-card; background: v.$surface-1; }
+.rest h3 { margin: v.$space-xs 0; color: s.$ink-strong; font-size: s.$text-lg; }
+.rest ul { margin: 0; padding: 0; list-style: none; }
+.rest li { display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xs 12px; padding: v.$space-sm 0; border-top: v.$border-subtle; }
+
+@media (max-width: 1100px) { .steps button { min-height: 44px; } }
