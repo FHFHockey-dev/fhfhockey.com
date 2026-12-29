@@ -144,6 +144,7 @@ type HistoryChartPoint = {
   gameIndex: number;
   points: number;
   rollingAverage: number;
+  sample?: string;
   streakType: StreakType;
   streakLength: number;
 };
@@ -222,7 +223,7 @@ type SkaterTrendGameRow = {
   seasonId: number;
   toiSeconds: number | null;
   totalPoints: number;
-  shots: number;
+  shots: number | null;
   hits: number;
   blocks: number;
   ppPoints: number;
@@ -350,6 +351,10 @@ function toRatePer60(value: number | null, toiSeconds: number | null) {
 function toDecimalPct(value: number | null) {
   if (value == null) return null;
   return value > 1 ? value / 100 : value;
+}
+
+function formatRollingPoint(point: HistoryChartPoint) {
+  return point.rollingAverage.toFixed(2) + (point.sample ? ` · ${point.sample}` : "");
 }
 
 function buildHistoryBundleFromTrend(args: {
@@ -1663,7 +1668,7 @@ function BrushableStreakChart({
     const describePoint = (point: HistoryChartPoint) =>
       `${fmtFull(point.date)}: ${data.valueLabel} ${point.points.toFixed(2)}, ${
         data.averageLabel
-      } ${point.rollingAverage.toFixed(2)}, ${data.baselineLabel} ${data.baseline.toFixed(2)}, streak ${
+      } ${formatRollingPoint(point)}, ${data.baselineLabel} ${data.baseline.toFixed(2)}, streak ${
         point.streakType === "neutral"
           ? "neutral"
           : `${point.streakType} ×${point.streakLength}`
@@ -1691,7 +1696,7 @@ function BrushableStreakChart({
       const html = `
           <div><strong>${fmtFull(nearest.date)}</strong></div>
           <div>${data.valueLabel}: ${nearest.points.toFixed(2)}</div>
-          <div>${data.averageLabel}: ${nearest.rollingAverage.toFixed(2)}</div>
+          <div>${data.averageLabel}: ${formatRollingPoint(nearest)}</div>
           <div>${data.baselineLabel}: ${data.baseline.toFixed(2)}</div>
           <div>Streak: ${
             nearest.streakType === "neutral"
@@ -1840,7 +1845,7 @@ function BrushableStreakChart({
     "MMM d"
   )} to ${format(lastPoint.date, "MMM d, yyyy")}. Latest ${data.valueLabel} ${lastPoint.points.toFixed(
     2
-  )}, ${data.averageLabel} ${lastPoint.rollingAverage.toFixed(2)}.`;
+  )}, ${data.averageLabel} ${formatRollingPoint(lastPoint)}.`;
 
   return (
     <div
@@ -1944,13 +1949,14 @@ export default function TrendsSandboxPage() {
   const selectedEntityId = selectedEntity?.id ?? null;
   const initialMetricKey = entityConfig.metrics[0]?.key ?? "";
   const activeSeasonId = useMemo(() => {
+    if (entityType === "skater") return resolveSeasonIdFromDate(requestedDate);
     if (!selectedEntity) return null;
     return (
       scoreData?.selectedRow?.seasonId ??
       scoreData?.rows.find((row) => row.entityId === selectedEntity.id)?.seasonId ??
       null
     );
-  }, [scoreData, selectedEntity]);
+  }, [entityType, requestedDate, scoreData, selectedEntity]);
   const resolvedSeasonId = useMemo(
     () => activeSeasonId ?? resolveSeasonIdFromDate(requestedDate),
     [activeSeasonId, requestedDate]
@@ -2217,10 +2223,14 @@ export default function TrendsSandboxPage() {
       return;
     }
 
+    setSkaterTrendRows([]);
     setSkaterTrendLoading(true);
     setSkaterTrendError(null);
 
     const { startDate, endDateExclusive } = seasonRange;
+    const inWindow = (date: string | null, season: number | null): date is string =>
+      date != null && season === seasonId && date >= startDate &&
+      date < endDateExclusive && date <= requestedDate;
 
     Promise.all([
       supabase
@@ -2266,13 +2276,13 @@ export default function TrendsSandboxPage() {
 
         wgoRows.forEach((row) => {
           const date = normalizeDateOnly(row.date);
-          if (!date) return;
+          if (!inWindow(date, row.season_id)) return;
           merged.set(date, {
             date,
             seasonId: row.season_id ?? seasonId,
             toiSeconds: null,
             totalPoints: row.points ?? 0,
-            shots: row.shots ?? 0,
+            shots: asFiniteNumber(row.shots),
             hits: row.hits ?? 0,
             blocks: row.blocked_shots ?? 0,
             ppPoints: row.pp_points ?? 0,
@@ -2302,7 +2312,7 @@ export default function TrendsSandboxPage() {
 
         (nstCountsResponse.data as NstSkaterCountsRow[] | null)?.forEach((row) => {
           const date = normalizeDateOnly(row.date_scraped);
-          if (!date) return;
+          if (!inWindow(date, row.season)) return;
           const current = merged.get(date);
           if (!current && wgoRows.length > 0) return;
           const next =
@@ -2312,7 +2322,7 @@ export default function TrendsSandboxPage() {
               seasonId: row.season ?? seasonId,
               toiSeconds: null,
               totalPoints: row.total_points ?? 0,
-              shots: row.shots ?? 0,
+              shots: asFiniteNumber(row.shots),
               hits: 0,
               blocks: 0,
               ppPoints: 0,
@@ -2347,7 +2357,7 @@ export default function TrendsSandboxPage() {
 
         (nstOiResponse.data as NstSkaterOnIceRow[] | null)?.forEach((row) => {
           const date = normalizeDateOnly(row.date_scraped);
-          if (!date) return;
+          if (!inWindow(date, row.season)) return;
           const current = merged.get(date);
           if (!current) return;
           current.toiSeconds = asFiniteNumber(row.toi) ?? current.toiSeconds;
@@ -2534,8 +2544,13 @@ export default function TrendsSandboxPage() {
     return lookup;
   }, [bandRows]);
 
+  const sampleSize = Number(windowCode.slice(1));
+  const metricSample = skaterTrendRows.slice(-sampleSize)
+    .map((row) => getSkaterMetricValue(row, selectedMetric))
+    .filter((value): value is number => value != null && Number.isFinite(value));
+
   const metricHistoryBundle = useMemo(() => {
-    if (entityType === "skater" && skaterTrendRows.length) {
+    if (entityType === "skater") {
       const metricLabel =
         entityConfig.metrics.find((metric) => metric.key === selectedMetric)?.label ??
         "Metric";
@@ -2544,9 +2559,9 @@ export default function TrendsSandboxPage() {
       );
       const dates = skaterTrendRows.map((row) => new Date(`${row.date}T12:00:00Z`));
       const validRows = points
-        .map((value, index) => ({ value, date: dates[index] }))
+        .map((value, index) => ({ value, date: dates[index], index }))
         .filter(
-          (row): row is { value: number; date: Date } =>
+          (row): row is { value: number; date: Date; index: number } =>
             typeof row.value === "number" && Number.isFinite(row.value)
         );
       if (!validRows.length) {
@@ -2561,13 +2576,21 @@ export default function TrendsSandboxPage() {
       }
       const baseline =
         validRows.reduce((sum, row) => sum + row.value, 0) / validRows.length;
+      const trend = buildTrendData({
+        dates: validRows.map((row) => row.date),
+        points: validRows.map((row) => row.value),
+        window: sampleSize,
+        baseline
+      });
+      // Missing values still occupy their game in the rolling window.
+      const chartPoints = trend.chartPoints.map((point, i) => {
+        const end = validRows[i].index + 1;
+        const known = points.slice(Math.max(0, end - sampleSize), end)
+          .filter((value): value is number => value != null && Number.isFinite(value));
+        return { ...point, rollingAverage: mean(known), sample: `${known.length} of ${sampleSize} games` };
+      });
       return buildHistoryBundleFromTrend({
-        trend: buildTrendData({
-          dates: validRows.map((row) => row.date),
-          points: validRows.map((row) => row.value),
-          window: Number(windowCode.slice(1)) || 5,
-          baseline
-        }),
+        trend: { ...trend, chartPoints },
         title: `${metricLabel} Streaks`,
         subtitle: `Brush and zoom the selected skater metric across the full season`,
         valueLabel: metricLabel,
@@ -2614,24 +2637,29 @@ export default function TrendsSandboxPage() {
     entityConfig.metrics,
     entityType,
     filteredBandHistoryRows,
+    sampleSize,
     selectedMetric,
     skaterTrendRows,
     windowCode
   ]);
 
   const scoreHistoryBundle = useMemo(() => {
-    if (entityType === "skater" && skaterTrendRows.length) {
+    if (entityType === "skater") {
       const fantasySeries = skaterTrendRows.map((row) => row.fantasyScore);
       const baseline = fantasySeries.length
         ? fantasySeries.reduce((sum, value) => sum + value, 0) / fantasySeries.length
         : 0;
+      const trend = buildTrendData({
+        dates: skaterTrendRows.map((row) => new Date(`${row.date}T12:00:00Z`)),
+        points: fantasySeries,
+        window: sampleSize,
+        baseline
+      });
+      const chartPoints = trend.chartPoints.map((point, i) => ({
+        ...point, sample: `${Math.min(i + 1, sampleSize)} of ${sampleSize} games`
+      }));
       return buildHistoryBundleFromTrend({
-        trend: buildTrendData({
-          dates: skaterTrendRows.map((row) => new Date(`${row.date}T12:00:00Z`)),
-          points: fantasySeries,
-          window: Number(windowCode.slice(1)) || 5,
-          baseline
-        }),
+        trend: { ...trend, chartPoints },
         title: "Score Streaks",
         subtitle: "Brush and zoom the full-season fantasy score timeline",
         valueLabel: "Fantasy Score (FHFH default)",
@@ -2669,7 +2697,7 @@ export default function TrendsSandboxPage() {
               : "neutral"
         }))
     });
-  }, [entityType, scoreHistoryData, skaterTrendRows, windowCode]);
+  }, [entityType, sampleSize, scoreHistoryData, skaterTrendRows, windowCode]);
 
   const skaterCorrelationSummary = useMemo(() => {
     if (entityType !== "skater" || !skaterTrendRows.length) return null;
@@ -2678,6 +2706,7 @@ export default function TrendsSandboxPage() {
       entityConfig.metrics.find((metric) => metric.key === selectedMetric)?.label ??
       "Selected Metric";
 
+    const shots = skaterTrendRows.flatMap((row) => row.shots == null ? [] : [row.shots]);
     return {
       metricLabel,
       isFantasySelfCorrelation: selectedMetric === "fantasy_score",
@@ -2688,7 +2717,7 @@ export default function TrendsSandboxPage() {
         }))
       ),
       pointsPerGame: mean(skaterTrendRows.map((row) => row.totalPoints)),
-      shotsPerGame: mean(skaterTrendRows.map((row) => row.shots)),
+      shotsPerGame: shots.length ? mean(shots) : null,
       hitsPerGame: mean(skaterTrendRows.map((row) => row.hits)),
       blocksPerGame: mean(skaterTrendRows.map((row) => row.blocks)),
       ppPointsPerGame: mean(skaterTrendRows.map((row) => row.ppPoints))
@@ -3124,6 +3153,7 @@ export default function TrendsSandboxPage() {
                 </> : null}
                 <p className={styles.barometerCopy}>
                   {getBarometerHelperCopy(activeRow.expectationState)}
+                  {entityType === "skater" && " This saved index may include games from last season. The exact sample is unknown."}
                 </p>
               </div>
               <div
@@ -3297,6 +3327,12 @@ export default function TrendsSandboxPage() {
                 {selectedMetricConfig.label}
               </span>
               : {selectedMetricConfig.description}
+              {entityType === "skater" && selectedEntity && !skaterTrendLoading && !skaterTrendError && (
+                <strong style={{ display: "block" }}>
+                  This season through {requestedDate} · Game average{" "}
+                  {formatNumber(metricSample.length ? mean(metricSample) : null)} · {metricSample.length} of {sampleSize} games
+                </strong>
+              )}
             </p>
           ) : null}
         </div>
@@ -3645,7 +3681,7 @@ export default function TrendsSandboxPage() {
         <div className={styles.bandHeader}>
           <h2>Slate Snapshot</h2>
           <span className={styles.bandStatus}>
-            {entityType === "skater" ? "Ranked by process support index; performance comparison unavailable" : "Quick leaders by current form reading"}
+            {entityType === "skater" ? "Ranked by process support index; performance comparison unavailable. Saved samples may span seasons." : "Quick leaders by current form reading"}
           </span>
         </div>
         <div

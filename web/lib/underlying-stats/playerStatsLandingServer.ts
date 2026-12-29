@@ -482,6 +482,7 @@ type PlayerStatsLandingAggregateMetrics = {
 };
 
 type PlayerStatsLandingAggregationRow = {
+  ixgCoverage?: { total: number; seconds: number; games: number };
   rowKey: string;
   playerId: number;
   playerName: string;
@@ -3907,6 +3908,27 @@ export function buildPlayerStatsLandingSummarySnapshotsFromPayloadRows(
   );
 }
 
+// Keep this on the read row only. Stored summaries are still one per game.
+function ixgCoverage(rows: readonly (PlayerStatsLandingAppearanceContext | PlayerStatsLandingSummaryRow)[]) {
+  const seen = new Set<number>();
+  let total = 0;
+  let seconds = 0;
+  let games = 0;
+  for (const row of rows) {
+    if (seen.has(row.gameId)) continue;
+    seen.add(row.gameId);
+    if (row.kind !== "individual" || !row.hasReliableToi) continue;
+    const value = "metrics" in row ? row.metrics.individual.ixg : row.counts.ixg;
+    const toi = "metrics" in row ? row.metrics.toiSeconds : row.counts.toi;
+    if ("metrics" in row && row.metrics.hasUnknownToi) continue;
+    if (value == null || !Number.isFinite(value) || !Number.isFinite(toi) || toi <= 0) continue;
+    total += value;
+    seconds += toi;
+    games++;
+  }
+  return { total, seconds, games };
+}
+
 function createLandingRowFromAggregation(args: {
   state: PlayerStatsLandingFilterState;
   bundle: PlayerStatsLandingSourceBundle;
@@ -3956,6 +3978,7 @@ function createLandingRowFromAggregation(args: {
     rowKey: tradeDisplay.rowKey,
     playerId: firstContext.playerId,
     playerName: firstContext.playerName,
+    ixgCoverage: firstContext.kind === "individual" ? ixgCoverage(contexts) : undefined,
     positionCode: firstContext.positionCode,
     teamId: tradeDisplay.teamId,
     teamLabel: tradeDisplay.teamLabel,
@@ -4024,6 +4047,7 @@ function createLandingRowFromSummaryRows(args: {
     rowKey: tradeDisplay.rowKey,
     playerId: firstRow.playerId,
     playerName: firstRow.playerName,
+    ixgCoverage: firstRow.kind === "individual" ? ixgCoverage(args.rows) : undefined,
     positionCode: firstRow.positionCode,
     teamId: tradeDisplay.teamId,
     teamLabel: tradeDisplay.teamLabel,
@@ -5069,6 +5093,7 @@ function mapLandingAggregationRowToApiRow(
       shots: row.metrics.individual.shots,
       shootingPct: toPctDecimal(row.metrics.individual.goals, row.metrics.individual.shots),
       ixg: row.metrics.individual.ixg,
+      ixgSample: `${row.ixgCoverage?.games ?? 0} of ${row.gamesPlayed} games`,
       iCf: row.metrics.individual.iCf,
       iFf: row.metrics.individual.iFf,
       iScf: row.metrics.individual.iScf,
@@ -5103,7 +5128,9 @@ function mapLandingAggregationRowToApiRow(
       secondAssistsPer60: toPer60(row.metrics.individual.secondAssists, row.toiSeconds),
       totalPointsPer60: toPer60(totalPoints, row.toiSeconds),
       shotsPer60: toPer60(row.metrics.individual.shots, row.toiSeconds),
-      ixgPer60: toPer60(row.metrics.individual.ixg, row.toiSeconds),
+      ixgPer60: row.ixgCoverage
+        ? toPer60(row.ixgCoverage.total, row.ixgCoverage.seconds)
+        : null,
       iCfPer60: toPer60(row.metrics.individual.iCf, row.toiSeconds),
       iFfPer60: toPer60(row.metrics.individual.iFf, row.toiSeconds),
       iScfPer60: toPer60(row.metrics.individual.iScf, row.toiSeconds),

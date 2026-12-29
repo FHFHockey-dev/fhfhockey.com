@@ -102,6 +102,25 @@ describe("sandbox band status (W1 P0 #24, W3-6 N3)", () => {
     percentile: null, exposure: 19.2, ...overrides,
   });
 
+  it("withholds stored skater ranges without disjoint game evidence on older dates", async () => {
+    const { default: handler } = await import("../../pages/api/v1/sustainability/entity-bands");
+    fixtures.bands = [band({ distribution: { usualRange: {
+      status: "hot", observed: 9, baseline: 1, lower: 0, upper: 2, baselineSeasons: [20262027],
+    } } })];
+    const json = vi.fn();
+    await handler({ method: "GET", query: { entityType: "skater", entityId: "8478402",
+      date: "2026-10-19", metricKey: "pp_goals_per_60" } } as any,
+      { status: () => ({ json }) } as any);
+    expect(json).toHaveBeenCalledWith(expect.objectContaining({
+      success: true, currentRows: [], historyRows: [],
+    }));
+  });
+
+  it("does not substitute a later skater snapshot for a historical request", async () => {
+    const result = await fetchSandboxScores({ entityType: "skater", requestedDate: "2026-10-01" });
+    expect(result.snapshotDate).toBeNull();
+  });
+
   it("reads status from the usual range and compares the observed value, not the shrunk one", async () => {
     fixtures.bands = [band({
       distribution: { usualRange: {
@@ -140,6 +159,18 @@ describe("sandbox score coverage (BC W1-9 A2)", () => {
     fixtures.legacy = [];
     fixtures.unified = [];
     fixtures.bands = [];
+  });
+
+  it("keeps other seasons out of both the skater list and the history", async () => {
+    fixtures.legacy = [
+      { ...baseRow, player_id: 1 },
+      { ...baseRow, player_id: 2, season_id: 20252026 },
+      { ...baseRow, player_id: 1, season_id: 20252026, snapshot_date: "2026-04-01" },
+    ];
+    const query = { entityType: "skater", entityId: 1, requestedDate: "2026-10-19" } as const;
+    expect((await fetchSandboxScores(query)).rows.map(row => row.entityId)).toEqual([1]);
+    expect((await fetchSandboxScoreHistory(query)).rows.map(row => row.snapshotDate))
+      .toEqual(["2026-10-19"]);
   });
 
   it("leaves an all-missing score out of the list and shows the selected one as unavailable", async () => {

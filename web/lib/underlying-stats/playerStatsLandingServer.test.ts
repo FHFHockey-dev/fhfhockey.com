@@ -1357,6 +1357,40 @@ describe("buildPlayerStatsDetailAggregationFromSummaryRows", () => {
     };
   }
 
+  it.each([
+    [0.5, null, 2, 1],
+    [0, null, 0, 1],
+    [null, null, null, 0],
+    [0.5, 0, 1.2, 2],
+  ])("pairs ixG %s and %s with only covered ice time", (first, second, rate, covered) => {
+    const state = createDefaultDetailFilterState({ currentSeasonId: 20252026 });
+    state.primary.statMode = "individual";
+    state.primary.displayMode = "rates";
+    state.primary.strength = "fiveOnFive";
+    const games = [101, 102].map((id, index) => ({
+      id, seasonId: 20252026, date: `2025-10-1${index}`, homeTeamId: 6,
+      awayTeamId: 14, type: 2, startTime: "2025-10-10T23:00:00Z", created_at: "",
+    }));
+    const rows = games.map((game, i) => {
+      const metrics = createSummaryMetrics({ toiSeconds: i ? 600 : 900 });
+      return {
+        kind: "individual", mode: "individual", strength: "fiveOnFive",
+        supportedDisplayModes: ["counts", "rates"], playerId: 1, playerName: "Test",
+        positionCode: "C", gameId: game.id, seasonId: game.seasonId,
+        gameDate: game.date, teamId: 6, teamAbbrev: "AAA", opponentTeamId: 14,
+        isHome: true, hasReliableToi: true,
+        metrics: { ...metrics, individual: { ...metrics.individual, ixg: i ? second : first } },
+      };
+    });
+    const aggregated = buildPlayerStatsDetailAggregationFromSummaryRows({
+      playerId: 1, state, games, rows: [...rows, rows[0]] as any,
+    });
+    const result = buildDetailApiResultFromAggregationRows({ playerId: 1, state, rows: aggregated });
+    expect(result.rows[0]).toMatchObject({
+      gamesPlayed: 2, toiSeconds: 1500, ixgPer60: rate, ixgSample: `${covered} of 2 games`,
+    });
+  });
+
   it("groups one row per season by default and splits season-team rows only when tradeMode is split", () => {
     const games: PlayerStatsSourceGameRow[] = [
       {

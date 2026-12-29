@@ -291,6 +291,26 @@ describe("sandbox expectation presentation", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Skaters" }));
   });
 
+  it("shows only this season through the selected date, including a real zero", async () => {
+    mockScoreResponse(legacyRow);
+    const from = supabaseFromMock.getMockImplementation()!;
+    supabaseFromMock.mockImplementation((table: string) => {
+      const query = from(table);
+      if (table === "nst_gamelog_as_counts") {
+        const data = ["2026-04-01", "2026-10-10", "2026-10-11", "2026-10-12", "2026-10-20"]
+          .map((date_scraped, i) => ({ date_scraped, season: i ? 20262027 : 20252026,
+            gp: 1, ixg: [99, 0, 0.5, 1, 99][i], toi: 900 }));
+        query.then = (resolve: (result: unknown) => unknown) => resolve({ data, error: null });
+      }
+      return query;
+    });
+    render(<TrendsSandboxPage />);
+    expect(await screen.findByText(/2.00 · 3 of 5 games/)).toBeTruthy();
+    expect(screen.getByText(/may include games from last season/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "SOG/60 (Shots / 60)" }));
+    expect(screen.getByText(/— · 0 of 5 games/)).toBeTruthy();
+  });
+
   it("names the band chart and reads games with the arrow keys", async () => {
     // Eastern time: "2026-10-12" must stay Oct 12 (UTC parsing showed Oct 11).
     const previousTz = process.env.TZ;

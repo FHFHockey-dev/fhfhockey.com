@@ -64,6 +64,15 @@ export default async function handler(
           : undefined;
     const limit = parseLimit(req.query.limit);
 
+    // Nightly skater bands lack the game IDs and cutoffs needed to prove
+    // the baseline was complete and disjoint as of each judged window.
+    if (entityType === "skater") {
+      return res.status(200).json({
+        success: true, entityType, requestedDate, snapshotDate: null,
+        windowCode: windowCode ?? "l5", currentRows: [], historyRows: []
+      });
+    }
+
     const payload = await fetchSandboxBands({
       entityType,
       entityId,

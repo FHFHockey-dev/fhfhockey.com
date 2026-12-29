@@ -573,6 +573,7 @@ async function resolveLegacySnapshotDate(args: {
     .from("sustainability_scores")
     .select("snapshot_date")
     .eq("window_code", args.windowCode)
+    .eq("season_id", resolveSeasonIdFromDate(args.requestedDate)!)
     .lte("snapshot_date", args.requestedDate)
     .order("snapshot_date", { ascending: false })
     .limit(1);
@@ -590,22 +591,8 @@ async function resolveLegacySnapshotDate(args: {
     return String(data[0].snapshot_date);
   }
 
-  const latest = await publicSupabase
-    .from("sustainability_scores")
-    .select("snapshot_date")
-    .eq("window_code", args.windowCode)
-    .order("snapshot_date", { ascending: false })
-    .limit(1);
-
-  if (latest.error) {
-    throw new Error(
-      `Failed to resolve latest skater snapshot date: ${latest.error.message}`
-    );
-  }
-
-  return latest.data?.[0]?.snapshot_date
-    ? String(latest.data[0].snapshot_date)
-    : null;
+  // A newer snapshot would leak future games into historical selections.
+  return null;
 }
 
 async function resolveUnifiedSnapshotDate(args: {
@@ -936,6 +923,7 @@ export async function fetchSandboxScores(args: {
       .from("sustainability_scores")
       .select("*", { count: "exact" })
       .eq("snapshot_date", snapshotDate)
+      .eq("season_id", resolveSeasonIdFromDate(requestedDate)!)
       .eq("window_code", windowCode)
       .order("s_100", { ascending: false })
       .limit(limit);
@@ -977,6 +965,7 @@ export async function fetchSandboxScores(args: {
         .from("sustainability_scores")
         .select("*")
         .eq("snapshot_date", snapshotDate)
+        .eq("season_id", resolveSeasonIdFromDate(requestedDate)!)
         .eq("window_code", windowCode)
         .eq("player_id", args.entityId)
         .limit(1)
@@ -1371,6 +1360,7 @@ export async function fetchSandboxScoreHistory(args: {
       .from("sustainability_scores")
       .select("*")
       .eq("player_id", args.entityId)
+      .eq("season_id", resolveSeasonIdFromDate(requestedDate)!)
       .eq("window_code", windowCode)
       .lte("snapshot_date", snapshotDate)
       .order("snapshot_date", { ascending: true })
