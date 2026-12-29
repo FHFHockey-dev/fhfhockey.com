@@ -54,3 +54,22 @@ describe("lines beside a row without a number", () => {
     expect((await forwards(rows)).rows).toEqual([]);
   });
 });
+
+describe("a power play from a repost", () => {
+  const units = ["Karlsson-Crosby-Malkin-Rust-Novak", "Letang-Kindel-McGroarty-Soderblom-Koivunen"];
+  it("shows both units on News, as Lines does, without claiming a session", async () => {
+    const { rows, lineup, team } = await run(7);
+    expect(team.feed).toHaveLength(1);
+    expect(rows).toEqual(units);
+    expect(lineup).toMatchObject({ context: "Session unspecified · reported", notice: null });
+  });
+  it.each<[string, (review: any) => void]>([
+    ["credits another author", review => { review.review_text = review.raw_text = review.raw_text.replace("@PensInsideScoop", "@SomebodyElse"); }],
+    ["differs from the original by a name", review => { review.review_text = review.raw_text = review.raw_text.replace("Rust", "Dewar"); }],
+    ["was changed in the review", review => { review.review_text = `${review.raw_text} (corrected)`; }],
+  ])("stays without units when the stored text %s", async (_why, change) => {
+    const { card, rows } = await run(7, {}, tables => change(tables.tweet_pattern_review_items![0]));
+    expect(card).not.toBeNull();
+    expect(rows).toEqual([]);
+  });
+});

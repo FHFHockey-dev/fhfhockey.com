@@ -1200,7 +1200,7 @@ export async function fetchNewsFeedItems(args: {
       && hasNumberedPowerPlay(item.blurb) && review?.metadata && retained
       && JSON.stringify(retained) === JSON.stringify(review.metadata.retainedInterpretation)) {
       const inGame = retained.lineContext?.phase === "in_game";
-      const ppRoster = roster ?? (inGame ? cardAvailabilityRoster(item, review, publicItem, true) : null);
+      const ppRoster = roster ?? cardAvailabilityRoster(item, review, publicItem, true);
       const gameId = item.metadata?.retainedGameId;
       if (ppRoster && gameId === review.metadata.retainedGameId && (gameId === null || inGame && Number.isSafeInteger(gameId))) {
         const units = unboundPowerPlayPersonnel(ppRoster.text, retained, item.team_id, parseTweetUrl(publicItem.source_url).handle,
