@@ -2920,6 +2920,19 @@ test("a two-week view never widens a phone page", async ({ page }) => {
 });
 
 type PlanRow = [name: string, team: string, position: string, rostered: boolean, days: number[], points: number | null, droppable?: boolean];
+async function expectReadablePlanTags(plan: import("@playwright/test").Locator) {
+  const tags = plan.locator("[data-strip] > span");
+  await expect(tags.first()).toBeVisible();
+  const clipped = await tags.evaluateAll(labels => labels.filter(label => {
+    const text = label.getBoundingClientRect(), strip = label.parentElement!.getBoundingClientRect();
+    const style = getComputedStyle(label);
+    return style.fontSize !== "14px" || style.transform !== "none" ||
+      text.left < strip.left - 0.5 || text.right > strip.right + 0.5 ||
+      text.top < strip.top - 0.5 || text.bottom > strip.bottom + 0.5;
+  }).map(label => label.textContent));
+  expect(clipped).toEqual([]);
+}
+
 async function openPlanGrid(page: import("@playwright/test").Page, rows: PlanRow[], slots: Record<string, number>, adds: number, chances: Record<string, (day: number) => number | null> = {}) {
   const { workspace: base } = compactWorkspace(2), day = (index: number) => `2026-10-${String(5 + index).padStart(2, "0")}`;
   const players = rows.map(([name, team, position, rostered, , , droppable], index) => ({ ...continuity.fixturePlayer(index + 1, name, team), eligiblePositions: [position], playerClass: position === "G" ? "goalie" as const : "skater" as const,
@@ -2938,6 +2951,7 @@ async function openPlanGrid(page: import("@playwright/test").Page, rows: PlanRow
   await page.getByRole("button", { name: "Plan", exact: true }).first().click();
   const plan = page.getByRole("region", { name: "Suggested plan" });
   await expect(plan).toContainText("ADD 1");
+  await expectReadablePlanTags(plan);
   return plan;
 }
 
@@ -2953,6 +2967,7 @@ test("the Plan grid names whose starts a partial net leaves out, on desktop and 
   await expect(move.locator("[data-diff-points]")).toHaveAttribute("title", "Finley First's projected points: 2.0");
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(plan.getByRole("list", { name: "Plan by day" })).toContainText("partial");
+  await expectReadablePlanTags(plan);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 });
 

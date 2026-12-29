@@ -11,10 +11,10 @@
 .day header b[data-sign="up"] { color: s.$good; }
 .day header b[data-sign="down"] { color: s.$bad; }
 .day header span, .day small, .open { color: s.$ink-muted; font-size: s.$text-xs; }
-.day .spot { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: v.$space-xxs; width: 100%; min-height: 62px; justify-content: center; padding: v.$space-xxs v.$space-xxs v.$space-xxs 24px; border-radius: s.$radius-small; color: s.$ink; font: inherit; text-align: left; }
-.strip { @include stream.strip; width: 20px; }
+.day .spot { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: v.$space-xxs; width: 100%; min-height: 62px; justify-content: center; padding: v.$space-xxs; border-radius: s.$radius-small; color: s.$ink; font: inherit; text-align: left; }
+.strip { @include stream.strip; position: static; flex: none; width: auto; height: 16px; border-radius: 3px 3px 0 0; }
 .day .strip { color: #0f1f17; }
-.strip > span { flex: none; font-size: s.$text-micro; transform: rotate(-90deg); }
+.strip > span { flex: none; font-size: 14px; letter-spacing: 0; }
 .day .spot[data-idle] > .strip { @include stream.strip-resting; }
 .day .spot, .day .spot:hover { @include stream.cell; }
 .day .spot:focus-visible { outline: 2px solid s.$accent; outline-offset: 2px; }

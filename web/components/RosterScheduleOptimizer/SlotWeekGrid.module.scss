@@ -178,20 +178,19 @@ td[data-pulse] .cellButton, td[data-pulse] .cellBody, td[data-pulse] .empty { an
 
 // A streaming plan over the week: the spot being rotated has its own look (_stream.scss) and says STREAM, ADD and DROP in
 // words, so it never relies on colour alone.
-.grid [data-stream] { position: relative; padding-left: calc(#{stream.$strip} + 3px) !important; @include stream.cell; }
+.grid [data-stream] { position: relative; @include stream.cell; }
 .grid [data-stream][data-bench]:not([data-move]) { @include stream.resting; }
 // A rating on the green cell sits on the same dark ground as in a move cell, so its colour keeps the contrast it has elsewhere.
 .grid [data-stream] .forecastPoints .points[data-tier] { background-color: stream.$pill; background-image: linear-gradient(var(--tier-tint), var(--tier-tint)); }
 .points[data-tier="high"] { --tier-tint: color-mix(in srgb, #{v.$success-color} 18%, transparent); }
 .points[data-tier="mid"] { --tier-tint: color-mix(in srgb, #{v.$warning-color} 14%, transparent); }
 .points[data-tier="low"] { --tier-tint: color-mix(in srgb, #{v.$color-coral-500} 18%, transparent); }
-.strip { @include stream.strip; }
-// "ADD 1/3" and "STREAM 1" are condensed to the cell's height; the words are also in the cell's label and tooltip.
-.strip > span { flex: none; font-size: 10px; letter-spacing: 0; transform: rotate(-90deg) scaleX(.76); }
-.strip[data-strip="long"] > span { transform: rotate(-90deg) scaleX(.64); }
+$tag-height: 16px;
+.strip { @include stream.strip; inset: 0 0 auto; width: auto; height: $tag-height; border-radius: 3px 3px 0 0; }
+.strip > span { flex: none; font-size: 14px; letter-spacing: 0; }
 .grid [data-stream][data-bench]:not([data-move]) .strip { @include stream.strip-resting; }
-.grid [data-move] { display: flex; flex-direction: column; justify-content: stretch; gap: 0; padding-block: 0; padding-right: 0; opacity: 1; overflow: hidden; }
-.added, .dropped { flex: 1 1 0; display: flex; align-items: center; gap: 1px; min-width: 0; margin-left: -3px; padding-inline: 1px; font-size: s.$text-xs; line-height: 1; white-space: nowrap; }
+.grid [data-move] { display: flex; flex-direction: column; justify-content: stretch; gap: 0; padding: 0; opacity: 1; overflow: hidden; }
+.added, .dropped { flex: 1 1 0; display: flex; align-items: center; gap: 1px; min-width: 0; padding-inline: 1px; font-size: s.$text-xs; line-height: 1; white-space: nowrap; }
 .added { @include stream.added; }
 .dropped { @include stream.dropped; }
 .dropped[data-none] { background: none; color: s.$ink-muted; }
@@ -250,8 +249,7 @@ td[data-pulse] .cellButton, td[data-pulse] .cellBody, td[data-pulse] .empty { an
 // The footer label is wider than the rail, so it starts at the rail's edge instead of being clipped on both sides.
 .footRow .corner { justify-content: flex-start; overflow: visible; white-space: nowrap; }
 .footRow .footer { padding-left: v.$space-md; }
-// The Plan view fits a full lineup without scrolling (D5). A move takes no more height than any other cell, so rows stay two
-// lines high while they fit; a long lineup, or a short window, puts rows no streaming spot uses on one line.
+// In a long lineup or a short window, rows without a streaming spot can fit on one line.
 .grid[data-plan] { --cell-height: 36px; }
 // The Position view's rows give up height only as far as a full lineup, its bench line and the filled counts need, from
 // 40px down to 36px; past that it scrolls (TJ #522). --fit-rest is all but the rows themselves: heads, counts and borders.
@@ -282,6 +280,9 @@ td[data-pulse] .cellButton, td[data-pulse] .cellBody, td[data-pulse] .empty { an
 @media (max-height: 940px) { .grid[data-plan][data-size="medium"] { --cell-height: 31px; } .grid[data-plan][data-size="medium"] tbody :is(.cellButton, .cellBody) { line-height: 15px; } }
 @media (max-height: 899px) { .grid[data-plan][data-size="medium"] { @include one-line-rows; } }
 @media (max-height: 1079px) { .grid[data-plan][data-size="large"] { @include one-line-rows; } }
+// Add one horizontal label above two 16px lines only on rows that actually show a stream, including a locked start.
+.grid[data-plan][data-size] tbody .row:has([data-stream]) { --cell-height: #{$tag-height + 34px}; }
+.grid[data-fit] tbody [data-stream] { padding-top: $tag-height; }
 .fold.fold { width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .benchCount, .reserveCount { display: block; overflow: hidden; color: s.$ink-muted; font-size: s.$text-xs; line-height: 22px; text-overflow: ellipsis; white-space: nowrap; }
 .benchCount { padding-inline: v.$space-xxs; }
