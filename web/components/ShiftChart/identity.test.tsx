@@ -27,7 +27,7 @@ const OTHER = "Unable to load this game: the NHL answered with a different game.
 type Part = "box" | "shifts" | "pbp";
 const reply = (value: unknown) =>
   new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
-function answers(asked: number, wrong: Part[], state = "FINAL") {
+function answers(asked: number, wrong: Part[], state = "FINAL", unverified?: { part: Part; id?: unknown }) {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     const target = decodeURIComponent(url);
     if (target.includes("/schedule/")) {
@@ -38,6 +38,10 @@ function answers(asked: number, wrong: Part[], state = "FINAL") {
     const id = Number(/\d{6,}/.exec(target)![0]);
     const f = gameFixture(id === asked && wrong.includes(part) ? 2026020042 : id);
     if (wrong.includes("box")) f.box.gameState = state;
+    if (part === unverified?.part) {
+      if (part !== "shifts") return reply({ ...f[part], id: unverified.id });
+      return reply({ data: f.shifts.data.map((row, i) => i === 3 ? { ...row, gameId: unverified.id } : row) });
+    }
     return reply(f[part]);
   }));
 }
@@ -67,6 +71,38 @@ describe("game number", () => {
   it("refuses a play list without a game number", () => {
     const f = gameFixture();
     expect(() => normalizeGame(f.box, f.shifts, { plays: f.pbp.plays })).toThrow(OTHER);
+  });
+  it.each<[Part, unknown]>([
+    ["box", undefined],
+    ["shifts", undefined],
+    ["pbp", null],
+    ["pbp", "2026020043"],
+    ["pbp", 0],
+    ["pbp", 1.5],
+  ])("refuses an unverified %s number %s without claiming a different game", async (part, id) => {
+    answers(2026020043, [], "FINAL", { part, id });
+    const error = await failure(2026020043);
+    expect(error?.message).toBe("Unable to load this game: we couldn't verify the game ID.");
+    expect(error).not.toBeInstanceOf(UnavailableGameError);
+  });
+  it("keeps the selection without a chart when the play list has no ID, then retries with fresh answers", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    answers(2026020043, [], "FINAL", { part: "pbp" });
+    render(<ShiftChart />);
+    fireEvent.change(screen.getByLabelText("Select date"), { target: { value: "2026-10-10" } });
+    await screen.findByRole("option", { name: "UTA vs COL" });
+    fireEvent.change(screen.getByLabelText("Select game"), { target: { value: "2026020043" } });
+    expect((await screen.findByRole("alert")).textContent).toContain("we couldn't verify the game ID.");
+    expect(screen.queryByText(OTHER)).toBeNull();
+    expect(screen.queryByRole("region", { name: "Scrollable shift chart" })).toBeNull();
+    expect((screen.getByLabelText("Select date") as HTMLInputElement).value).toBe("2026-10-10");
+    expect((screen.getByLabelText("Select game") as HTMLSelectElement).value).toBe("2026020043");
+
+    answers(2026020043, []);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("region", { name: "Scrollable shift chart" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect((screen.getByLabelText("Select game") as HTMLSelectElement).value).toBe("2026020043");
   });
   it("keeps two right games loading at once", async () => {
     answers(2026020043, []);

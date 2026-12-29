@@ -20,6 +20,13 @@ async function json(url: string): Promise<unknown> {
   return response.json();
 }
 
+function checkGameId(value: unknown, requested: number) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+    throw new Error("Unable to load this game: we couldn't verify the game ID.");
+  }
+  if (value !== requested) throw new Error(OTHER_GAME_MESSAGE);
+}
+
 // Only share requests while in flight: retries always obtain fresh data, with no stale global cache.
 const pendingGames = new Map<number, Promise<Game>>();
 export function loadGame(id: number): Promise<Game> {
@@ -34,7 +41,12 @@ export function loadGame(id: number): Promise<Game> {
   ])
     .then(([box, shifts, plays]) => {
       // Before anything else, so an unfinished other game can't pass its date on either.
-      if ((box as { id?: unknown } | null)?.id !== id) throw new Error(OTHER_GAME_MESSAGE);
+      checkGameId((box as { id?: unknown } | null)?.id, id);
+      checkGameId((plays as { id?: unknown } | null)?.id, id);
+      const rows = (shifts as { data?: unknown } | null)?.data;
+      if (Array.isArray(rows)) {
+        for (const row of rows) checkGameId(row?.gameId, id);
+      }
       return normalizeGame(box, shifts, plays);
     })
     .finally(() => pendingGames.delete(id));
