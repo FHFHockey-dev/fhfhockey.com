@@ -104,6 +104,23 @@ Fowler`
     expect(card({ situation: "pp" }, pp).rows).toEqual([]);
   });
 
+  it("reads a practice post by the same words as Lines, and never by another post's game", () => {
+    const pp = [unit("pp", 1, ["A", "B", "C", "D", "E"])];
+    const card = (interpretation: Record<string, unknown>, binding: Record<string, unknown> = {}) => readNewsLineupPresentation({
+      subcategory: "POWER PLAY", teamId: 7, metadata: snapshot(pp, interpretation, binding) });
+    // "Practiced", "practicing", "optional skate": practice for Lines, but no word of the older, shorter list.
+    const practiced = { context: "unknown", lineContext: { context: "practice", phase: "pregame" } };
+    expect(card(practiced)).toMatchObject({ context: "Practice snapshot", notice: null, rows: [{ label: "PP1" }] });
+    // "Practiced the power play today": "today" alone made it a game post without a game.
+    expect(card({ ...practiced, context: "game" })).toMatchObject({ context: "Practice snapshot", rows: [{ label: "PP1" }] });
+    expect(card({ ...practiced, context: "game" }, { gameId: 2026020001 })).toMatchObject({ context: "Game snapshot", rows: [{ label: "PP1" }] });
+    // Without a word for practice nothing changes.
+    for (const context of [null, "projected", "warmup", "game"]) {
+      expect(card({ context: "unknown", lineContext: { context } }).rows).toEqual([]);
+      expect(card({ context: "game", lineContext: { context } }).rows).toEqual([]);
+    }
+  });
+
   it("requires the card's team, roster membership and, for game posts, the snapshot's NHL game", () => {
     const forwards = [unit("es_forward", 1, ["A", "B", "C"])];
     expect(readNewsLineupPresentation({ teamId: 7, metadata: snapshot(forwards) }).rows).toHaveLength(1);

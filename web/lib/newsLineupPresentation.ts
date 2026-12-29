@@ -132,7 +132,10 @@ export function validatedNewsLineupRows(snapshot: unknown, teamId: number | null
   const interpretation = record(lineup?.interpretation);
   if (lineup?.version !== 1 || !binding || !interpretation || !Number.isSafeInteger(teamId) || binding.teamId !== teamId) return null;
   const lineContext = record(interpretation.lineContext)?.context;
-  const kind = interpretation.context;
+  // Lines reads the session from lineContext, which knows more words for practice ("practiced", "optional skate"). Follow
+  // it when the shorter list found none, or took "today" for a game the post isn't bound to.
+  const kind = lineContext === "practice" && (interpretation.context === "unknown"
+    || interpretation.context === "game" && !Number.isSafeInteger(binding.gameId)) ? "practice" : interpretation.context;
   // Game and warm-up posts need the snapshot's own NHL game; practice and camp posts have none.
   const unspecified = kind === "unknown" && lineContext == null && binding.gameId == null
     && typeof creditedTweetId === "string" && creditedTweetId.length > 0 && binding.sourceTweetId === creditedTweetId;
