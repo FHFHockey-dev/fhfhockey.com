@@ -5,6 +5,7 @@ import { contributionLedger } from "./contributionLedger";
 import { nextDrop } from "./nextDrop";
 import { evaluatePlan } from "./planning";
 import type { PlanIntent, PlanningSnapshot, PlanStep } from "./planningTypes";
+import { DROP_MARKS } from "./retention";
 import { policy, WEEK, week, type Row } from "./syntheticWeek.fixture";
 import { defaultIntent } from "./workspace";
 vi.mock("../player-forecasts/rsoUsePolicy", async original => ({ ...await original<typeof rsoPolicy>(), currentRsoUsePolicy: () => policy }));
@@ -36,6 +37,27 @@ describe("who is named", () => {
   });
   it("before any move the plan's first drop is the next one, by time and not by order in the list", () => {
     expect(ask(league(), [], { weekPlan: [step("other", "high", `${WEEK[3]}T10:00:00Z`), step("new", "low")] })).toMatchObject({ playerId: "low", source: "plan" });
+  });
+  describe("the week plan can be older than the last tick, so its next drop has to be allowed now", () => {
+    const weekPlan = [step("new", "low"), step("other", "high", `${WEEK[3]}T10:00:00Z`), step("weak", "mid", `${WEEK[4]}T10:00:00Z`)], first = [step("new", "low")];
+    const named = (change: (snapshot: PlanningSnapshot) => void, wishes = intent, plan = weekPlan) => { const snapshot = league(change); return nextDrop({ snapshot, intent: wishes, evaluation: after(snapshot, first, wishes), addsLeft: 2, weekPlan: plan }); };
+    it("kept, 50% owned or more, unknown share, undroppable, listed as out: the plan's next one after him is named", () => {
+      expect(named(() => {})).toMatchObject({ playerId: "high", source: "plan" });
+      expect(named(() => {}, { ...intent, protectedPlayerIds: ["high"] })).toMatchObject({ playerId: "mid", source: "plan" });
+      for (const change of [{ ownership: 50 }, { ownership: null }, { canDrop: false }, { injury: { status: "O", label: "Out" } }]) expect(named(snapshot => Object.assign(player(snapshot, "high"), change)), JSON.stringify(change)).toMatchObject({ playerId: "mid", source: "plan" });
+    });
+    it("with no other drop in the plan the fewest points decide", () => {
+      expect(named(() => {}, { ...intent, protectedPlayerIds: ["high"] }, weekPlan.slice(0, 2))).toEqual({ playerId: "mid", pointsLeft: 4, source: "fewest" });
+    });
+    it("whoever is ticked under Drop is named whatever his share, and nobody not ticked", () => {
+      const ticked = { ...intent, protectedPlayerIds: [DROP_MARKS, "mid", "star"] };
+      expect(named(snapshot => { player(snapshot, "high").ownership = 90; }, ticked)).toMatchObject({ playerId: "high", source: "plan" });
+      expect(named(() => {}, { ...intent, protectedPlayerIds: [DROP_MARKS, "high", "star"] })).toMatchObject({ playerId: "mid", source: "plan" });
+    });
+    it("a pickup of this plan whose droppability Yahoo doesn't state may be its next drop, once nothing protects him", () => {
+      const plan = [step("new", "low"), step("other", "new", `${WEEK[4]}T10:00:00Z`)], misses = (id: string) => id === "new", snapshot = league(row => { player(row, "new").canDrop = null; });
+      expect(nextDrop({ snapshot, intent, evaluation: after(snapshot, first), addsLeft: 2, weekPlan: plan, misses })).toMatchObject({ playerId: "new", source: "plan", because: "out_of_every_game" });
+    });
   });
   it("P2: with no adds left nobody is named", () => {
     expect(ask(league(), [step("new", "low")], { addsLeft: 0 })).toEqual({ playerId: null, reason: "no_adds" });

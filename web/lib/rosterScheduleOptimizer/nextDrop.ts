@@ -68,15 +68,18 @@ export function nextDrop({ snapshot, intent, evaluation, weekPlan, chosen = [], 
   const guarded = (playerId: string) => { const state = pickup(playerId); return state && "until" in state ? state : undefined; };
   const because = (playerId: string) => { const state = pickup(playerId); return state && "out" in state && state.out ? { because: "out_of_every_game" as const } : {}; };
 
+  /** Today's rule of who may be dropped. Yahoo doesn't say of a free agent whether he may be dropped later; only its plain "no" counts. */
+  const reserved = reservedPlayerIds(snapshot.roster), allowed = (id: string) => { const row = snapshot.players.find(player => player.id === id);
+    return !!row && dropEligible(added.has(id) && row.canDrop === null ? { ...row, canDrop: true } : row, intent, reserved); };
+
+  // The week plan can be older than the last Keep or Drop tick, or than Yahoo's newest shares, so the rule holds here too.
   if (weekPlan && moves.every(move => weekPlan.some(step => same(step, move)))) {
     const next = weekPlan.filter(step => !moves.some(move => same(step, move))).sort((a, b) => Date.parse(a.effectiveAt) - Date.parse(b.effectiveAt))
-      .map(leaving).find(id => id !== null && !gone.has(id) && (added.has(id) || snapshot.roster.some(row => row.playerId === id)) && !guarded(id));
+      .map(leaving).find(id => id !== null && !gone.has(id) && (added.has(id) || snapshot.roster.some(row => row.playerId === id)) && allowed(id) && !guarded(id));
     if (next) return { playerId: next, pointsLeft: shown(next), source: "plan", ...because(next) };
   }
-  // Yahoo doesn't say of a free agent whether he may be dropped later; only its plain "no" counts.
-  const reserved = reservedPlayerIds(snapshot.roster), mayGo = [...snapshot.roster.map(row => row.playerId), ...added.keys()].filter(id => !gone.has(id))
-    .flatMap(id => { const row = snapshot.players.find(player => player.id === id); return row ? [added.has(id) && row.canDrop === null ? { ...row, canDrop: true } : row] : []; })
-    .filter(player => dropEligible(player, intent, reserved) && (added.has(player.id) || "because" in because(player.id) || !noGamesLeft(snapshot, player)));
+  const mayGo = [...snapshot.roster.map(row => row.playerId), ...added.keys()].filter(id => !gone.has(id) && allowed(id)).flatMap(id => snapshot.players.find(player => player.id === id) ?? [])
+    .filter(player => added.has(player.id) || "because" in because(player.id) || !noGamesLeft(snapshot, player));
   const all = suggestedDrop(mayGo, player => left(player.id)).player, free = suggestedDrop(mayGo.filter(player => !guarded(player.id)), player => left(player.id)).player;
   if (!all) return { playerId: null, reason: "nobody" };
   if (!free) return { playerId: all.id, pointsLeft: shown(all.id), source: "only_one", until: guarded(all.id)?.until ?? null };
