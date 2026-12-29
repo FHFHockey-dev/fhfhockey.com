@@ -64,3 +64,36 @@ describe.each<[string, () => any]>([["Draft Pro", useDraftProAccess], ["provider
     expect(seen.filter((value) => value.includes("for-one"))).toEqual([]); expect(new Set(sent)).toEqual(new Set(["two-1"])); expect(result.current.access.reason).toBe("for-two-1");
   });
 });
+
+describe("provider verification deadline", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("rechecks a late answer within a minute and bounds repeats if the clock stays ahead", async () => {
+    const deadline = new Date(Date.now() - 1).toISOString();
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true, status: 200, json: async () => ({ data: { access: { eligible: true, expiresAt: null, nextVerificationAt: deadline } } }),
+    })));
+    const { result } = renderHook(() => useProviderSyncAccess(), { wrapper });
+    await settle();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2 * 3_600_000); });
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(result.current).toMatchObject({ status: "error", access: null });
+    await focus();
+    expect(fetch).toHaveBeenCalledTimes(5);
+  });
+
+  it("preserves the Draft Pro schedule for an elapsed verification time", async () => {
+    const deadline = new Date(Date.now() - 1).toISOString();
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true, status: 200, json: async () => ({ data: { access: { eligible: true, expiresAt: null, nextVerificationAt: deadline } } }),
+    })));
+    renderHook(() => useDraftProAccess(), { wrapper });
+    await settle();
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_600_000); });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});

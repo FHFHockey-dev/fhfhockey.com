@@ -14,6 +14,8 @@ export type AccountAccessState<T> = {
 const EMPTY_STATE: AccountAccessState<never> = { status: "idle", access: null, error: null };
 const CHECKING_STATE: AccountAccessState<never> = { status: "loading", access: null, error: null };
 const MAX_REFRESH_DELAY_MS = 24 * 60 * 60 * 1000;
+const VERIFICATION_RETRY_MS = 60_000;
+const MAX_VERIFICATION_RETRIES = 3;
 
 /** Server access is authoritative. This adapter fails closed between refreshes.
  * Access is read for the account the page is showing, or not at all. A page that already knows its account passes it. */
@@ -40,7 +42,7 @@ export function useAccountAccess<T extends AccessTiming>(endpoint: string, pageA
     timerRef.current = null;
   }, []);
 
-  const refresh = useCallback(async () => {
+  const request = useCallback(async function check(retries: number): Promise<T | null> {
     clearPending();
     const epoch = ++epochRef.current;
     const controller = new AbortController();
@@ -74,14 +76,21 @@ export function useAccountAccess<T extends AccessTiming>(endpoint: string, pageA
       }
       if (!isCurrent()) return null;
       const access = body.data.access as T;
-      if (access.eligible && access.expiresAt !== null && (!Number.isFinite(Date.parse(access.expiresAt)) || Date.parse(access.expiresAt) <= Date.now())) throw new Error("Premium access has expired. Please check your access again.");
+      const now = Date.now();
+      if (access.eligible && access.expiresAt !== null && (!Number.isFinite(Date.parse(access.expiresAt)) || Date.parse(access.expiresAt) <= now)) throw new Error("Premium access has expired. Please check your access again.");
+      // The server may still accept the exact boundary. Give it time to pass,
+      // but stop and fail closed if the browser clock stays far ahead.
+      const overdue = endpoint.split("?")[0] === "/api/v1/account/provider-sync" &&
+        access.eligible && !!access.nextVerificationAt && Date.parse(access.nextVerificationAt) <= now;
+      if (overdue && retries >= MAX_VERIFICATION_RETRIES) throw new Error("Premium access is unavailable.");
       setState({ status: "ready", access, error: null });
       const deadlines = [access.expiresAt, access.nextVerificationAt]
         .flatMap((value) => value ? [new Date(value).getTime()] : [])
-        .filter((value) => Number.isFinite(value) && value > Date.now());
+        .filter((value) => Number.isFinite(value) && value > now);
+      if (overdue) deadlines.push(now + VERIFICATION_RETRY_MS);
       if (deadlines.length) {
-        const delay = Math.max(1, Math.min(MAX_REFRESH_DELAY_MS, Math.min(...deadlines) - Date.now()));
-        timerRef.current = window.setTimeout(() => void refresh(), delay);
+        const delay = Math.max(1, Math.min(MAX_REFRESH_DELAY_MS, Math.min(...deadlines) - now));
+        timerRef.current = window.setTimeout(() => void check(overdue ? retries + 1 : 0), delay);
       }
       return access;
     } catch (error) {
@@ -90,6 +99,8 @@ export function useAccountAccess<T extends AccessTiming>(endpoint: string, pageA
       return null;
     }
   }, [accountId, clearPending, endpoint]);
+
+  const refresh = useCallback(() => request(0), [request]);
 
   useEffect(() => {
     mountedRef.current = true;
