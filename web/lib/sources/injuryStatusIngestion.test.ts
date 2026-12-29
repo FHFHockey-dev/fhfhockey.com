@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   buildTeamStatusDirectory,
   detectReturningStatusRows,
+  fetchCurrentHomepagePlayerStatuses,
+  fetchCurrentPlayerStatusRows,
   mapPlayerStatusRowsToHomepageRows,
   normalizeBellMediaInjuryRows,
   normalizeGameDayTweetsNewsStatusRows,
@@ -385,6 +387,185 @@ describe("injuryStatusIngestion", () => {
   });
 });
 
+
+describe("Home injury history", () => {
+  const [out] = normalizeBellMediaInjuryRows({
+    rawTeams: [{
+      competitor: { shortName: "Tampa Bay" },
+      playerInjuries: [{ status: "Out", player: { displayName: "Sam Vale" } }]
+    }],
+    snapshotDate: "2035-12-10",
+    observedAt: "2035-12-10T12:00:00Z",
+    directory: buildTeamStatusDirectory(),
+    rosterByTeam: new Map([[14, [{ playerId: 7, fullName: "Sam Vale", lastName: "Vale", teamId: 14 }]]])
+  });
+  const [back] = normalizeGameDayTweetsNewsStatusRows({
+    items: [{
+      classification: "returning", playerId: 7, playerName: " SAM VALE ", teamId: 14,
+      teamAbbreviation: "TBL", sourceHandle: null, sourceUrl: "https://example.invalid",
+      tweetUrl: null, postedLabel: null, text: "Sam Vale will play."
+    }],
+    snapshotDate: "2035-12-12",
+    observedAt: "2035-12-12T12:00:00Z"
+  });
+  const oldInjury = mapPlayerStatusRowsToHomepageRows([out]);
+
+  function source(rows: object[], players: object[] = [{ id: 7, position: "C" }]) {
+    const lookup = vi.fn().mockResolvedValue({ data: players, error: null });
+    const history = {
+      select: () => history, order: () => history, limit: () => ({ data: rows, error: null })
+    };
+    const supabase = {
+      from: (table: string) => table === "player_status_history" ? history : {
+        select: (fields: string) => ({ in: (key: string, ids: number[]) => lookup(table, fields, key, ids) })
+      }
+    };
+    return { supabase, lookup };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2035-12-16T12:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("shows the three-day return, then closes only its older injury at expiry", async () => {
+    const db = source([out, back]);
+    vi.setSystemTime(new Date("2035-12-14T12:00:00Z"));
+    expect(await fetchCurrentHomepagePlayerStatuses(db)).toEqual(mapPlayerStatusRowsToHomepageRows([back]));
+    expect(db.lookup).not.toHaveBeenCalled();
+    vi.setSystemTime(new Date("2035-12-15T12:00:00Z"));
+    expect(await fetchCurrentHomepagePlayerStatuses(db)).toEqual([]);
+    expect(db.lookup).toHaveBeenCalledWith("players", "id,position", "id", [7]);
+    expect(await fetchCurrentPlayerStatusRows(db)).toMatchObject([{ player_id: 7, status_state: "injured" }]);
+    expect(db.lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves other players, clubs, names and later injuries visible after expiry", async () => {
+    const others = [
+      { ...out, player_id: 8 },
+      { ...out, team_id: 9, team_abbreviation: "OTT" },
+      { ...out, player_name: "Sam Vail" },
+      { ...out, snapshot_date: "2035-12-15", observed_at: "2035-12-15T13:00:00Z" }
+    ];
+    const current = (rows: typeof others) => mapPlayerStatusRowsToHomepageRows(selectCurrentPlayerStatusRows({ rows }));
+    const db = source([out, back, ...others]);
+    expect(await fetchCurrentHomepagePlayerStatuses(db)).toEqual(current(others));
+    expect(db.lookup).not.toHaveBeenCalled();
+    expect(await fetchCurrentHomepagePlayerStatuses(source([back, ...others.slice(0, 3), out])))
+      .toEqual(current(others.slice(0, 3)));
+  });
+
+  it.each([
+    {
+      scenario: "a later injury written to an earlier snapshot",
+      injuryDay: "2044-06-04", injuryTime: "2044-06-09T13:00:00Z",
+      returnDay: "2044-06-06", returnTime: "2044-06-06T12:00:00Z", expiry: "2044-06-09T12:00:00Z"
+    },
+    {
+      scenario: "a return written to a future snapshot before the injury",
+      injuryDay: "2044-06-06", injuryTime: "2044-06-06T13:00:00Z",
+      returnDay: "2044-06-07", returnTime: "2044-06-05T12:00:00Z", expiry: "2044-06-08T12:00:00Z"
+    }
+  ])("keeps the newer Out for $scenario", async ({ injuryDay, injuryTime, returnDay, returnTime, expiry }) => {
+    vi.setSystemTime(new Date("2044-06-10T12:00:00Z"));
+    const injury = {
+      ...out, snapshot_date: injuryDay, observed_at: injuryTime, updated_at: injuryTime, status_detail: "Second injury"
+    };
+    const returned = {
+      ...back, snapshot_date: returnDay, observed_at: returnTime, updated_at: returnTime, status_expires_at: expiry
+    };
+    for (const rows of [[returned, injury], [injury, returned]]) {
+      const db = source(rows);
+      expect(await fetchCurrentHomepagePlayerStatuses(db)).toEqual(mapPlayerStatusRowsToHomepageRows([injury]));
+      expect(db.lookup).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each([back.observed_at, "2035-12-12T07:00:00-05:00", null, "", "invalid"])(
+    "preserves the older snapshot when the injury observation is tied or unknown (%s)",
+    async observed_at => {
+      const db = source([{ ...out, observed_at }, back]);
+      expect(await fetchCurrentHomepagePlayerStatuses(db)).toEqual(oldInjury);
+      expect(db.lookup).not.toHaveBeenCalled();
+    }
+  );
+
+  it("requires both snapshot order and observed order across dates", async () => {
+    const justBefore = { ...out, observed_at: "2035-12-12T11:59:59.999Z" };
+    expect(await fetchCurrentHomepagePlayerStatuses(source([back, justBefore]))).toEqual([]);
+    const newerDay = { ...justBefore, snapshot_date: "2035-12-13" };
+    expect(await fetchCurrentHomepagePlayerStatuses(source([back, newerDay])))
+      .toEqual(mapPlayerStatusRowsToHomepageRows([newerDay]));
+  });
+
+  it("keeps same-day source priority and requires a strictly later return for equal ranks", async () => {
+    const sameDay = { ...out, snapshot_date: back.snapshot_date, observed_at: "2035-12-12T10:00:00Z" };
+    const read = (row: typeof out) => fetchCurrentHomepagePlayerStatuses(source([back, row]));
+    expect(await read(sameDay)).toEqual(mapPlayerStatusRowsToHomepageRows([sameDay]));
+    const sameRank = { ...sameDay, source_rank: back.source_rank };
+    for (const observed_at of [back.observed_at, "2035-12-12T14:00:00Z", ""]) {
+      const injury = { ...sameRank, observed_at };
+      expect(await read(injury)).toEqual(mapPlayerStatusRowsToHomepageRows([injury]));
+    }
+    expect(await read(sameRank)).toEqual([]);
+  });
+
+  it("cannot close an injury with a missing or invalid date, player, name or club", async () => {
+    for (const change of [
+      { player_id: null }, { player_id: 0 }, { team_id: null }, { team_id: 0 }, { player_name: " " },
+      { snapshot_date: null }, { snapshot_date: "2036-02-31" }, { snapshot_date: "invalid" },
+      { observed_at: null }, { observed_at: "invalid" }, { status_expires_at: "2035-12-11T12:00:00Z" },
+      { team_abbreviation: "OTT" }
+    ]) {
+      expect(await fetchCurrentHomepagePlayerStatuses(source([out, { ...back, ...change }]))).toEqual(oldInjury);
+    }
+    for (const change of [{ player_id: null }, { team_id: null }, { player_name: "" }]) {
+      const injury = { ...out, ...change };
+      expect(await fetchCurrentHomepagePlayerStatuses(source([injury, { ...back, ...change }])))
+        .toEqual(mapPlayerStatusRowsToHomepageRows([injury]));
+    }
+  });
+
+  it("closes only confirmed skaters and keeps goalie, unknown and failed lookups unchanged", async () => {
+    for (const position of ["C", "L", "R", "LW", "RW", "D"]) {
+      expect(await fetchCurrentHomepagePlayerStatuses(source([back, out], [{ id: 7, position }]))).toEqual([]);
+    }
+    for (const players of [[], [{ id: 7, position: "G" }], [{ id: 7, position: null }],
+      [{ id: 7, position: "F" }], [{ id: 8, position: "C" }],
+      [{ id: 7, position: "G" }, { id: 7, position: "D" }]]) {
+      expect(await fetchCurrentHomepagePlayerStatuses(source([out, back], players))).toEqual(oldInjury);
+    }
+    const db = source([out, back]);
+    db.lookup.mockResolvedValueOnce({ data: [{ id: 7, position: "C" }], error: new Error("partial") })
+      .mockRejectedValueOnce(new Error("unavailable"));
+    expect(await fetchCurrentHomepagePlayerStatuses(db)).toEqual(oldInjury);
+    expect(await fetchCurrentHomepagePlayerStatuses(db)).toEqual(oldInjury);
+  });
+
+  it("leaves a goalie and an unknown position in the same batch as a skater", async () => {
+    const goalie = { ...out, player_id: 8, player_name: "River Moss" };
+    const unknown = { ...out, player_id: 9, player_name: "Kit Lake" };
+    const db = source([
+      out, back, goalie, { ...back, player_id: 8, player_name: goalie.player_name },
+      unknown, { ...back, player_id: 9, player_name: unknown.player_name }
+    ], [{ id: 8, position: "G" }, { id: 7, position: "D" }]);
+    expect(await fetchCurrentHomepagePlayerStatuses(db)).toEqual(mapPlayerStatusRowsToHomepageRows([unknown, goalie]));
+    expect(db.lookup).toHaveBeenCalledTimes(1);
+    expect(db.lookup).toHaveBeenCalledWith("players", "id,position", "id", [7, 8, 9]);
+  });
+
+  it("keeps omissions and expired Questionable separate from a confirmed return", async () => {
+    const questionable = { ...back, status_state: "injured", raw_status: "Questionable" };
+    for (const rows of [[out], [out, questionable]]) {
+      const db = source(rows);
+      expect(await fetchCurrentHomepagePlayerStatuses(db)).toEqual(oldInjury);
+      expect(db.lookup).not.toHaveBeenCalled();
+    }
+    expect(await fetchCurrentHomepagePlayerStatuses(source([]))).toBeNull();
+    expect(await fetchCurrentHomepagePlayerStatuses(source([questionable]))).toBeNull();
+  });
+});
 
 describe("tweet injury event regressions", () => {
   it("never interprets a negated return as same-day availability", () => {

@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ season: vi.fn(), injuries: vi.fn(), news: vi.fn(), pulse: vi.fn(), accuracy: vi.fn(), bracket: vi.fn() }));
+const mocks = vi.hoisted(() => ({ season: vi.fn(), injuries: vi.fn(), bell: vi.fn(), news: vi.fn(), pulse: vi.fn(), accuracy: vi.fn(), bracket: vi.fn() }));
 vi.mock("lib/NHL/server", () => ({ getCurrentSeason: mocks.season }));
 vi.mock("lib/NHL/server/playoffBracket", () => ({ getPlayoffBracket: mocks.bracket }));
 vi.mock("lib/newsFeed", () => ({ fetchNewsFeedItems: mocks.news }));
@@ -10,8 +10,8 @@ vi.mock("lib/homepagePulse", () => ({ fetchHomepagePulse: mocks.pulse, fetchHome
 vi.mock("lib/homepageGameAnalytics", () => ({ enrichHomepageGames: async ({ games }: any) => games }));
 vi.mock("lib/sources/injuryStatusIngestion", () => ({
   fetchCurrentHomepagePlayerStatuses: mocks.injuries,
-  fetchBellMediaInjuries: vi.fn(), buildTeamStatusDirectory: vi.fn(),
-  mapPlayerStatusRowsToHomepageRows: vi.fn(), normalizeBellMediaInjuryRows: vi.fn(),
+  fetchBellMediaInjuries: mocks.bell, buildTeamStatusDirectory: vi.fn(),
+  mapPlayerStatusRowsToHomepageRows: vi.fn(() => []), normalizeBellMediaInjuryRows: vi.fn(() => []),
 }));
 vi.mock("lib/supabase/server", () => ({ default: { from: (table: string) => {
   const q: any = { select: () => q, gte: () => q, order: () => q, limit: () => q,
@@ -103,6 +103,14 @@ describe("homepage loading", () => {
     schedule(() => { throw new Error("NHL unavailable"); });
     expect((await run()).props).toMatchObject({ noGamesToday: false, nextGameDate: "2026-11-10", initialGames: [] });
     vi.restoreAllMocks();
+  });
+  it("does not refill a closed injury list from Bell, but still falls back for an empty feed", async () => {
+    mocks.bell.mockResolvedValue([]);
+    mocks.injuries.mockResolvedValueOnce([]).mockResolvedValueOnce(null);
+    expect((await run()).props).toMatchObject({ initialInjuries: [], injuriesLoadError: null });
+    expect(mocks.bell).not.toHaveBeenCalled();
+    expect((await run()).props).toMatchObject({ initialInjuries: [], injuriesLoadError: null });
+    expect(mocks.bell).toHaveBeenCalledTimes(1);
   });
   it("starts independent sections while injuries are still pending", async () => {
     let resolve!: (rows: any[]) => void;

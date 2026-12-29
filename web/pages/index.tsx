@@ -385,7 +385,7 @@ export async function getServerSideProps({ req, res }) {
       const persistedStatuses = await fetchCurrentHomepagePlayerStatuses({
         supabase: supabaseServer,
       });
-      if (persistedStatuses.length > 0) {
+      if (persistedStatuses !== null) {
         return {
           data: persistedStatuses.sort((a, b) =>
             moment(b.date).diff(moment(a.date)),

@@ -736,11 +736,73 @@ export function mapPlayerStatusRowsToHomepageRows(
   }));
 }
 
+function homeStatusKey(row: CurrentPlayerStatusRow): string | null {
+  const name = row.player_name?.trim().toLowerCase();
+  const day = Date.parse(row.snapshot_date);
+  if (!name || !Number.isSafeInteger(row.player_id) || (row.player_id ?? 0) <= 0) return null;
+  if (!Number.isSafeInteger(row.team_id) || (row.team_id ?? 0) <= 0) return null;
+  if (!Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== row.snapshot_date) return null;
+  return [row.player_id, row.team_id, name].join(":");
+}
+
+function olderHomeInjuries(current: CurrentPlayerStatusRow[], history: CurrentPlayerStatusRow[], now: number) {
+  const injuries = new Map<string, CurrentPlayerStatusRow>();
+  for (const row of current) {
+    if (row.status_state !== "injured") continue;
+    const key = homeStatusKey(row);
+    if (key) injuries.set(key, row);
+  }
+
+  const closed = new Set<CurrentPlayerStatusRow>();
+  for (const row of history) {
+    if (row.status_state !== "returning" || !row.status_expires_at) continue;
+    const expiry = Date.parse(row.status_expires_at);
+    const observed = Date.parse(row.observed_at);
+    if (!Number.isFinite(expiry) || expiry > now || !Number.isFinite(observed) || expiry <= observed) continue;
+    const key = homeStatusKey(row);
+    const injury = key && injuries.get(key);
+    if (!injury || row.snapshot_date < injury.snapshot_date || Date.parse(row.snapshot_date) > expiry) continue;
+    if (row.team_abbreviation && injury.team_abbreviation && row.team_abbreviation !== injury.team_abbreviation) {
+      continue;
+    }
+
+    // A requested snapshot date can differ from when the job actually saw the report.
+    const injuryObserved = Date.parse(injury.observed_at);
+    if (!Number.isFinite(injuryObserved) || observed <= injuryObserved) continue;
+    if (row.snapshot_date === injury.snapshot_date && !(row.source_rank <= injury.source_rank)) continue;
+    closed.add(injury);
+  }
+  return closed;
+}
+
 export async function fetchCurrentHomepagePlayerStatuses(args: {
   supabase: any;
-}): Promise<HomepagePlayerStatusRow[]> {
-  const currentRows = await fetchCurrentPlayerStatusRows(args);
-  return mapPlayerStatusRowsToHomepageRows(currentRows);
+}): Promise<HomepagePlayerStatusRow[] | null> {
+  const history = await fetchPlayerStatusHistory(args);
+  const now = Date.now();
+  const current = selectCurrentPlayerStatusRows({ rows: history, now });
+  // Only a feed that was already empty can fall back to Bell. A closed list stays empty.
+  if (current.length === 0) return null;
+
+  const older = olderHomeInjuries(current, history, now);
+  if (!older.size) return mapPlayerStatusRowsToHomepageRows(current);
+  const ids = [...new Set(Array.from(older, row => row.player_id))];
+  const positions = new Map<number, string | null>();
+  try {
+    const { data, error } = await args.supabase.from("players").select("id,position").in("id", ids);
+    if (error) return mapPlayerStatusRowsToHomepageRows(current);
+    for (const { id, position } of data ?? []) {
+      positions.set(id, positions.has(id) ? null : position);
+    }
+  } catch {
+    // An unavailable position must never clear an injury.
+    return mapPlayerStatusRowsToHomepageRows(current);
+  }
+
+  const skaterPositions = new Set(["C", "L", "R", "LW", "RW", "D"]);
+  return mapPlayerStatusRowsToHomepageRows(current.filter(row =>
+    !older.has(row) || row.player_id == null || !skaterPositions.has(positions.get(row.player_id) ?? "")
+  ));
 }
 
 export function selectCurrentPlayerStatusRows(
@@ -825,6 +887,10 @@ export function selectCurrentPlayerStatusRows(
 export async function fetchCurrentPlayerStatusRows(args: {
   supabase: any;
 }): Promise<CurrentPlayerStatusRow[]> {
+  return selectCurrentPlayerStatusRows({ rows: await fetchPlayerStatusHistory(args) });
+}
+
+async function fetchPlayerStatusHistory(args: { supabase: any }): Promise<CurrentPlayerStatusRow[]> {
   const { data, error } = await args.supabase
     .from("player_status_history" as any)
     .select(
@@ -852,7 +918,7 @@ export async function fetchCurrentPlayerStatusRows(args: {
     .limit(2000);
 
   if (error) throw error;
-  return selectCurrentPlayerStatusRows({ rows: (data ?? []) as any[] });
+  return data ?? [];
 }
 
 export function toInjurySourceProvenanceRows(
