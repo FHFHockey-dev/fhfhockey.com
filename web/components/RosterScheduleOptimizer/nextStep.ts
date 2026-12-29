@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 
-/** What the page may need from the manager, highest first. Only the first stands in the line on top; the rest waits behind a count. */
-const ORDER = ["storage", "week_over", "two_plans", "tonight", "access", "question", "out_of_date", "chosen_move", "suggested_move"] as const;
+/** What the page may need from the manager, highest first. A plan out of date comes before the questions: everything on the page is old
+ * until one press renews it, and that press must be in sight (TJ #309, #343). Only the first stands in the line on top; the rest waits behind a count. */
+const ORDER = ["storage", "week_over", "two_plans", "tonight", "access", "out_of_date", "question", "chosen_move", "suggested_move"] as const;
 export type StepKind = typeof ORDER[number];
 export type Waiting<Content = ReactNode> = { id: string; kind: StepKind; /** The sentence with its field or button, worded where it belongs. */ content: Content };
 export type Note<Content = ReactNode> = { id: string; content: Content };

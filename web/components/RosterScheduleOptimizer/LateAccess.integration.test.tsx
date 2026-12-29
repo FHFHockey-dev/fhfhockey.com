@@ -84,7 +84,7 @@ describe("a connected plan saved for another week, when access arrives late: unc
     fireEvent.change(screen.getAllByLabelText("Through")[0], { target: { value: "2026-12-27" } }); await settle(); expect(shown()).toEqual(last); expect(everything()).toBe(before); expect(readWorkspace(localStorage, undefined, "owner")).toEqual(saved); expect(reads).toEqual([]);
   });
   it("a plan the manager took over by hand while waiting is left alone", async () => {
-    save("yahoo"); await open(); fireEvent.click(screen.getAllByRole("button", { name: /^Continue manually/ })[0]); await settle(); const taken = shown(); await arrives(); expect(shown()).toEqual(taken);
+    save("yahoo"); await open(); if (!screen.queryByRole("button", { name: /^Continue manually/ })) fireEvent.click(screen.getByRole("button", { name: /^\d+ more$/ })); fireEvent.click(screen.getAllByRole("button", { name: /^Continue manually/ })[0]); await settle(); const taken = shown(); await arrives(); expect(shown()).toEqual(taken);
   });
   it("a newer plan held for a choice still waits", async () => {
     const saved = save("yahoo"); localStorage.setItem(workspaceStorageKey("owner"), JSON.stringify({ ...saved, realized: { GOALS: 12 } })); await open(); await arrives();

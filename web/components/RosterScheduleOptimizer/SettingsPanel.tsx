@@ -57,7 +57,7 @@ export default function SettingsPanel({ open, onClose, opener, rows, groups, sho
     onClose={() => { if (wasOpen.current && !dialog.current?.open) close(); }}>
     <div className={styles.head}>
       <div className={styles.title}><h2 id={`${base}-title`}>Settings</h2><button type="button" aria-label="Close settings" onClick={close}>Close</button></div>
-      {notice}
+      {open && notice}
       <input type="search" aria-label="Find a setting" placeholder="Find a setting, like adds or goalie" value={query} onChange={event => setQuery(event.target.value)} />
     </div>
     {groups.map(([id, title]) => <section key={id} className={styles.group} hidden={!hits.some(row => row.group === id)}>

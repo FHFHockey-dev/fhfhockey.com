@@ -81,9 +81,10 @@ function fail(fault: Fault) {
   }
 }
 const name = (fault: Fault) => typeof fault === "string" ? fault : `only the ${fault.partial} write fails`;
-const warned = (dates: string) => within(screen.getByRole("group", { name: "Status messages" })).queryByText(new RegExp(`Your ${dates} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing\\. Unsaved edits are only in this tab, so keep it open\\. Free up browser storage, then press Current week to try again\\.`));
-/** The first message in the title bar, where only one line shows. */
-const first = () => screen.getByRole("group", { name: "Status messages" }).querySelector(":scope > :not([hidden])")!.textContent;
+const line = () => screen.queryByRole("group", { name: "Next step" }) ?? document.createElement("div");
+const warned = (dates: string) => within(line()).queryByText(new RegExp(`Your ${dates} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing\\. Unsaved edits are only in this tab, so keep it open\\. Free up browser storage, then press Current week to try again\\.`));
+/** The first message over the page. */
+const first = () => line().firstElementChild!.textContent;
 /** What a provider answers for these dates. */
 const answered = (kind: Provider, { startDate, endDate }: typeof last, change: object = {}) => { const base = plan(kind, { startDate, endDate }), asOf = "2026-12-23T16:59:00Z";
   return { id: "s", context: { ...base.context, asOf }, players, roster: base.roster, games: [], forecasts: [], rules: { ...base.rules, periods: [] }, lockedAssignments: [], realized: {}, opponent: null, evidence: { roster: { source: "synthetic", asOf, seasonId: 20262027, completeness: "complete", limitations: [] } }, ...change }; };
@@ -223,10 +224,10 @@ describe("what RSO writes by itself is no change by the manager", () => {
 
 describe("the whole warning above the week's grid (TJ, point 4)", () => {
   const above = () => document.getElementById("rso-week-kept"), words = (dates: string) => `Your ${dates} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing. Unsaved edits are only in this tab, so keep it open. Free up browser storage, then press Current week to try again.`;
-  it("changed: it stands before \"This week is over\", is announced once, and one Dismiss takes both away", async () => {
+  it("changed: it stands before \"This week is over\", is announced once, and one Dismiss takes it away", async () => {
     writeWorkspace(localStorage, plan("manual"), [], "owner"); await open(LIVE); await access(); fail("full"); await flip(0); await later(); await press();
     expect(above()).not.toBeNull(); expect(above()!.textContent).toContain(words("Dec 14–20")); expect(above()!.compareDocumentPosition(document.getElementById("rso-week-over")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getAllByRole("alert").filter(item => item.textContent!.includes(words("Dec 14–20")))).toHaveLength(1); expect(above()!.closest("[role=alert], [role=status], [aria-live]")).toBeNull();
+    expect(screen.getAllByRole("alert").filter(item => item.textContent!.includes(words("Dec 14–20")))).toHaveLength(1); expect(above()!.closest("[role=alert]")).not.toBeNull(); // the one copy is the one announced
     fireEvent.click(within(above()!).getByRole("button", { name: "Dismiss" })); expect(above()).toBeNull(); expect(screen.queryByText(new RegExp("couldn't be saved on this device"))).toBeNull(); expect(shown()).toEqual(last);
   });
   it.each(KINDS)("changed: also on a coming week, and gone once the plan is stored: a %s plan", async kind => {
@@ -235,12 +236,11 @@ describe("the whole warning above the week's grid (TJ, point 4)", () => {
   });
 });
 
-describe("the warning stands twice and is announced once", () => {
-  it.each([1440, 390])("changed: one whole copy in the bar, one in the week's panel, one live alert, at %ipx", async width => {
+describe("the warning stands once, whole, over everything, and is announced", () => {
+  it.each([1440, 390])("changed: one whole copy over the page, a live alert, at %ipx", async width => {
     writeWorkspace(localStorage, plan("manual"), [], "owner"); await open(LIVE); await access(); fail("full"); await flip(0); await later(); Object.defineProperty(window, "innerWidth", { value: width, configurable: true }); act(() => { window.dispatchEvent(new Event("resize")); }); await press();
     const text = /^Your Dec 14–20 plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing\. Unsaved edits are only in this tab, so keep it open\. Free up browser storage, then press Current week to try again\.$/;
-    expect(within(screen.getByRole("group", { name: "Status messages" })).getAllByText(text)).toHaveLength(1); expect(within(screen.getByRole("region", { name: "Week" })).getAllByText(text)).toHaveLength(1);
-    const all = screen.getAllByText(text); expect(all).toHaveLength(2); expect(all.filter(item => item.closest("[role=alert], [role=status], [aria-live]"))).toHaveLength(1);
+    const all = screen.getAllByText(text); expect(all).toHaveLength(1); expect(line().contains(all[0])).toBe(true); expect(all[0].closest("[role=alert]")).not.toBeNull(); expect(all[0].closest("[hidden]")).toBeNull();
   });
 });
 
@@ -342,7 +342,7 @@ describe("Yahoo's own matchup dates arrive and are longer than this week", () =>
 describe("the ‹ Prev and Next arrows (section 1b)", () => {
   const ARROWS = [["Previous matchup week", last], ["Next matchup week", next]] as const;
   const step = async (label: string) => { fireEvent.click(screen.getByRole("button", { name: label })); await settle(); };
-  const stays = (dates: string) => within(screen.getByRole("group", { name: "Status messages" })).queryByText(new RegExp(`Your ${dates} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing\\. Unsaved edits are only in this tab, so keep it open\\. Free up browser storage, then try again\\.`));
+  const stays = (dates: string) => within(line()).queryByText(new RegExp(`Your ${dates} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing\\. Unsaved edits are only in this tab, so keep it open\\. Free up browser storage, then try again\\.`));
   /** This week on screen, last and next week stored too, and one tick changed that didn't fit. */
   async function unsaved(kind: Provider) {
     for (const dates of [last, next, current]) writeWorkspace(localStorage, plan(kind, dates), [], "owner"); await open(TODAY); await access(); expect(shown()).toEqual(current);
