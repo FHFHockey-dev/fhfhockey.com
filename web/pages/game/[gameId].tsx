@@ -248,28 +248,21 @@ function GamePage({ gameId }: { gameId?: string }) {
   const normalizedState = (gameLandingDetails?.gameState || "")
     .toString()
     .toUpperCase();
-  const isUpcoming = normalizedState === "FUT" || normalizedState === "PRE";
-  // CRIT is the NHL's word for the closing minutes of a close game. A postponed, suspended or canceled game isn't live.
-  const showLive =
-    ["LIVE", "CRIT", "IN", "STARTED"].includes(normalizedState) &&
-    !getScheduleNote(gameDetails) &&
-    !getScheduleNote(gameLandingDetails);
-  // The two answers are separate requests, so the game can end between them.
-  const justEnded = showLive && isFinalGameState(gameDetails?.gameState);
-  const isFinal =
-    justEnded ||
-    normalizedState === "FINAL" ||
-    normalizedState === "OVER" ||
-    normalizedState === "OFF" ||
-    normalizedState === "F";
-  const isLive =
-    !justEnded &&
-    (showLive ||
-      normalizedState === "LIVE" ||
-      normalizedState === "IN" ||
-      normalizedState === "STARTED");
+  const boxState = String(gameDetails?.gameState ?? "").toUpperCase();
+  const isPlaying = (state: string) => ["LIVE", "CRIT", "IN", "STARTED"].includes(state);
+  const boxFinal = isFinalGameState(boxState) || boxState === "F";
+  const pregame = normalizedState === "FUT" || normalizedState === "PRE";
+  // The landing answer can still be pregame after puck drop, even on a successful refresh.
+  const stalePreview = pregame && (isPlaying(boxState) || boxFinal);
+  const scheduleNote = getScheduleNote(gameDetails) || getScheduleNote(gameLandingDetails);
+  const isUpcoming = pregame && !stalePreview && !scheduleNote;
+  const showLive = (isPlaying(normalizedState) || stalePreview) && !scheduleNote;
+  const justEnded = showLive && boxFinal;
+  const isFinal = justEnded || isFinalGameState(normalizedState) || normalizedState === "F";
+  const isLive = showLive && !justEnded;
   const statusLabel =
-    summary?.gameStatus?.detailedState ||
+    (!isFinal && scheduleNote) ||
+    (!stalePreview && summary?.gameStatus?.detailedState) ||
     (isFinal
       ? "Final"
       : isLive
@@ -691,7 +684,7 @@ function GamePage({ gameId }: { gameId?: string }) {
             : "Game details are not available."}
         </p>
       ) : null}
-      {hasError || hasEmptyResponse || (isLoading && retryCount > 0) ? (
+      {hasError || hasEmptyResponse || stalePreview || (isLoading && retryCount > 0) ? (
         <button
           type="button"
           disabled={isLoading}
@@ -703,10 +696,7 @@ function GamePage({ gameId }: { gameId?: string }) {
     </>
   );
 
-  if (
-    gameLandingDetails?.gameState === "FUT" ||
-    gameLandingDetails?.gameState === "PRE"
-  ) {
+  if (isUpcoming) {
     return (
       <div className={styles["game-page"]} style={themeStyles}>
         {requestFeedback}
@@ -881,10 +871,10 @@ function GamePage({ gameId }: { gameId?: string }) {
             <section className={styles["gameContent"]}>
               <LiveGameComparison
                 boxscore={gameDetails}
-                landing={gameLandingDetails}
+                landing={stalePreview ? {} : gameLandingDetails}
                 homeName={homeTeam.commonName?.default || homeTeam.abbrev}
                 awayName={awayTeam.commonName?.default || awayTeam.abbrev}
-                loadedAt={[loadedAt.boxscore, loadedAt.landing].filter(Boolean).sort()[0] ?? null}
+                loadedAt={stalePreview ? loadedAt.boxscore ?? null : [loadedAt.boxscore, loadedAt.landing].filter(Boolean).sort()[0] ?? null}
                 justEnded={justEnded}
               />
             </section>

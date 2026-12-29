@@ -285,6 +285,77 @@ describe("game page request states", () => {
     expect(screen.queryByRole("alert") !== null).toBe(outcome === "failure");
   });
 
+  const started = (gameState: string) => ({
+    ...boxscore(), gameState,
+    homeTeam: { ...boxscore().homeTeam, score: 3 },
+    awayTeam: { ...boxscore().awayTeam, score: 0 },
+  });
+
+  it.each(["FUT", "PRE"].flatMap((state) => ["LIVE", "CRIT", "FINAL", "OFF"].map((phase) => [state, phase])))(
+    "drops a retained %s preview when the retry boxscore says %s", async (gameState, phase) => {
+      boxscoreMock.mockRejectedValueOnce(new Error("Boxscore unavailable"));
+      landingMock.mockResolvedValueOnce(response({ gameState, summary: { gameStatus: { detailedState: "Scheduled" } } }));
+      render(<GamePage />);
+      await screen.findByRole("alert");
+
+      boxscoreMock.mockResolvedValueOnce(response(started(phase)));
+      landingMock.mockRejectedValueOnce(new Error("Landing unavailable"));
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await screen.findByText("3");
+
+      expect(screen.getByText("0")).toBeTruthy();
+      expect(screen.queryByTestId("game-preview")).toBeNull();
+      expect(screen.queryAllByText("Scheduled")).toHaveLength(0);
+      expect(screen.getAllByText(["LIVE", "CRIT"].includes(phase) ? "In Progress" : "Final").length).toBeGreaterThan(0);
+      expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    },
+  );
+
+  it("uses the phase even when the future landing arrives last, then clears Retry on agreement", async () => {
+    const landing = deferredResponse();
+    boxscoreMock.mockResolvedValue(response(started("LIVE")));
+    landingMock.mockReturnValueOnce(landing.promise);
+    render(<GamePage />);
+    await screen.findByText("3");
+    await act(async () => landing.resolve(response({ gameState: "FUT" })));
+
+    expect(screen.queryAllByText("Scheduled")).toHaveLength(0);
+    expect(screen.queryByTestId("game-preview")).toBeNull();
+    expect(screen.getByRole("region", { name: "Team comparison" })).toBeTruthy();
+
+    landingMock.mockResolvedValueOnce(response({ gameState: "LIVE" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByText("Loading game details...")).toBeNull());
+    expect(screen.getByRole("region", { name: "Team comparison" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it.each([
+    ["boxscore", "PPD", "Postponed"], ["landing", "PPD", "Postponed"],
+    ["boxscore", "SUSP", "Suspended"], ["landing", "SUSP", "Suspended"],
+  ])("honors the %s note %s even if the other answer suggests play", async (source, gameScheduleState, label) => {
+    const note = { gameScheduleState };
+    boxscoreMock.mockResolvedValue(response({ ...started("LIVE"), ...(source === "boxscore" && note) }));
+    landingMock.mockResolvedValue(response({ gameState: "PRE", ...(source === "landing" && note) }));
+    render(<GamePage />);
+    await screen.findByText("3");
+    expect(screen.queryByRole("region", { name: "Team comparison" })).toBeNull();
+    expect(screen.queryAllByText(/in progress/i)).toHaveLength(0);
+    expect(screen.getAllByText(label).length).toBeGreaterThan(0);
+  });
+
+  it("keeps a real pregame preview when only the boxscore refresh succeeds", async () => {
+    boxscoreMock.mockRejectedValueOnce(new Error("Boxscore unavailable"));
+    render(<GamePage />);
+    await screen.findByRole("alert");
+    boxscoreMock.mockResolvedValueOnce(response({ ...boxscore(), gameState: "PRE" }));
+    landingMock.mockRejectedValueOnce(new Error("Landing unavailable"));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByTestId("game-preview")).toBeTruthy();
+    expect(screen.getAllByText("Scheduled").length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+
   it("clears the prior game's data while a different game is pending", async () => {
     const { rerender } = render(<GamePage />);
     await screen.findByTestId("game-preview");
