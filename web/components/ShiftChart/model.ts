@@ -16,7 +16,12 @@ export type Team = {
   logo: string;
   score: number;
 };
-export type Player = PlayerData & { shifts: Interval[]; order: number };
+export type Player = PlayerData & {
+  shifts: Interval[];
+  order: number;
+  /** Set only for a skater whose shift rows fall short of the official ice time. */
+  iceTime?: { recorded: number; official: number };
+};
 export type ReplayEvent = {
   id: number;
   time: number;
@@ -43,6 +48,8 @@ export type Game = {
    */
   qualifiedPowerPlays: PowerPlay[] | null;
   shootout: boolean;
+  /** Set only when the box score gives no skater's ice time, so nothing could be compared. */
+  iceTimeUnchecked?: true;
 };
 export type ScheduleGame = {
   id: number;
@@ -215,6 +222,8 @@ export function normalizeGame(
   const home = readTeam(box.homeTeam);
   const away = readTeam(box.awayTeam);
   const stats = object(box.playerByGameStats, "rosters");
+  // Skaters' official ice time from the box score, in seconds.
+  const official = new Map<number, number>();
   const players: Player[] = [];
   for (const [side, team] of [
     ["homeTeam", home],
@@ -224,6 +233,8 @@ export function normalizeGame(
     for (const group of ["forwards", "defense", "goalies"]) {
       for (const value of list(roster[group], `${side} ${group}`)) {
         const p = object(value, "player");
+        if (group !== "goalies" && typeof p.toi === "string" && /^\d+:[0-5]\d$/.test(p.toi))
+          official.set(number(p.playerId, "player ID"), seconds(p.toi));
         players.push({
           id: number(p.playerId, "player ID"),
           teamId: team.id,
@@ -238,6 +249,8 @@ export function normalizeGame(
   }
   const playerMap = new Map(players.map((p) => [p.id, p]));
   const rows = list(object(shiftValue, "shift response").data, "shifts");
+  // The rows as NHL sent them: compared with the official ice time before the replay cuts them at the game's end.
+  const sent = new Map<number, Interval[]>();
   for (const value of rows) {
     const shift = object(value, "shift");
     if (shift.gameId !== gameId) throw new Error(OTHER_GAME_MESSAGE);
@@ -249,13 +262,21 @@ export function normalizeGame(
     }
     const start =
       period.start + clampTime(seconds(shift.startTime), period.duration);
-    const end = Math.min(
-      duration,
-      period.start + clampTime(seconds(shift.endTime), period.duration),
-    );
+    const sentEnd = period.start + clampTime(seconds(shift.endTime), period.duration);
+    if (sentEnd > start) {
+      if (!sent.has(player.id)) sent.set(player.id, []);
+      sent.get(player.id)!.push({ start, end: sentEnd });
+    }
+    const end = Math.min(duration, sentEnd);
     if (end > start) player.shifts.push({ start, end });
   }
-  for (const player of players) player.shifts = mergeIntervals(player.shifts);
+  for (const player of players) {
+    player.shifts = mergeIntervals(player.shifts);
+    const expected = official.get(player.id);
+    if (expected === undefined) continue;
+    const recorded = mergeIntervals(sent.get(player.id) ?? []).reduce((total, s) => total + s.end - s.start, 0);
+    if (recorded < expected) player.iceTime = { recorded, official: expected };
+  }
   if (!players.some((p) => p.shifts.length))
     throw new UnavailableGameError(
       "Shift data is not available for this game yet.",
@@ -347,6 +368,7 @@ export function normalizeGame(
     powerPlays,
     qualifiedPowerPlays,
     shootout,
+    ...(official.size === 0 && players.some((p) => p.position !== "G") ? { iceTimeUnchecked: true as const } : {}),
   };
 }
 
@@ -386,6 +408,11 @@ export function toiAt(player: Player, time: number): number {
 }
 export function positionGroup(position: string): "F" | "D" | "G" {
   return position === "G" ? "G" : position === "D" ? "D" : "F";
+}
+export function iceTimeNote({ iceTime }: Player): string | null {
+  return iceTime
+    ? `${formatClock(iceTime.recorded)} of ${formatClock(iceTime.official)} recorded, shifts incomplete`
+    : null;
 }
 export function sortedPlayers(
   players: Player[],
@@ -490,9 +517,12 @@ export function matrixData(game: Game, mode: Mode, servedPpClock = false) {
   const rosters: Record<number, PlayerData[]> = {};
   const toi: Record<number, TOIData[]> = {};
   for (const team of [game.home, game.away]) {
-    const players = game.players.filter(
-      (p) => p.teamId === team.id && p.position !== "G",
-    );
+    // A skater with short ice time keeps a mark on the name, which every one of their cells shows.
+    const players = game.players
+      .filter((p) => p.teamId === team.id && p.position !== "G")
+      .map((p) => p.iceTime
+        ? { ...p, name: `${p.name}*`, fullName: `${p.fullName ?? p.name} (shifts incomplete)` }
+        : p);
     rosters[team.id] = players;
     toi[team.id] = [];
     const pp = mergeIntervals(

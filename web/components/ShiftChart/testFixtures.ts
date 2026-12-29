@@ -1,3 +1,16 @@
+// As the real box score does, state each skater's official ice time: here what their shift rows add up to.
+function addIceTime(stats: Record<string, unknown>, rows: { playerId: number; startTime: string; endTime: string }[]) {
+  const seconds = (time: string) => time.split(":").reduce((total, part) => total * 60 + Number(part), 0);
+  const two = (value: number) => String(value).padStart(2, "0");
+  for (const side of Object.values(stats) as Record<string, { playerId: number; toi?: string }[]>[]) {
+    for (const player of [...side.forwards, ...side.defense]) {
+      const total = rows.filter((row) => row.playerId === player.playerId)
+        .reduce((sum, row) => sum + seconds(row.endTime) - seconds(row.startTime), 0);
+      player.toi = `${two(Math.floor(total / 60))}:${two(total % 60)}`;
+    }
+  }
+}
+
 export function gameFixture(id = 2026010054) {
   const home = {
     id: 68,
@@ -78,6 +91,7 @@ export function gameFixture(id = 2026010054) {
       shift(204, "00:00", "20:00"),
     ],
   };
+  addIceTime(box.playerByGameStats, shifts.data);
   const plays: Record<string, unknown>[] = [
     {
       eventId: 1,
@@ -133,6 +147,7 @@ export function fullRosterFixture(id = 2026010054, overtime = false) {
       }
     }
   }
+  addIceTime(fixture.box.playerByGameStats, fixture.shifts.data);
   if (overtime) {
     fixture.box.periodDescriptor = { number: 4, periodType: "OT" };
     fixture.box.clock.secondsRemaining = 120;

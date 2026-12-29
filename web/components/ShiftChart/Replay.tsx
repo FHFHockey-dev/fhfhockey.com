@@ -7,6 +7,7 @@ import { usePpTeamGameClocks, type PpClockGate } from "lib/ppShare/usePpTeamGame
 import {
   clampTime,
   formatClock,
+  iceTimeNote,
   isActive,
   matrixData,
   positionGroup,
@@ -51,8 +52,14 @@ const MatrixPanel = memo(function MatrixPanel({
   const teams = useMemo(() => [game.home, game.away], [game]);
   const livePpSeconds = useMemo(() => ppSecondsByTeam(game), [game]);
   const ppVerdicts = ppModeVerdicts(ppGate, game.id, teams, livePpSeconds);
+  const short = game.players.filter((p) => p.iceTime);
   return (
     <aside className={styles.matrixSidebar} aria-label="Linemate matrices">
+      {short.length > 0 && (
+        <p className={styles.resultNote}>
+          * Shared ice time is incomplete for {short.map((p) => p.name).join(", ")}.
+        </p>
+      )}
       <LinemateMatrixView
         key={game.id}
         compact
@@ -161,6 +168,7 @@ export default function Replay({
     game.periods.find((p) => time >= p.start && time < p.start + p.duration) ??
     game.periods[game.periods.length - 1];
   const seek = (next: number) => setTime(clampTime(next, game.duration));
+  const short = game.players.filter((p) => p.iceTime);
   return (
     <>
       <div className={styles.mainColumn}>
@@ -325,6 +333,14 @@ export default function Replay({
                 ))}
               </select>
             </label>
+            {/* Inside the header, on a line of its own: on desktop the panel has rows for the header and the chart only. */}
+            {(short.length > 0 || game.iceTimeUnchecked) && (
+              <p className={styles.resultNote} style={{ flexBasis: "100%", margin: 0 }}>
+                {game.iceTimeUnchecked
+                  ? "Ice time not checked for this game."
+                  : `* ${short.map((p) => `${p.name}: ${iceTimeNote(p)}`).join("; ")}.`}
+              </p>
+            )}
           </div>
           <div
             ref={chartRef}
@@ -453,13 +469,19 @@ export default function Replay({
                         }
                         data-player-id={player.id}
                       >
-                        <th scope="row" title={player.fullName ?? player.name}>
+                        <th
+                          scope="row"
+                          title={player.iceTime
+                            ? `${player.fullName ?? player.name}: ${iceTimeNote(player)}`
+                            : player.fullName ?? player.name}
+                        >
                           {active.has(player.id) && (
                             <span
                               className={styles.activeDot}
                               aria-label="On ice"
                             />
                           )}
+                          {player.iceTime && "*"}
                           {player.name}
                         </th>
                         <td>{player.sweaterNumber}</td>
