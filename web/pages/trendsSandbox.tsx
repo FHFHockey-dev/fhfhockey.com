@@ -3269,7 +3269,8 @@ export default function TrendsSandboxPage() {
               <span className={styles.metricPickerNoteName}>
                 {selectedMetricConfig.label}
               </span>
-              : {selectedMetricConfig.description}
+              {(entityType !== "skater" || selectedMetricConfig.key !== "ixg_per_60") &&
+                `: ${selectedMetricConfig.description}`}
               {entityType === "skater" && selectedEntity && !skaterTrendLoading && !skaterTrendError && (
                 <strong style={{ display: "block" }}>
                   This season through {requestedDate} · Game average{" "}
@@ -3489,7 +3490,9 @@ export default function TrendsSandboxPage() {
                     <div key={reason.key} className={styles.reasonCard}>
                       <div className={styles.reasonLabel}>{reason.label}</div>
                       <div className={styles.reasonValue}>{formatDelta(reason.value, 2)}</div>
-                      <p className={styles.reasonSentence}>{reason.sentence}</p>
+                      {entityType !== "skater" && (
+                        <p className={styles.reasonSentence}>{reason.sentence}</p>
+                      )}
                       {/* Window comparisons show only when the bands supply them. */}
                       {reason.comparisons.length > 0 && (
                         <div className={styles.reasonComparisonList}>

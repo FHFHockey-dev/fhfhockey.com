@@ -440,6 +440,39 @@ describe("sandbox expectation presentation", () => {
     expect(screen.queryByText(/ExtremeThreshold/i)).toBeNull();
   });
 
+  it("keeps signed skater drivers without baseline sentences", async () => {
+    mockScoreResponse({ ...legacyRow, components: { z_ixg60: 1.76, z_ipp: -0.14 } });
+    render(<TrendsSandboxPage />);
+    const reasons = within((await screen.findByText("Chance creation")).closest("section")!);
+    expect(reasons.getByText("+1.76")).toBeTruthy();
+    expect(reasons.getByText("IPP")).toBeTruthy();
+    expect(reasons.getByText("-0.14")).toBeTruthy();
+    expect(reasons.queryAllByText(/running (above|below) baseline/i)).toHaveLength(0);
+  });
+
+  it("omits only the skater ixG baseline description and keeps its label and sample", async () => {
+    mockScoreResponse(legacyRow);
+    render(<TrendsSandboxPage />);
+    const sample = await screen.findByText(/This season through 2026-10-19/);
+    const note = sample.parentElement!;
+    expect(within(note).getByText("ixG / 60")).toBeTruthy();
+    expect(sample.textContent).toContain("0 of 5 games");
+    expect(note.textContent).not.toContain("Chance creation compared against the skater's baseline expectation.");
+    fireEvent.click(screen.getByRole("button", { name: "SOG/60 (Shots / 60)" }));
+    expect(note.textContent).toContain("Shots / 60: Shot volume sustainability over recent rolling windows.");
+  });
+
+  it("keeps the team metric description and signed driver sentence", async () => {
+    router.query = { entityType: "team", entityId: "6", date: "2026-10-19" };
+    mockScoreResponse({ ...legacyRow, entityType: "team", entityId: 6, playerId: null, teamId: 6,
+      entityName: "Test Team", components: { z_xgf_pct: 1.76 }, provenance: { supplied: "unified" } });
+    render(<TrendsSandboxPage />);
+    expect(await screen.findByText("Xgf Pct is running above baseline by 1.76 standard deviations.")).toBeTruthy();
+    expect(screen.getByText("+1.76")).toBeTruthy();
+    const picker = screen.getByRole("group", { name: "Focus metric" });
+    expect(picker.parentElement?.textContent).toContain("xGF%: Territorial control versus the club's season expectation.");
+  });
+
   it("hides the server's error detail from fans in production", async () => {
     vi.stubEnv("NODE_ENV", "production");
     vi.resetModules();
