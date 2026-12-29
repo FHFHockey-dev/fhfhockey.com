@@ -98,7 +98,7 @@ Fowler`
     const printed = lines.map((line) => ({ ...line, explicitNumber: true }));
     expect(kinds(card({ start: 10 }, printed))).toEqual(["F1", "F2", "D3"]);
     // Older cards may not say where a line stood.
-    expect(kinds(card({}, lines.map(({ evidence: _evidence, ...line }) => line)))).toEqual(["D3"]);
+    expect(kinds(card({}, lines.map((line) => ({ ...line, evidence: undefined }))))).toEqual(["D3"]);
     // A note without a number on power plays keeps its old meaning.
     const pp = [unit("pp", 1, ["A", "B", "C", "D", "E"])];
     expect(card({ situation: "pp" }, pp).rows).toEqual([]);

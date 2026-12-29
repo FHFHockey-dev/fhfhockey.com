@@ -2,7 +2,7 @@
 // Real posts of December 28, 2026 through the whole path: poller mapping and store, processor route, review sync, News job,
 // News and Lines readers, on an in-memory database. One group per repaired fault.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { readNewsLineupPresentation } from "lib/newsLineupPresentation";
+import { readNewsLineupPresentation, type NewsLineupPresentation } from "lib/newsLineupPresentation";
 import { drive, linesPage, type Handlers } from "./linesPostPath/drive";
 import { handlers } from "./linesPostPath/handlers";
 import { offlineFetch, teamId, TEN, world, type Post } from "./linesPostPath/world";
@@ -23,7 +23,7 @@ async function run(no: number, change: Partial<Post> = {}, touch: (tables: Recor
   const { db, of } = await drive([item], h, start);
   touch(db.tables);
   const [card = null] = await h.fetchNews({ supabase: db, status: "published", limit: 1 });
-  const lineup = card && readNewsLineupPresentation({ metadata: card.metadata, subcategory: card.subcategory, teamId: card.team_id, sourceUrl: card.source_url,
+  const lineup: NewsLineupPresentation | null = card && readNewsLineupPresentation({ metadata: card.metadata, subcategory: card.subcategory, teamId: card.team_id, sourceUrl: card.source_url,
     reportedUnboundPP: card.reported_unbound_pp, reportedInGamePP: card.reported_in_game_pp });
   const team = (await linesPage(h, teamId(item.team))).body.teams.find((entry: any) => entry.teamId === teamId(item.team));
   return { ...of(item), card, lineup, team, rows: lineup?.rows.map(row => row.players.map(name => name!.split(" ").at(-1)).join("-")) ?? [] };
