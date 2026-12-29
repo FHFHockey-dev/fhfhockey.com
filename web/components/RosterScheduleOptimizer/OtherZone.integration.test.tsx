@@ -108,6 +108,20 @@ describe("a plan stored before the league's time zone was known (R-TZ)", () => {
     localStorage.clear(); sessionStorage.clear(); lastOpened(plan(LAST, false)); put(plan(NEXT, true)); put(plan(NEXT, true, "America/Chicago")); await again(MONDAY, LEAGUE); before = weeks(); await step("Next matchup week"); expect(adds()).toBe(1); expect(question()).toBeNull(); expect(weeks()).toEqual(before);
     localStorage.clear(); sessionStorage.clear(); lastOpened(plan(LAST, false)); put(plan(NEXT, true, LEAGUE)); put(plan(NEXT, false)); await again(MONDAY, LEAGUE); await step("Next matchup week"); expect(adds()).toBe(1); expect(question()).toBeNull();
   });
+  it("stores a change under neither of two different plans until the manager has picked one", async () => {
+    const central = { ...plan(NEXT, true, "America/Chicago") }; central.intent = { ...central.intent, steps: [{ ...central.intent.steps[0], id: "other", at: "2026-12-30T18:00:00.000Z", effectiveAt: "2026-12-30T18:00:00.000Z" }] };
+    lastOpened(plan(LAST, false)); put(plan(NEXT, true)); put(central); await open(MONDAY, LEAGUE); const before = weeks(); await step("Next matchup week"); expect(question()).not.toBeNull();
+    await later(); expect(question()!.textContent).toContain("Your changes here aren't saved yet"); expect(weeks()).toEqual(before);
+    await pick("Keep this one"); const own = JSON.parse(localStorage.getItem(keyOf(plan(NEXT, true, LEAGUE)))!) as PlanningWorkspace; expect(own.intent.steps).toHaveLength(1); unchanged(before);
+  });
+  it.each([
+    ["a Drop box", (saved: PlanningWorkspace) => { saved.intent.protectedPlayerIds = ["1"]; }], ["a goal", (saved: PlanningWorkspace) => { saved.intent.objective = "agp"; }],
+    ["an add limit", (saved: PlanningWorkspace) => { saved.rules.periods = [{ id: "Period 1", start: "2026-12-28T08:00:00.000Z", end: "2027-01-04T08:00:00.000Z", remaining: 2, source: "manager" }]; }],
+    ["a score", (saved: PlanningWorkspace) => { saved.realized = { GOALS: 9 }; }], ["a lock", (saved: PlanningWorkspace) => { saved.lockedAssignments = [{ date: "2026-12-29", playerId: "1", slotId: "C#1", source: "manager" }]; }],
+  ] as Array<[string, (saved: PlanningWorkspace) => void]>)("asks about a plan without moves that holds %s", async (_, enter) => {
+    const old = structuredClone(plan(NEXT, false, DEVICE, "manual")); enter(old); lastOpened(plan(NOW, false, LEAGUE, "manual")); put(old); put(plan(NEXT, false, LEAGUE, "manual"));
+    const before = localStorage.getItem(keyOf(old)); await open(MONDAY, null); await step("Next matchup week"); expect(question()).not.toBeNull(); expect(localStorage.getItem(keyOf(old))).toBe(before);
+  });
   it("never shows another person's, league's, team's or source's plan, and skips a damaged record", async () => {
     lastOpened(plan(LAST, false)); put(plan(NEXT, true), "somebody else"); put(plan(NEXT, true), null); put(plan(NEXT, true, DEVICE, "yahoo", "other league")); put(plan(NEXT, true, DEVICE, "yahoo", "league", "other team")); put(plan(NEXT, true, DEVICE, "fantrax"));
     localStorage.setItem(keyOf(plan(NEXT, true, "America/Chicago")), "{ damaged"); localStorage.setItem(`${workspaceStorageKey("owner")}:context:%E0%A4%A`, "x"); const before = weeks();

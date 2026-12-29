@@ -1,6 +1,6 @@
 import { differentCopy, entered } from "./newerCopy";
 import type { PlanningContext, PlanningWorkspace } from "./planningTypes";
-import { anonymousWorkspace, contextStorageKey, readWorkspace, workspaceContextKey, workspaceStorageKey } from "./workspace";
+import { anonymousWorkspace, contextStorageKey, defaultIntent, readWorkspace, workspaceContextKey, workspaceStorageKey } from "./workspace";
 
 /** One plan open in two places: before a tab stores its plan, it checks that nobody stored a different one since it last
  * looked. Contents are compared, never times: Undo and provider plans don't move `asOf`. Nothing is merged. */
@@ -38,8 +38,15 @@ export function plansInOtherZones(storage: Names, context: PlanningContext, prin
   } catch { /* damaged, or another feature's key */ }
   return found.sort((a, b) => Date.parse(b.plan.context.asOf) - Date.parse(a.plan.context.asOf) || b.plan.intent.revision - a.plan.intent.revision);
 }
-/** Something the manager would miss: a chosen move, a lineup lock or a typed score. */
-const holdsChoices = (plan: PlanningWorkspace) => plan.intent.steps.length > 0 || (plan.lockedAssignments ?? []).length > 0 || matchupPart(plan) !== matchupPart({ ...plan, realized: {}, opponent: null, lockedAssignments: [], rules: { ...plan.rules, goalieMinimum: { ...plan.rules.goalieMinimum, credited: null } } });
+/** Something the manager entered for these dates: a chosen move, a lock, a typed score, a Drop box, a goal, a left-out player,
+ * a goalie choice or an add limit of his own. A plan without any of it is empty, and nobody is asked about it. */
+const holdsChoices = (plan: PlanningWorkspace) => {
+  const { steps, protectedPlayerIds, excludedPlayerIds, objective, goalieCoverage, goalieWindow, goalieSplit } = plan.intent, none = defaultIntent();
+  return steps.length > 0 || protectedPlayerIds.length > 0 || excludedPlayerIds.length > 0 || (objective ?? "auto") !== "auto"
+    || goalieCoverage !== none.goalieCoverage || goalieWindow !== none.goalieWindow || goalieSplit !== none.goalieSplit
+    || [...plan.rules.periods, ...plan.managerRuleOverrides?.periods ?? []].some(period => period.source === "manager")
+    || (plan.lockedAssignments ?? []).length > 0 || Object.keys(plan.realized ?? {}).length > 0 || Boolean(plan.opponent) || plan.rules.goalieMinimum.credited !== null;
+};
 
 /** What this tab last read or stored, by storage slot, so accounts, leagues and dates never mix. */
 export type SeenPlans = Map<string, { raw: string | null; plan: PlanningWorkspace | null; copies?: { shown: PlanningWorkspace; other: PlanningWorkspace; zone?: string; id?: string } }>;
