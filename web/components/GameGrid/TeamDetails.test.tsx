@@ -5,7 +5,7 @@ import { EXTENDED_DAY_ABBREVIATION, GameData, Team, WeekData } from "lib/NHL/typ
 import TeamDetails, { TeamDetailsProps } from "./TeamDetails";
 import TeamRow from "./TeamRow";
 import TransposedGrid from "./TransposedGrid";
-import { TEAM_FORECAST_CATEGORIES, TEAM_FORECAST_CREDITS, TeamForecastContext, TeamForecastRecord } from "./utils/teamForecasts";
+import type { CategoryTotal, TeamGameTotals } from "lib/gameGridForecasts/teamCategoryTotals";
 
 const teams: Record<number, Team> = {
   12: { id: 12, name: "Carolina Hurricanes", abbreviation: "CAR", logo: "/car.svg" },
@@ -33,27 +33,24 @@ const defaults: TeamDetailsProps = {
   coveredDates: dates, scheduleCoverage: { known: 7, expected: 7 },
 };
 
-const forecastContext: TeamForecastContext = {
-  seasonId: 20262027, scheduleRevision: "schedule-r1", rosterRevision: "roster-r1", rosterScope: "skaters",
-  games: [{ gameId: 1, startsAt: "2026-10-08T23:00:00Z", state: "scheduled" },
-    { gameId: 2, startsAt: "2026-10-11T23:00:00Z", state: "scheduled" }],
-};
-function forecast(overrides: Partial<TeamForecastRecord> = {}): TeamForecastRecord {
-  return { teamId: 12, gameId: 1, seasonId: 20262027, category: "G", mean: 2.4,
-    unit: "count", scope: "full_game_regulation_overtime", conditioning: "unconditional",
-    creditDefinition: TEAM_FORECAST_CREDITS.G, rosterScope: "skaters", rosterRevision: "roster-r1",
-    scheduleRevision: "schedule-r1", startsAt: forecastContext.games[0].startsAt, status: "qualified",
-    allowedUses: { totals: true, comparison: false }, revisionId: "fixture-output-r1", modelVersion: "fixture-model-v1",
-    comparisonLineageId: "fixture-run-r1", sourceWatermark: "fixture-input-r1", sourceAvailableAt: "2026-10-07T13:00:00Z",
-    cutoffAt: "2026-10-07T14:00:00Z", issuedAt: "2026-10-07T14:30:00Z", availableAt: "2026-10-07T14:31:00Z",
-    expiresAt: "2026-10-07T22:00:00Z", ...overrides };
+const KEYS = ["G", "A", "SOG", "PPP", "HIT", "BLK", "PIM"] as const;
+const one = (value: number | null, status: CategoryTotal["status"] = "total", counted = 18, expected = 18, duplicates = 0): CategoryTotal =>
+  ({ value, status, counted, expected, missing: expected - counted, duplicates });
+const starts = ["2026-10-08T23:00:00Z", "2026-10-11T23:00:00Z"];
+function totals(gameId: number, extra: Partial<TeamGameTotals> = {}, categories: Partial<Record<typeof KEYS[number], CategoryTotal>> = {}): TeamGameTotals {
+  return { gameId, date: dates[gameId === 1 ? 3 : 6], startsAt: starts[gameId === 1 ? 0 : 1], teamId: 12, team: "CAR", opponent: "FLA",
+    edition: { date: dates[3], issuedAt: "2026-10-07T14:00:00.000Z", state: "current" }, ruledOut: [],
+    categories: { ...Object.fromEntries(KEYS.map(key => [key, one(2.4)])) as TeamGameTotals["categories"], ...categories }, ...extra };
 }
+const none = Object.fromEntries(KEYS.map(key => [key, one(null, "no_forecast", 0, 0)]));
 const forecastSchedule = {
-  THU: game(1, dates[3], "FUT", { startTimeUTC: forecastContext.games[0].startsAt }),
-  SUN: game(2, dates[6], "PRE", { startTimeUTC: forecastContext.games[1].startsAt }),
+  THU: game(1, dates[3], "FUT", { startTimeUTC: starts[0] }),
+  SUN: game(2, dates[6], "PRE", { startTimeUTC: starts[1] }),
 };
-const weekly = () => within(screen.getByLabelText("Remaining-week category forecasts"));
-const categoryCard = (label: string) => within(screen.getByLabelText(label)).getByText("G", { exact: true }).closest("div")!;
+const ready = (...games: TeamGameTotals[]): TeamDetailsProps["forecasts"] => ({ status: "ready", games, readAt: "2026-10-07T16:00:00.000Z" });
+const section = () => screen.getByRole("group", { name: "Team forecasts" });
+const forecastOf = (gameId: number) => within(screen.getByRole("group", { name: `Game ${gameId} team forecast` }));
+const cell = (gameId: number, name: RegExp) => forecastOf(gameId).getByText(name).closest("div")!.textContent;
 
 describe("Game Grid team previews", () => {
   it.each([
@@ -76,30 +73,28 @@ describe("Game Grid team previews", () => {
     const { rerender } = render(<TeamDetails {...defaults} />);
     expect(screen.getByText("No upcoming games in this selection.")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Carolina Hurricanes game previews", level: 2 })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Remaining-week category forecasts", level: 3 })).toBeTruthy();
-    expect(screen.getAllByText("No remaining games")).toHaveLength(7);
+    expect(screen.getByRole("heading", { name: "Team forecasts", level: 3 })).toBeTruthy();
     rerender(<TeamDetails {...defaults} scheduleCoverage={undefined} coveredDates={undefined} />);
     expect(screen.getByText("Schedule unavailable for this selection. Retry the schedule read.")).toBeTruthy();
-    expect(weekly().getAllByText("Unavailable")).toHaveLength(7);
-    expect(screen.queryByText("No remaining games")).toBeNull();
   });
 
   it("retains the refresh control and focus through loading, success and repeated failure", () => {
     const retry = vi.fn();
-    const { rerender } = render(<TeamDetails {...defaults} onRetryForecasts={retry} forecastReadStatus="Reader unavailable." />);
+    const state = (status: "loading" | "ready" | "unavailable") => ({ status, games: [], readAt: null });
+    const { rerender } = render(<TeamDetails {...defaults} onRetryForecasts={retry} forecasts={state("unavailable")} />);
     const button = screen.getByRole("button", { name: "Refresh team forecasts" });
     button.focus(); fireEvent.click(button);
     expect(retry).toHaveBeenCalledTimes(1);
-    rerender(<TeamDetails {...defaults} onRetryForecasts={retry} forecastReadPending forecastReadStatus="Reading forecasts…" />);
+    rerender(<TeamDetails {...defaults} onRetryForecasts={retry} forecasts={state("loading")} />);
     expect(document.activeElement).toBe(button);
     expect(button.getAttribute("aria-disabled")).toBe("true");
     expect(button.getAttribute("aria-busy")).toBe("true");
     fireEvent.click(button);
     expect(retry).toHaveBeenCalledTimes(1);
-    rerender(<TeamDetails {...defaults} onRetryForecasts={retry} forecastReadStatus="Reader complete." />);
+    rerender(<TeamDetails {...defaults} onRetryForecasts={retry} forecasts={state("ready")} />);
     expect(document.activeElement).toBe(button);
     expect(button.getAttribute("aria-disabled")).toBeNull();
-    rerender(<TeamDetails {...defaults} onRetryForecasts={retry} forecastReadStatus="Reader unavailable." />);
+    rerender(<TeamDetails {...defaults} onRetryForecasts={retry} forecasts={state("unavailable")} />);
     expect(document.activeElement).toBe(button);
     fireEvent.click(button);
     expect(retry).toHaveBeenCalledTimes(2);
@@ -115,8 +110,6 @@ describe("Game Grid team previews", () => {
     render(<TeamDetails {...defaults} schedule={schedule} extended excludedDays={["FRI"]}
       leagueSlateCounts={[1, 0, 6, null, 8, 0, 2, 4, 4, 0]} />);
     expect(screen.getByText(/1 confirmed upcoming regular-season game in the included dates/)).toBeTruthy();
-    expect(weekly().getAllByText("Unavailable")).toHaveLength(7);
-    expect(weekly().getAllByText("Coverage: 0 of 1 games")).toHaveLength(7);
     const previews = within(screen.getByRole("list")).getAllByRole("listitem");
     expect(previews).toHaveLength(6);
     expect(previews.map((preview) => preview.textContent?.match(/(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), Oct \d+, 2026/)?.[0])).toEqual([
@@ -124,7 +117,7 @@ describe("Game Grid team previews", () => {
     ]);
     expect(previews[4].textContent).toContain("11:00 PM EDT");
     expect(previews[4].textContent).toContain("Test Arena");
-    expect(previews[5].textContent).toContain("Next calendar week — outside remaining-week totals.");
+    expect(previews[5].textContent).toContain("Next calendar week — outside the remaining week.");
     expect(previews[2].textContent).toContain("Postponed");
     expect(previews[2].textContent).toContain("slate: unavailable");
     expect(screen.getByText(/Schedule source freshness unavailable/)).toBeTruthy();
@@ -155,12 +148,6 @@ describe("Game Grid team previews", () => {
     render(<TeamDetails {...defaults} schedule={{ WED: game(1, dates[2], "PRE", { startTimeUTC }) }} />);
     expect(screen.getByText(new RegExp(`${expectedGames} confirmed upcoming regular-season game`))).toBeTruthy();
     expect(screen.queryByText(/Remaining eligibility is unavailable/) !== null).toBe(uncertain);
-    if (expectedGames > 0 || uncertain) {
-      expect(weekly().getAllByText("Unavailable")).toHaveLength(7);
-      expect(screen.queryByText("No remaining games")).toBeNull();
-    } else {
-      expect(screen.getAllByText("No remaining games")).toHaveLength(7);
-    }
     expect(screen.getByRole("listitem").textContent).toContain("Pregame");
   });
 
@@ -168,128 +155,102 @@ describe("Game Grid team previews", () => {
     render(<TeamDetails {...defaults} schedule={{ THU: game(1, dates[3], "PRE") }} />);
     expect(screen.getByText(/0 confirmed upcoming regular-season games/)).toBeTruthy();
     expect(screen.getByText(/Remaining eligibility is unavailable/)).toBeTruthy();
-    expect(weekly().getAllByText("Unavailable")).toHaveLength(7);
-    expect(screen.queryByText("No remaining games")).toBeNull();
   });
 
-  it("derives partial totals and true zero from the displayed game records", () => {
-    const forecastRecords = [forecast(), ...forecastContext.games.map((item) => forecast({
-      gameId: item.gameId, startsAt: item.startsAt, category: "A", mean: 0, creditDefinition: TEAM_FORECAST_CREDITS.A,
-    }))];
-    const props = { ...defaults, schedule: forecastSchedule, forecastRecords, forecastContext };
-    const { rerender } = render(<TeamDetails {...props} />);
-    expect(weekly().getByText("2.4")).toBeTruthy();
-    expect(weekly().getByText("Known subtotal, 1 of 2 games")).toBeTruthy();
-    expect(weekly().getByText("0.0")).toBeTruthy();
-    expect(weekly().getAllByText("Unavailable")).toHaveLength(5);
-    expect(within(screen.getByLabelText("Game 1 category forecasts")).getByText("2.4")).toBeTruthy();
-    expect(categoryCard("Game 2 category forecasts").textContent).toContain("Unavailable");
-    expect(screen.getAllByText(/Model: fixture-model-v1. Cutoff: 2026-10-07T14:00:00Z/)).toHaveLength(3);
-    rerender(<TeamDetails {...props} scheduleCoverage={{ known: 6, expected: 7 }} />);
-    expect(weekly().getByText("Known subtotal, 2 of 2 games")).toBeTruthy();
-    expect(screen.getByText(/Incomplete schedule coverage may omit games/)).toBeTruthy();
+  it("shows each game's own totals, a forecast zero as 0.0, and no total for the week", () => {
+    render(<TeamDetails {...defaults} schedule={forecastSchedule} forecasts={ready(
+      totals(1, {}, { A: one(0) }), totals(2, {}, Object.fromEntries(KEYS.map(key => [key, one(3.1)]))))} />);
+    expect(cell(1, /^Goals$/)).toContain("2.4");
+    expect(cell(1, /^Assists$/)).toContain("0.0");
+    expect(cell(2, /^Goals$/)).toContain("3.1");
+    expect(screen.queryByText("5.5")).toBeNull();
+    expect(within(section()).getByText("Forecast for 2 of 2 upcoming games. No weekly total is shown.")).toBeTruthy();
+    expect(section().querySelector("dl")).toBeNull();
   });
 
-  it("reconciles every complete category total to rounded per-game means", () => {
-    const records = TEAM_FORECAST_CATEGORIES.flatMap((category) => forecastContext.games.map((item) => forecast({
-      gameId: item.gameId, startsAt: item.startsAt, category, mean: 1.24,
-      unit: category === "PIM" ? "minutes" : "count", creditDefinition: TEAM_FORECAST_CREDITS[category],
-    })));
-    render(<TeamDetails {...defaults} schedule={forecastSchedule} forecastRecords={records} forecastContext={forecastContext} />);
-    expect(weekly().getAllByText("2.4")).toHaveLength(7);
-    expect(within(screen.getByLabelText("Game 1 category forecasts")).getAllByText("1.2")).toHaveLength(7);
-    expect(within(screen.getByLabelText("Game 2 category forecasts")).getAllByText("1.2")).toHaveLength(7);
-    expect(weekly().getAllByText("Coverage: 2 of 2 games")).toHaveLength(7);
-    expect(screen.queryByText(/Category forecasts and forecast source freshness unavailable for this game/)).toBeNull();
+  it("says what the figures are and labels the three weaker categories", () => {
+    render(<TeamDetails {...defaults} schedule={forecastSchedule} forecasts={ready(totals(1))} />);
+    expect(within(section()).getByText("Sum of skaters from FORGE's forecast, if this expected lineup plays. Not checked against team results.")).toBeTruthy();
+    expect(cell(1, /^Hits \(early estimate\)$/)).toContain("18 of 18 skaters");
+    expect(forecastOf(1).getByText("Blocked shots (early estimate)")).toBeTruthy();
+    expect(forecastOf(1).getByText("Penalty minutes (season average)")).toBeTruthy();
   });
 
-  it.each([
-    ["run", { comparisonLineageId: "fixture-run-r2" }],
-    ["cutoff", { cutoffAt: "2026-10-07T13:30:00Z" }],
-    ["model", { modelVersion: "fixture-model-v2" }],
-    ["source snapshot", { sourceWatermark: "fixture-input-r2" }],
-    ["review reproduction", { cutoffAt: "2026-10-07T13:30:00Z", modelVersion: "different-model", comparisonLineageId: "different-run", sourceWatermark: "different-source" }],
-  ] as Array<[string, Partial<TeamForecastRecord>]>)("withholds mixed %s weekly totals while retaining per-game values and provenance", (_, overrides) => {
-    const records = [forecast({ mean: 2 }), forecast({ gameId: 2, startsAt: forecastContext.games[1].startsAt, mean: 5, ...overrides })];
-    render(<TeamDetails {...defaults} schedule={forecastSchedule} forecastRecords={records} forecastContext={forecastContext} />);
-    const card = categoryCard("Remaining-week category forecasts");
-    expect(within(card).getByText("Unavailable")).toBeTruthy();
-    expect(within(card).queryByText("7.0")).toBeNull();
-    expect(within(card).getByText("Per-game coverage: 2 of 2 games")).toBeTruthy();
-    expect(within(card).getByText(/Mixed forecast vintages — weekly total unavailable/)).toBeTruthy();
-    expect(within(screen.getByLabelText("Game 1 category forecasts")).getByText("2.0")).toBeTruthy();
-    expect(within(screen.getByLabelText("Game 2 category forecasts")).getByText("5.0")).toBeTruthy();
-    expect(within(screen.getByLabelText("Game 2 category forecasts")).getByText(new RegExp(`Model: ${records[1].modelVersion}\\. Cutoff:`))).toBeTruthy();
+  it("marks partial, unavailable and missing categories apart, with their coverage", () => {
+    render(<TeamDetails {...defaults} schedule={forecastSchedule} forecasts={ready(totals(1, {},
+      { G: one(2.6, "partial", 17, 19, 1), A: one(null, "unavailable", 19, 19), SOG: one(null, "no_forecast", 0, 18) }))} />);
+    expect(cell(1, /^Goals$/)).toContain("2.6Partial: 17 of 19 skaters. Duplicate forecast lines: 1.");
+    expect(cell(1, /^Assists$/)).toContain("Unavailable19 of 19 skaters, but their forecast ice time does not fit one game.");
+    expect(cell(1, /^Shots on goal$/)).toContain("—No forecast yet");
+    expect(cell(1, /^Shots on goal$/)).not.toContain("0.0");
   });
 
-  it("combines a shared vintage with distinct game revisions and equivalent cutoff timestamps", () => {
-    const records = [forecast({ mean: 0, revisionId: "game-1-output" }), forecast({ gameId: 2,
-      startsAt: forecastContext.games[1].startsAt, mean: 0, revisionId: "game-2-output",
-      cutoffAt: "2026-10-07T10:00:00-04:00", issuedAt: "2026-10-07T14:30:30Z", availableAt: "2026-10-07T14:31:30Z" })];
-    const { rerender } = render(<TeamDetails {...defaults} schedule={forecastSchedule} forecastRecords={records} forecastContext={forecastContext} />);
-    expect(weekly().getByText("0.0")).toBeTruthy();
-    expect(weekly().getByText("Coverage: 2 of 2 games")).toBeTruthy();
-    expect(weekly().queryByText(/Mixed forecast vintages/)).toBeNull();
-    rerender(<TeamDetails {...defaults} schedule={forecastSchedule} forecastRecords={records.map((record, index) =>
-      index ? { ...record, comparisonLineageId: "different-run" } : record)} forecastContext={forecastContext} />);
-    expect(weekly().queryByText("0.0")).toBeNull();
-    expect(weekly().getByText(/Mixed forecast vintages — weekly total unavailable/)).toBeTruthy();
+  it("shows the forecast's issue time, age and state, and the skaters ruled out", () => {
+    render(<TeamDetails {...defaults} schedule={forecastSchedule} forecasts={ready(totals(1, {
+      edition: { date: dates[3], issuedAt: "2026-10-07T14:00:00.000Z", state: "held" },
+      ruledOut: [{ name: "A. Example", when: "at_forecast" }, { name: "B. Example", when: "at_forecast" }] }),
+      totals(2))} />);
+    expect(forecastOf(1).getByText("Forecast issued Oct 7, 10:00 AM EDT (2 hours ago). A newer update is being held back.")).toBeTruthy();
+    expect(forecastOf(1).getByText("Ruled out by the forecast, not counted: A. Example, B. Example.")).toBeTruthy();
+    expect(forecastOf(2).queryByText(/ruled out/i)).toBeNull();
+  });
+
+  it.each([["current", "Latest update."], ["last_good", "Last good forecast; a newer update has not arrived."],
+    ["pending", "A newer update is on the way."], ["failed", "A newer update failed."], ["unknown", "Update status unknown."],
+    ["unavailable", "Update status unknown."]] as const)("words the %s edition state", (state, words) => {
+    render(<TeamDetails {...defaults} schedule={forecastSchedule} forecasts={ready(totals(1, {
+      edition: { date: dates[3], issuedAt: "2026-10-07T15:59:00.000Z", state } }))} />);
+    expect(forecastOf(1).getByText(`Forecast issued Oct 7, 11:59 AM EDT (1 minute ago). ${words}`)).toBeTruthy();
+  });
+
+  it("states the forecast cutoff without claiming a news check", () => {
+    render(<TeamDetails {...defaults} schedule={forecastSchedule} forecasts={{ status: "ready", games: [totals(1)], readAt: "2026-10-07T16:00:00.000Z" }} />);
+    expect(forecastOf(1).getByText("Later news is not included.")).toBeTruthy();
+    expect(screen.queryByText(/news read|news could not|scratch|nobody|marked out|ruled out/i)).toBeNull();
+  });
+
+  it("says a later game without its own forecast has none yet, on one line", () => {
+    render(<TeamDetails {...defaults} schedule={forecastSchedule} forecasts={ready(totals(1), totals(2, { edition: null }, none))} />);
+    expect(forecastOf(2).getByText("No forecast yet for this game.")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Game 2 team forecast" }).querySelector("dl")).toBeNull();
+    expect(within(section()).getByText("Forecast for 1 of 2 upcoming games. No weekly total is shown.")).toBeTruthy();
   });
 
   it.each([
-    ["stale", { expiresAt: defaults.asOf }], ["conditional", { conditioning: "conditional_playing" }],
-    ["goals used as PPP", { category: "PPP", creditDefinition: "team_power_play_goals" }],
-    ["another season", { seasonId: 20252026 }], ["another team", { teamId: 13 }],
-    ["another game", { gameId: 3 }], ["another schedule", { scheduleRevision: "other" }],
-  ] as Array<[string, Partial<TeamForecastRecord>]>)("keeps %s records unavailable in totals and game cards", (_, overrides) => {
-    render(<TeamDetails {...defaults} schedule={forecastSchedule} forecastContext={forecastContext} forecastRecords={[forecast(overrides)]} />);
-    expect(weekly().getAllByText("Unavailable")).toHaveLength(7);
-    expect(within(screen.getByLabelText("Game 1 category forecasts")).getAllByText("Unavailable")).toHaveLength(7);
-    expect(screen.queryByText(/Model: fixture-model/)).toBeNull();
+    ["unavailable", "Team forecasts are unavailable right now. The schedule here is not affected."],
+    ["loading", "Loading team forecasts…"],
+  ] as const)("says %s in plain words and never as no forecast", (status, words) => {
+    render(<TeamDetails {...defaults} schedule={forecastSchedule} forecasts={{ status, games: [], readAt: null }} />);
+    expect(within(section()).getByRole("status").textContent).toBe(words);
+    expect(screen.queryByText(/No forecast yet|Forecast for \d/)).toBeNull();
+    expect(screen.queryByRole("group", { name: /team forecast/ })).toBeNull();
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
   });
 
-  it("excludes next-week and excluded game means from totals while keeping full-game previews", () => {
-    const nextStart = "2026-10-12T23:00:00Z";
-    const context = { ...forecastContext, games: [...forecastContext.games, { gameId: 3, startsAt: nextStart, state: "scheduled" as const }] };
-    render(<TeamDetails {...defaults} extended excludedDays={["THU"]} forecastContext={context}
-      schedule={{ ...forecastSchedule, nMON: game(3, "2026-10-12", "FUT", { startTimeUTC: nextStart }) }}
-      coveredDates={[...dates, "2026-10-12"]}
-      forecastRecords={context.games.map((item) => forecast({ gameId: item.gameId, startsAt: item.startsAt, mean: item.gameId }))} />);
-    expect(weekly().getByText("2.0")).toBeTruthy();
-    expect(within(screen.getByLabelText("Game 1 category forecasts")).getByText("1.0")).toBeTruthy();
-    expect(within(screen.getByLabelText("Game 3 category forecasts")).getByText("3.0")).toBeTruthy();
+  it("takes only this team's row for a game", () => {
+    render(<TeamDetails {...defaults} schedule={forecastSchedule} forecasts={ready(totals(1, { teamId: 13, team: "FLA" }))} />);
+    expect(forecastOf(1).getByText("No forecast yet for this game.")).toBeTruthy();
+    expect(screen.queryByText("2.4")).toBeNull();
   });
 
-  it("withdraws forecasts at start and on same-week schedule refresh", () => {
-    const props = { ...defaults, schedule: forecastSchedule, forecastContext, forecastRecords: [forecast()] };
-    const { rerender } = render(<TeamDetails {...props} />);
-    expect(weekly().getByText("2.4")).toBeTruthy();
-    rerender(<TeamDetails {...props} schedule={{ ...forecastSchedule, THU: { ...forecastSchedule.THU, gameState: "LIVE" } }} />);
-    expect(weekly().queryByText("2.4")).toBeNull();
-    expect(within(screen.getByLabelText("Game 1 category forecasts")).queryByText("2.4")).toBeNull();
-    rerender(<TeamDetails {...props} asOf={forecastContext.games[0].startsAt} />);
-    expect(weekly().queryByText("2.4")).toBeNull();
+  it("drops a game's forecast once it starts, finishes or is postponed", () => {
+    const forecasts = ready(totals(1));
+    const { rerender } = render(<TeamDetails {...defaults} schedule={forecastSchedule} forecasts={forecasts} />);
+    expect(screen.getByRole("group", { name: "Game 1 team forecast" })).toBeTruthy();
+    for (const change of [{ gameState: "LIVE" }, { gameState: "OFF" }, { gameScheduleState: "PPD" }]) {
+      rerender(<TeamDetails {...defaults} schedule={{ ...forecastSchedule, THU: { ...forecastSchedule.THU, ...change } }} forecasts={forecasts} />);
+      expect(screen.queryByRole("group", { name: "Game 1 team forecast" })).toBeNull();
+    }
+    rerender(<TeamDetails {...defaults} schedule={forecastSchedule} forecasts={forecasts} asOf={starts[0]} />);
+    expect(screen.queryByRole("group", { name: "Game 1 team forecast" })).toBeNull();
   });
 
-  it("does not trust a forecast context that differs from the displayed start", () => {
-    render(<TeamDetails {...defaults} schedule={{ ...forecastSchedule, THU: { ...forecastSchedule.THU, startTimeUTC: "2026-10-08T22:00:00Z" } as PreviewFixture }}
-      forecastContext={forecastContext} forecastRecords={[forecast()]} />);
-    expect(weekly().getAllByText("Unavailable")).toHaveLength(7);
-  });
-
-  it.each(["MON", "THU"] as const)("keeps an inferred %s game date unknown rather than claiming an empty week", (day) => {
-    render(<TeamDetails {...defaults} schedule={{ [day]: { ...forecastSchedule.THU, gameDate: undefined } }} forecastContext={forecastContext} forecastRecords={[forecast()]} />);
-    expect(weekly().getAllByText("Unavailable")).toHaveLength(7);
-    expect(weekly().queryByText("No remaining games")).toBeNull();
-  });
-
-  it("keeps out-of-horizon records unavailable even if supplied in a selected column", () => {
-    const startsAt = "2026-10-12T23:00:00Z";
-    const outside = { ...forecastSchedule.THU, gameDate: "2026-10-12", startTimeUTC: startsAt };
-    render(<TeamDetails {...defaults} schedule={{ THU: outside }} coveredDates={[...dates, "2026-10-12"]}
-      forecastRecords={[forecast({ startsAt })]} forecastContext={{ ...forecastContext, games: [{ ...forecastContext.games[0], startsAt }] }} />);
-    expect(within(screen.getByLabelText("Game 1 category forecasts")).getAllByText("Unavailable")).toHaveLength(7);
-    expect(screen.queryByText(/Model: fixture-model/)).toBeNull();
+  it("keeps the games of an excluded day and of next week, with their own forecasts", () => {
+    render(<TeamDetails {...defaults} extended excludedDays={["THU"]} coveredDates={[...dates, "2026-10-12"]}
+      schedule={{ ...forecastSchedule, nMON: game(3, "2026-10-12", "FUT", { startTimeUTC: "2026-10-12T23:00:00Z" }) }}
+      forecasts={ready(totals(1), totals(3, { gameId: 3, date: "2026-10-12", startsAt: "2026-10-12T23:00:00Z" }))} />);
+    expect(screen.getByRole("group", { name: "Game 1 team forecast" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Game 3 team forecast" })).toBeTruthy();
   });
 
   it("labels historical selections without live remaining predictions", () => {
@@ -318,6 +279,75 @@ function TransposedDisclosure() {
     onToggleTeam={(id) => setExpanded((current) => { const next = new Set(current); next.has(id) ? next.delete(id) : next.add(id); return next; })}
     renderTeamDetails={(teamId) => <TeamDetails {...defaults} teamId={teamId} />} />;
 }
+
+describe("Game Grid team previews: what a visitor reads", () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+  const visit = (extra: Partial<TeamDetailsProps> = {}) => {
+    vi.stubEnv("NODE_ENV", "production");
+    return render(<TeamDetails {...defaults} schedule={forecastSchedule} forecasts={ready(totals(1))} {...extra} />);
+  };
+  const retrieved = (at: string) => Object.fromEntries(dates.map(date => [date, at]));
+
+  it("shows no source times, source notes, unknown venue or unknown slate", () => {
+    const { container } = visit({ scheduleRetrievedAtByDate: retrieved("2026-10-07T15:59:00Z") });
+    for (const text of ["Schedule retrieved", "source freshness", "Venue unavailable", "slate", "2026-10-07T"]) {
+      expect(container.textContent).not.toContain(text);
+    }
+    expect(screen.queryByText(/may be missing/)).toBeNull();
+  });
+
+  it("keeps the source texts in development", () => {
+    render(<TeamDetails {...defaults} schedule={forecastSchedule} scheduleRetrievedAtByDate={retrieved("2026-10-07T15:59:00Z")} />);
+    expect(screen.getAllByText(/Schedule retrieved: 2026-10-07T15:59:00Z/)).toHaveLength(2);
+    expect(screen.getByText(/Schedule source freshness unavailable/)).toBeTruthy();
+    expect(screen.getAllByText(/Venue unavailable/)).toHaveLength(2);
+  });
+
+  it("says once, in one sentence, when the schedule is more than a day old", () => {
+    visit({ scheduleRetrievedAtByDate: retrieved("2026-09-30T12:00:00Z") });
+    expect(screen.getAllByText("This schedule was last loaded on Sep 30, so a late change may be missing.")).toHaveLength(1);
+  });
+
+  it.each([
+    ["identical duplicates and excess minutes", one(null, "unavailable", 19, 19, 1), "19 of 19 skaters, but their forecast ice time does not fit one game."],
+    ["two different lines", { ...one(null, "unavailable", 19, 19, 1), reason: "conflicting_lines" as const }, "19 of 19 skaters, but one has two different forecasts."],
+    ["forecasts that disagree", one(null, "unavailable", 0, 19), "The forecasts for this game do not agree."],
+  ])("gives the reason for an unavailable number: %s", (_label, category, reason) => {
+    visit({ forecasts: ready(totals(1, {}, { A: category })) });
+    expect(cell(1, /^Assists$/)).toBe(`AssistsUnavailable${reason}`);
+  });
+});
+
+describe("Game Grid team previews: what was read when", () => {
+  const read = "2026-10-07T16:00:00.000Z";
+  const at = (asOf: string, extra: Partial<TeamGameTotals> = {}) => render(<TeamDetails {...defaults} asOf={asOf}
+    schedule={forecastSchedule} forecasts={{ status: "ready", games: [totals(1, extra)], readAt: read }} />);
+
+  it("never declares the lineup clear, even for an empty list of FORGE exclusions", () => {
+    const { container } = at("2026-10-07T16:00:00Z");
+    expect(container.textContent).not.toMatch(/ruled out|nobody|no skaters marked out|news read|latest news|late scratch/i);
+    expect(forecastOf(1).getByText("Later news is not included.")).toBeTruthy();
+  });
+
+  it("names only the skaters the forecast excluded", () => {
+    at("2026-10-07T16:00:00Z", { ruledOut: [{ name: "A. Example", when: "at_forecast" }] });
+    expect(forecastOf(1).getByText("Ruled out by the forecast, not counted: A. Example.")).toBeTruthy();
+  });
+
+  it("shows when the numbers were read, not the present time, and asks for a refresh after an hour", () => {
+    const { container } = at("2026-10-08T00:00:00Z");
+    expect(forecastOf(1).getByText("Numbers read at Oct 7, 12:00 PM EDT.")).toBeTruthy();
+    expect(within(section()).getByText("Numbers read at Oct 7, 12:00 PM EDT. Refresh for an updated forecast.")).toBeTruthy();
+    expect(container.textContent).not.toContain("Forecast check:");
+    expect(container.textContent).not.toContain("8:00 PM");
+  });
+
+  it("asks for no refresh within the hour, and claims no news it did not read", () => {
+    at("2026-10-07T16:59:00Z");
+    expect(within(section()).getByText("Numbers read at Oct 7, 12:00 PM EDT.")).toBeTruthy();
+    expect(screen.queryByText(/Refresh for an updated forecast/)).toBeNull();
+  });
+});
 
 describe("Game Grid team disclosures", () => {
   it.each([false, true])("associates the compact row with its sibling panel and restores focus (extended %s)", (extended) => {

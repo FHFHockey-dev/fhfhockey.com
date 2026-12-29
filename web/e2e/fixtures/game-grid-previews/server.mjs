@@ -4,6 +4,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { TEAM_TOTALS } from './team-totals.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const web = path.resolve(root, '../../..');
@@ -40,10 +41,9 @@ const server = await createServer({
           res.end('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" rx="8" fill="#2d9cdb"/></svg>');
           return;
         }
-        if (!req.url?.startsWith('/api/v1/projections/teams?')) return next();
+        if (req.url !== '/api/v1/forge/team-categories') return next();
         res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify({ runId: 'legacy-fixture-run', asOfDate: '2026-10-07', horizonGames: 1,
-          data: [{ run_id: 'legacy-fixture-run', game_id: 103, team_id: 1, proj_goals_es: 2, proj_goals_pp: 1, proj_goals_pk: null }] }));
+        res.end(JSON.stringify(TEAM_TOTALS.ready));
       });
     },
     load(id) {

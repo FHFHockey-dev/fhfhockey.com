@@ -1,6 +1,7 @@
 import { expect, test, Page, Locator } from '@playwright/test';
 import axe from 'axe-core';
 import { writeFile } from 'node:fs/promises';
+import { TEAM_TOTALS } from './fixtures/game-grid-previews/team-totals.mjs';
 import type { AxeResults } from 'axe-core';
 
 async function fixture(page: Page, details = false) {
@@ -459,7 +460,7 @@ test('24-team keyboard disclosures survive sorting, refresh, mode and orientatio
   await page.getByRole('button', { name: 'Refresh schedule fixture' }).click();
   await expect(panel(page).getByText(/In progress/)).toBeVisible();
   await expect(trigger(page)).toHaveAttribute('aria-expanded', 'true');
-  await expect(panel(page).getByLabel('Remaining-week category forecasts').getByText('Unavailable', { exact: true })).toHaveCount(7);
+  await expect(panel(page).getByRole('group', { name: 'Game 103 team forecast' })).toHaveCount(0);
   await page.getByRole('button', { name: '10-Day', exact: true }).click();
   await expect(panel(page).getByRole('heading', { name: 'Selected 10-day game previews' })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('desktop-24-team-expanded.png'), fullPage: false });
@@ -556,55 +557,37 @@ for (const width of [320, 390, 430, 479]) test(`mobile grid fits all summary col
   await expect(teamLinks).toHaveCount(24);
 });
 
-test('qualifying fixture payloads reconcile, preserve zero, and disclose partial, missing, stale and empty states', async ({ page }, testInfo) => {
+test('team totals keep zero, partial, unavailable, missing and failed states apart', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1180, height: 900 });
   await fixture(page, true);
-  const weekly = page.getByLabel('Remaining-week category forecasts');
-  await expect(weekly.getByText('3.6', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('Game 103 category forecasts').getByText('2.4', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('Game 106 category forecasts').getByText('1.2', { exact: true })).toBeVisible();
-  await expect(weekly.getByText('0.0', { exact: true })).toBeVisible();
-  await expect(weekly.getByText('Unavailable', { exact: true })).toHaveCount(5);
-  await expect(page.getByText(/Model: fixture-model-v1. Cutoff:/)).toHaveCount(4);
-  await page.screenshot({ path: testInfo.outputPath('qualified-payload-desktop.png'), fullPage: true });
-  await page.getByLabel('Preview fixture').selectOption('mixed');
-  await expect(weekly.getByText('3.6', { exact: true })).toHaveCount(0);
-  await expect(weekly.getByText('Unavailable', { exact: true })).toHaveCount(6);
-  await expect(weekly.getByText(/Mixed forecast vintages — weekly total unavailable/)).toBeVisible();
-  await expect(weekly.getByText('Per-game coverage: 2 of 2 games')).toBeVisible();
-  await expect(weekly.getByText('0.0', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('Game 103 category forecasts').getByText('2.4', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('Game 106 category forecasts').getByText('1.2', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('Game 106 category forecasts').getByText(/Model: different-model. Cutoff: 2026-10-07T13:30:00Z/)).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath('mixed-vintage-desktop.png'), fullPage: true });
+  const section = page.getByRole('group', { name: 'Team forecasts' });
+  const tonight = page.getByRole('group', { name: 'Game 103 team forecast' });
+  const cell = (name: string) => tonight.locator('dl > div').filter({ has: page.getByText(name, { exact: true }) });
+  await expect(cell('Goals')).toContainText('2.9');
+  await expect(cell('Assists')).toContainText('0.0');
+  await expect(cell('Penalty minutes (season average)')).toContainText('9.0');
+  await expect(tonight.getByText('Forecast issued Oct 7, 10:00 AM EDT (2 hours ago). Latest update.')).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Game 106 team forecast' })).toHaveText('No forecast yet for this game.');
+  await expect(section.getByText('Forecast for 1 of 2 upcoming games. No weekly total is shown.')).toBeVisible();
+  await expect(tonight.getByText("Later news is not included.")).toBeVisible();
+  await expect(tonight).not.toContainText(/news read|ruled out|marked out|late scratch/i);
+  await page.screenshot({ path: testInfo.outputPath('totals-ready.png'), fullPage: true });
   await page.getByLabel('Preview fixture').selectOption('partial');
-  await expect(weekly.getByText('Known subtotal, 1 of 2 games')).toBeVisible();
-  await expect(weekly.getByText('2.4', { exact: true })).toBeVisible();
-  await page.getByLabel('Preview fixture').selectOption('stale');
-  await expect(weekly.getByText('Unavailable', { exact: true })).toHaveCount(6);
-  await expect(page.getByText(/Forecast is stale or its expiry is unknown/)).toHaveCount(2);
-  await page.getByLabel('Preview fixture').selectOption('missing');
-  await expect(weekly.getByText('Unavailable', { exact: true })).toHaveCount(7);
-  await expect(page.getByText(/Model: fixture-model-v1/)).toHaveCount(0);
+  await expect(cell('Goals')).toContainText('Partial: 17 of 19 skaters.');
+  await expect(cell('Assists')).toContainText('Unavailable');
+  await expect(cell('Shots on goal')).toContainText('No forecast yet');
+  await expect(tonight.getByText("Ruled out by the forecast, not counted: Alexandre Gauthier-Desjardins, Ukko-Pekka Example.")).toBeVisible();
+  await expect(tonight.getByText("Later news is not included.")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('totals-partial.png'), fullPage: true });
+  await page.getByLabel('Preview fixture').selectOption('unavailable');
+  await expect(section.getByRole('status')).toHaveText('Team forecasts are unavailable right now. The schedule here is not affected.');
+  await expect(page.getByText(/No forecast yet/)).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('totals-unavailable.png'), fullPage: true });
+  await page.getByLabel('Preview fixture').selectOption('loading');
+  await expect(section.getByRole('status')).toHaveText('Loading team forecasts…');
+  await expect(page.getByText(/No forecast yet/)).toHaveCount(0);
   await page.getByLabel('Preview fixture').selectOption('bye');
-  await expect(weekly.getByText('No remaining games')).toHaveCount(7);
-  await page.getByLabel('Preview fixture').selectOption('unknown');
-  await expect(weekly.getByText('Unavailable', { exact: true })).toHaveCount(7);
-  await expect(weekly.getByText('No remaining games')).toHaveCount(0);
-  await page.getByLabel('Preview fixture').selectOption('qualified');
-  await page.setViewportSize({ width: 320, height: 844 });
-  await fits(page.getByRole('region', { name: 'Fixture Team 01 game previews' }), 320);
-  await page.screenshot({ path: testInfo.outputPath('qualified-payload-320.png'), fullPage: true });
-  await page.getByLabel('Preview fixture').selectOption('mixed');
-  await expect(weekly.getByText(/Mixed forecast vintages — weekly total unavailable/)).toBeVisible();
-  await fits(page.getByRole('region', { name: 'Fixture Team 01 game previews' }), 320);
-  await page.screenshot({ path: testInfo.outputPath('mixed-vintage-320.png'), fullPage: true });
-  await page.addScriptTag({ content: axe.source });
-  const results = await page.evaluate(async () => (window as unknown as { axe: { run: () => Promise<AxeResults> } }).axe.run());
-  expect(results.violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }))).toEqual([]);
-  const auditPath = testInfo.outputPath('accessibility-audit.json');
-  await writeFile(auditPath, JSON.stringify({ engine: results.testEngine, url: results.url, viewport: 320, violations: results.violations, passedRules: results.passes.map(({ id }) => id), incompleteRules: results.incomplete.map(({ id }) => id) }, null, 2));
-  await testInfo.attach('accessibility-audit.json', { path: auditPath, contentType: 'application/json' });
+  await expect(section.getByText(/0 confirmed upcoming regular-season games/)).toBeVisible();
 });
 
 test('same-week refresh preserves open panels through partial and covered empty schedules', async ({ page }) => {
@@ -619,144 +602,97 @@ test('same-week refresh preserves open panels through partial and covered empty 
   await expect(trigger(page)).toHaveAttribute('aria-expanded', 'true');
   await page.getByRole('button', { name: 'Empty schedule fixture' }).click();
   await expect(panel(page)).toBeVisible();
-  await expect(panel(page).getByLabel('Remaining-week category forecasts').getByText('No remaining games')).toHaveCount(7);
+  await expect(panel(page).getByText(/0 confirmed upcoming regular-season games/)).toBeVisible();
 });
 
-test('real reader reaches expandable rows: qualified, partial, stale, legacy, error/retry and elapsed refresh', async ({ page }, testInfo) => {
-  await page.setViewportSize({ width: 1180, height: 900 });
-  let reads = 0;
-  let mode = 'qualified';
-  const context = { seasonId: 20262027, scheduleRevision: 'http-schedule-r1', rosterRevision: 'http-roster-r1', rosterScope: 'skaters',
-    games: [{ gameId: 103, startsAt: '2026-10-08T23:00:00Z', state: 'scheduled' },
-      { gameId: 106, startsAt: '2026-10-11T23:00:00Z', state: 'scheduled' }] };
-  const records = context.games.flatMap((game, index) => ['G', 'A'].map(category => ({
-    teamId: 1, gameId: game.gameId, seasonId: context.seasonId, category, mean: category === 'A' ? 0 : index ? 1.24 : 2.44,
-    unit: 'count', scope: 'full_game_regulation_overtime', conditioning: 'unconditional',
-    creditDefinition: category === 'A' ? 'awarded_assists' : 'individual_goals_excluding_shootout',
-    rosterScope: context.rosterScope, rosterRevision: context.rosterRevision, scheduleRevision: context.scheduleRevision,
-    startsAt: game.startsAt, status: 'qualified', allowedUses: { totals: true, comparison: false },
-    revisionId: 'http-output-' + game.gameId + category, modelVersion: 'http-model-v1', comparisonLineageId: 'http-run-r1', sourceWatermark: 'http-source-r1',
-    sourceAvailableAt: '2026-10-07T13:00:00Z', cutoffAt: '2026-10-07T14:00:00Z', issuedAt: '2026-10-07T14:30:00Z',
-    availableAt: '2026-10-07T14:31:00Z', expiresAt: '2026-10-07T22:00:00Z',
-  })));
-  await page.route('**/api/v1/projections/teams?*', async route => {
-    reads++;
-    expect(route.request().method()).toBe('GET');
-    expect(route.request().url()).toContain('horizon=1');
-    if (mode === 'error') return route.fulfill({ status: 503, json: { error: 'Fixture unavailable' } });
-    const data = mode === 'legacy' ? [{ run_id: 'http-run-r1', game_id: 103, team_id: 1, proj_goals_es: 2, proj_goals_pp: 1, proj_goals_pk: null }]
-      : mode === 'partial' ? records.filter(record => record.gameId === 103)
-      : mode === 'stale' ? records.map(record => ({ ...record, expiresAt: '2026-10-07T16:00:00Z' }))
-      : mode === 'mixed' ? records.map(record => record.gameId === 106 && record.category === 'G' ? { ...record, sourceWatermark: 'other-source' } : record)
-      : records;
-    await route.fulfill({ json: { asOfDate: '2026-10-07', horizonGames: 1, runId: 'http-run-r1', data, context } });
-  });
-  // Register the network boundary before the specific local fixture override.
+// The page's own reader against the fixture address, with the states a visitor can meet.
+async function liveGrid(page: Page, width: number, height: number, state: () => keyof typeof TEAM_TOTALS | 'error' | 'hold') {
+  const reads: string[] = [];
+  let release: (() => void) | undefined;
+  await page.setViewportSize({ width, height });
   await page.clock.install({ time: new Date('2026-10-07T16:00:00Z') });
   await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.fallback() : route.abort());
+  await page.route('**/api/v1/forge/team-categories*', async route => {
+    reads.push(route.request().method() + ' ' + new URL(route.request().url()).pathname + new URL(route.request().url()).search);
+    if (state() === 'hold') await new Promise<void>(resolve => { release = resolve; });
+    const now = state();
+    if (now === 'error') return route.fulfill({ status: 503, json: { error: 'Fixture unavailable' } });
+    await route.fulfill({ json: TEAM_TOTALS[now === 'hold' ? 'ready' : now] });
+  });
   await page.goto('/');
-  await expect(page.getByRole('button', { name: /Show Fixture Team .* (?:upcoming category forecasts|team preview)/ })).toHaveCount(24);
-  await trigger(page).focus(); await trigger(page).press('Enter');
-  const weekly = panel(page).getByLabel('Remaining-week category forecasts');
-  await expect(weekly.getByText('3.6', { exact: true })).toBeVisible();
-  await expect(weekly.getByText('0.0', { exact: true })).toBeVisible();
-  await expect(weekly.getByText('Unavailable', { exact: true })).toHaveCount(5);
-  await expect(panel(page).getByText('Schedule retrieved: 2026-10-07T15:59:00Z.', { exact: false })).toHaveCount(2);
-  expect(reads).toBe(1);
-  await page.getByRole('button', { name: /Sort by Team/ }).first().click();
-  await expect(weekly.getByText('3.6', { exact: true })).toBeVisible();
-  expect(reads).toBe(1);
-  await panel(page).scrollIntoViewIfNeeded();
-  await page.screenshot({ path: testInfo.outputPath('reader-wiring-desktop.png'), fullPage: false });
-  const refresh = async (next: string) => { mode = next; await page.clock.runFor(300001); };
-  await refresh('partial');
-  await expect(weekly.getByText('2.4', { exact: true })).toBeVisible();
-  await expect(weekly.getByText('Known subtotal, 1 of 2 games', { exact: false })).toHaveCount(2);
-  await refresh('mixed');
-  await expect(weekly.getByText(/Mixed forecast vintages/)).toBeVisible();
-  await expect(weekly.getByText('0.0', { exact: true })).toBeVisible();
-  await refresh('stale');
-  await expect(weekly.getByText('Unavailable', { exact: true })).toHaveCount(7);
-  await refresh('legacy');
-  await expect(panel(page).getByText(/1 lack the required category admission contract/)).toBeVisible();
-  await expect(weekly.getByText('Unavailable', { exact: true })).toHaveCount(7);
-  await refresh('error');
-  await expect(panel(page).getByRole('button', { name: 'Refresh team forecasts' })).toBeVisible();
-  await expect(panel(page).getByRole('heading', { name: 'Selected game previews' })).toBeVisible();
-  mode = 'qualified';
-  await panel(page).getByRole('button', { name: 'Refresh team forecasts' }).focus();
-  await panel(page).getByRole('button', { name: 'Refresh team forecasts' }).press('Enter');
-  await expect(weekly.getByText('3.6', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Refresh schedule fixture' }).click();
-  await expect(weekly.getByText('1.2', { exact: true })).toBeVisible();
-  await expect(panel(page).getByText(/In progress/)).toBeVisible();
-  await expect(trigger(page)).toHaveAttribute('aria-expanded', 'true');
-  await page.setViewportSize({ width: 320, height: 844 });
-  await expect(panel(page)).toHaveCount(0);
-  await expect(trigger(page)).toHaveCount(0);
-  await page.setViewportSize({ width: 1180, height: 900 });
-  await expect(panel(page)).toBeVisible();
-  await expect(trigger(page)).toHaveAttribute('aria-expanded', 'true');
-  await page.screenshot({ path: testInfo.outputPath('reader-wiring-restored-desktop.png'), fullPage: true });
-  await page.setViewportSize({ width: 320, height: 844 });
-  await expect(panel(page)).toHaveCount(0);
-  await expect(trigger(page)).toHaveCount(0);
+  return { reads, held: () => release !== undefined, release: () => { release?.(); release = undefined; } };
+}
+async function accessible(page: Page) {
   await page.addScriptTag({ content: axe.source });
   const results = await page.evaluate(async () => (window as unknown as { axe: { run: () => Promise<AxeResults> } }).axe.run());
   expect(results.violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }))).toEqual([]);
-  await writeFile(testInfo.outputPath('reader-accessibility.json'), JSON.stringify({ violations: results.violations,
-    passedRules: results.passes.map(({ id }) => id), incompleteRules: results.incomplete.map(({ id }) => id),
-    incompleteNodes: results.incomplete.map(({ id, nodes }) => ({ id, nodes: nodes.map(({ target }) => ({ target })) })), reads }, null, 2));
+}
+
+for (const width of [1440, 1024]) test(`team totals open by keyboard from one read and fit at ${width}px`, async ({ page }, testInfo) => {
+  const grid = await liveGrid(page, width, 900, () => 'ready');
+  await expect(page.getByRole('button', { name: /Show Fixture Team .* (?:upcoming category forecasts|team preview)/ })).toHaveCount(24);
+  await trigger(page).focus(); await trigger(page).press('Enter');
+  const tonight = panel(page).getByRole('group', { name: 'Game 103 team forecast' });
+  await expect(tonight.getByText('28.8', { exact: true })).toBeVisible();
+  await trigger(page, 2).focus(); await trigger(page, 2).press('Enter');
+  await expect(panel(page, 2).getByRole('group', { name: 'Game 103 team forecast' })).toHaveText('No forecast yet for this game.');
+  await page.getByRole('button', { name: /Sort by Team/ }).first().click();
+  await page.getByRole('button', { name: '10-Day', exact: true }).click();
+  await expect(tonight).toBeVisible();
+  await page.clock.runFor(3_600_000);
+  expect(grid.reads).toEqual(['GET /api/v1/forge/team-categories']);
+  await panel(page).scrollIntoViewIfNeeded();
+  await fits(panel(page), width);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  await page.screenshot({ path: testInfo.outputPath(`grid-${width}.png`) });
+  await panel(page).screenshot({ path: testInfo.outputPath(`panel-${width}.png`) });
+  await accessible(page);
 });
 
-test('keyboard refresh keeps focus in the open preview during delayed loading, success and failure', async ({ page }) => {
-  await page.setViewportSize({ width: 1180, height: 900 });
-  await page.clock.install({ time: new Date('2026-10-07T16:00:00Z') });
-  await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.fallback() : route.abort());
-  let mode = 'error'; let hold = false; let reads = 0; let release: (() => void) | undefined;
-  const context = { seasonId: 20262027, scheduleRevision: 'focus-schedule', rosterRevision: 'focus-roster', rosterScope: 'skaters',
-    games: [{ gameId: 103, startsAt: '2026-10-08T23:00:00Z', state: 'scheduled' }] };
-  const record = { teamId: 1, gameId: 103, seasonId: context.seasonId, category: 'G', mean: 3,
-    unit: 'count', scope: 'full_game_regulation_overtime', conditioning: 'unconditional', creditDefinition: 'individual_goals_excluding_shootout',
-    rosterScope: 'skaters', rosterRevision: context.rosterRevision, scheduleRevision: context.scheduleRevision, startsAt: context.games[0].startsAt,
-    status: 'qualified', allowedUses: { totals: true, comparison: false }, revisionId: 'focus-output', modelVersion: 'focus-model',
-    comparisonLineageId: 'focus-run', sourceWatermark: 'focus-source', sourceAvailableAt: '2026-10-07T13:00:00Z', cutoffAt: '2026-10-07T14:00:00Z',
-    issuedAt: '2026-10-07T14:30:00Z', availableAt: '2026-10-07T14:31:00Z', expiresAt: '2026-10-07T22:00:00Z' };
-  await page.route('**/api/v1/projections/teams?*', async route => {
-    reads++;
-    if (hold) await new Promise<void>(resolve => { release = resolve; });
-    if (mode === 'error') return route.fulfill({ status: 503, json: { error: 'Unavailable fixture' } });
-    await route.fulfill({ json: { asOfDate: '2026-10-07', horizonGames: 1, runId: 'focus-run', data: [record], context } });
-  });
-  await page.goto('/');
+for (const width of [390, 320]) test(`phones make no forecast read and stay unchanged at ${width}px`, async ({ page }, testInfo) => {
+  const grid = await liveGrid(page, width, 844, () => 'ready');
+  await expect(page.getByRole('button', { name: 'Sort by games played', exact: true })).toBeVisible();
+  await expect(page.locator('[id^="game-grid-team-details-"]')).toHaveCount(0);
+  await page.clock.runFor(60_000);
+  expect(grid.reads).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  await page.screenshot({ path: testInfo.outputPath(`phone-${width}.png`) });
+  await accessible(page);
+});
+
+test('a failed read says so, never as no forecast, and keyboard retry keeps focus', async ({ page }, testInfo) => {
+  let mode: 'error' | 'hold' | 'unavailable' | 'partial' = 'error';
+  const grid = await liveGrid(page, 1180, 900, () => mode);
   const initialUrl = page.url();
   await trigger(page).focus(); await trigger(page).press('Enter');
-  await expect(panel(page).getByText(/Team forecast reader unavailable/)).toBeVisible();
+  const unavailable = panel(page).getByText('Team forecasts are unavailable right now. The schedule here is not affected.');
+  await expect(unavailable).toBeVisible();
+  await expect(panel(page).getByText(/No forecast yet/)).toHaveCount(0);
+  await expect(panel(page).getByRole('heading', { name: 'Selected game previews' })).toBeVisible();
   const button = panel(page).getByRole('button', { name: 'Refresh team forecasts' });
   await button.focus();
-  mode = 'qualified'; hold = true;
+  mode = 'hold';
   await button.press('Enter');
   await expect(button).toBeFocused();
   await expect(button).toHaveAttribute('aria-busy', 'true');
-  await expect.poll(() => release !== undefined).toBe(true);
-  const pendingReads = reads;
+  await expect.poll(() => grid.held()).toBe(true);
   await button.press('Enter');
-  expect(reads).toBe(pendingReads);
-  release!(); release = undefined;
-  await expect(panel(page).getByLabel('Remaining-week category forecasts').getByText('3.0', { exact: true })).toBeVisible();
+  expect(grid.reads).toHaveLength(2);
+  grid.release();
+  await expect(panel(page).getByRole('group', { name: 'Game 103 team forecast' })).toBeVisible();
   await expect(button).toBeFocused();
   await expect(button).not.toHaveAttribute('aria-disabled', 'true');
-  mode = 'error';
+  mode = 'unavailable';
   await button.press('Enter');
-  await expect(button).toHaveAttribute('aria-busy', 'true');
+  await expect(unavailable).toBeVisible();
+  await expect(panel(page).getByText(/No forecast yet/)).toHaveCount(0);
   await expect(button).toBeFocused();
-  await expect.poll(() => release !== undefined).toBe(true);
-  release!();
-  await expect(panel(page).getByText(/Team forecast reader unavailable/)).toBeVisible();
-  await expect(button).toBeFocused();
-  await expect(button).not.toHaveAttribute('aria-disabled', 'true');
+  mode = 'partial';
+  await button.press('Enter');
+  await expect(panel(page).getByText(/Partial: 17 of 19 skaters/)).toBeVisible();
+  await panel(page).scrollIntoViewIfNeeded();
+  await panel(page).screenshot({ path: testInfo.outputPath('panel-partial.png') });
   expect(page.url()).toBe(initialUrl);
-  await expect(trigger(page)).toHaveAttribute('aria-expanded', 'true');
   await button.press('Shift+Tab');
   await expect(panel(page).getByRole('button', { name: /Close preview|Close Fixture Team 01 game previews/ })).toBeFocused();
   await page.locator(':focus').press('Enter');
@@ -826,7 +762,7 @@ test('32-team stale schedule receipts are disclosed in previews and never become
   await bos.click();
   const details = page.locator(`#${id}`);
   await expect(details.getByText(/Schedule retrieved: 2026-09-30T12:00:00Z\. Provider source freshness unavailable\./).first()).toBeVisible();
-  await expect(details.getByLabel('Remaining-week category forecasts').getByText('Unavailable', { exact: true })).toHaveCount(7);
+  await expect(details.getByRole('group', { name: 'Team forecasts' }).getByText(/Forecast for 0 of /)).toBeVisible();
 });
 
 

@@ -268,8 +268,6 @@ function GameGridInternal({
   const scheduleDays = mode === "10-Day-Forecast" ? EXTENDED_DAYS : DAYS;
   const selectedScheduleReady = !currentLoading && !selectedCalendar.error &&
     selectedCalendar.coverage.known === selectedCalendar.coverage.expected;
-  const teamForecasts = useTeamForecasts(currentSchedule, selectedScheduleReady,
-    JSON.stringify(selectedCalendar.retrievedAtByDate ?? {}));
   const [expandedTeamIds, setExpandedTeamIds] = useState<ReadonlySet<number>>(new Set());
   const selectedWeekStart = dates[0];
   useEffect(() => { setExpandedTeamIds(new Set()); }, [selectedWeekStart]);
@@ -392,12 +390,7 @@ function GameGridInternal({
       coveredDates={selectedCalendar.coveredDates}
       scheduleRetrievedAtByDate={selectedCalendar.retrievedAtByDate}
       asOf={teamForecasts.checkedAt}
-      forecastRecords={teamForecasts.records}
-      forecastContext={teamForecasts.contexts[teamId]}
-      forecastReadStatus={teamForecasts.status === "loading" ? "Reading team forecasts…"
-        : teamForecasts.status === "error" ? "Team forecast reader unavailable. Schedule details remain available."
-        : `Team forecast reader inspected ${teamForecasts.inspected} records; ${teamForecasts.rejected} lack the required category admission contract.${teamForecasts.contexts[teamId] ? "" : " Schedule and roster admission context unavailable."}`}
-      forecastReadPending={teamForecasts.status === "loading"}
+      forecasts={teamForecasts}
       onRetryForecasts={teamForecasts.retry}
       scheduleCoverage={{ known: selectedCalendar.coveredDates.filter((date) =>
         date >= format(new Date(dates[0]), "yyyy-MM-dd") && date <= format(new Date(dates[1]), "yyyy-MM-dd")).length, expected: 7 }}
@@ -504,6 +497,11 @@ function GameGridInternal({
     typeof value === "object" && value !== null && "id" in value));
   const goalieContextKey = goalieScheduleKey(goalieGames, JSON.stringify([dates, mode, selectedCalendar.retrievedAtByDate ?? {}]));
   const isMobile = useIsMobile();
+  // Phones have no expanded rows, so they make no forecast read.
+  // isMobile is false until the viewport has been read, so a phone must not start a read before that.
+  const [viewportRead, setViewportRead] = useState(false);
+  useEffect(() => setViewportRead(true), []);
+  const teamForecasts = useTeamForecasts(viewportRead && !isMobile && selectedScheduleReady);
   const goaliePresentation = useGoalieGameView(goalieGames, goalieContextKey,
     goalieView, selectedScheduleReady ? goalieReader : undefined);
 

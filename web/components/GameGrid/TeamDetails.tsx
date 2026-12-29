@@ -3,7 +3,9 @@ import { DAYS, EXTENDED_DAYS, EXTENDED_DAY_ABBREVIATION, GameData, WeekData } fr
 import { planningDay } from "lib/rosterScheduleOptimizer/planningDates";
 import { useTeam } from "./contexts/GameGridContext";
 import { isRegularScheduleGame } from "./utils/helper";
-import { CategorySummary, TEAM_FORECAST_CATEGORIES, TeamForecastCategory, TeamForecastContext, TeamForecastRecord, summarizeTeamForecasts } from "./utils/teamForecasts";
+import type { TeamGameTotals } from "lib/gameGridForecasts/teamCategoryTotals";
+import TeamGameForecast, { readSentence } from "./TeamGameForecast";
+import type { TeamForecasts } from "./utils/useTeamForecasts";
 import styles from "./TeamDetails.module.scss";
 
 export type TeamDetailsProps = {
@@ -17,31 +19,17 @@ export type TeamDetailsProps = {
   scheduleCoverage?: { known: number; expected: number };
   scheduleObservedAt?: string | null;
   scheduleRetrievedAtByDate?: Readonly<Record<string, string>>;
-  forecastReadStatus?: string;
-  forecastReadPending?: boolean;
   onRetryForecasts?: () => void;
   /** The forecast eligibility check time, never a source freshness timestamp. */
   asOf?: string;
-  /** Reader records still require admission checks; opening a preview never fetches or generates forecasts. */
-  forecastRecords?: readonly TeamForecastRecord[];
-  forecastContext?: TeamForecastContext;
-};
-
-const CATEGORY_NAMES: Record<TeamForecastCategory, string> = {
-  G: "Goals", A: "Assists", SOG: "Shots on goal", HIT: "Hits",
-  BLK: "Blocked shots", PPP: "Power-play points", PIM: "Penalty minutes",
+  /** The page's one shared read of upcoming team totals; opening a team never reads or generates forecasts. */
+  forecasts?: TeamForecasts;
 };
 
 type PreviewGame = GameData & {
   startTimeUTC?: string;
   venue?: string | { default?: string };
 };
-
-function calendarDate(value: Date) {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
-  }).format(value);
-}
 
 function validDate(value?: string) {
   return value && /^\d{4}-\d{2}-\d{2}$/.test(value) && isValid(parseISO(value)) ? value : null;
@@ -62,8 +50,8 @@ function gameStateLabel(game: PreviewGame) {
 export default function TeamDetails({
   teamId, schedule, startDate, excludedDays = [], extended = false,
   leagueSlateCounts = [], coveredDates, scheduleCoverage, scheduleObservedAt,
-  scheduleRetrievedAtByDate, forecastReadStatus, forecastReadPending = false, onRetryForecasts,
-  asOf = new Date().toISOString(), forecastRecords, forecastContext,
+  scheduleRetrievedAtByDate, onRetryForecasts,
+  asOf = new Date().toISOString(), forecasts,
 }: TeamDetailsProps) {
   const team = useTeam(teamId);
   const selectedStart = parseISO(startDate);
@@ -106,53 +94,26 @@ export default function TeamDetails({
       (!game.startTimeUTC || !isValid(parseISO(game.startTimeUTC))));
   });
   const gameIds = remaining.map(({ game }) => game.id);
-  const forecastsByGame = new Map(previews.map(({ game, date, inferred }) => {
-    const start = Date.parse(game.startTimeUTC ?? "");
-    const covered = coveredDates ? coveredDates.includes(date) : coverageComplete;
-    const contextMatches = forecastContext?.seasonId === game.season &&
-      forecastContext.games.filter((item) => item.gameId === game.id).length === 1 &&
-      Date.parse(forecastContext.games.find((item) => item.gameId === game.id)?.startsAt ?? "") === start;
-    const canUse = !inferred && covered && contextMatches && checkValid && date >= startDate && date <= selectedEnd &&
-      Number.isFinite(start) && start > checkedAt.getTime() && calendarDate(new Date(start)) === date && isRegularScheduleGame(game) &&
-      ["Scheduled", "Pregame"].includes(gameStateLabel(game)) &&
-      (game.homeTeam.id === teamId || game.awayTeam.id === teamId);
-    const records = canUse ? forecastRecords : undefined;
-    const categories = summarizeTeamForecasts({ teamId, gameIds: [game.id], asOf,
-      records, context: forecastContext });
-    // Only records admitted by the same per-game check may be used as source metadata.
-    const sources = Object.fromEntries(TEAM_FORECAST_CATEGORIES.map((category) => [category,
-      categories[category].status === "available"
-        ? records?.find((record) => record.teamId === teamId && record.gameId === game.id && record.category === category)
-        : undefined,
-    ])) as Partial<Record<TeamForecastCategory, TeamForecastRecord>>;
-    return [game.id, { categories, sources }] as const;
-  }));
-  const remainingSummaries = Object.fromEntries(TEAM_FORECAST_CATEGORIES.map((category) => {
-    const known = gameIds.map((id) => {
-      const forecast = forecastsByGame.get(id)!;
-      return { summary: forecast.categories[category], source: forecast.sources[category] };
-    }).filter(({ summary }) => summary.status === "available");
-    const basis = known[0]?.source;
-    // One aggregate requires a shared decision vintage, model/run and immutable input
-    // snapshot. Per-game output revisions and emission times may legitimately differ.
-    const sharedBasis = known.every(({ source }) => source && basis &&
-      Date.parse(source.cutoffAt) === Date.parse(basis.cutoffAt) &&
-      source.modelVersion === basis.modelVersion && source.comparisonLineageId === basis.comparisonLineageId &&
-      source.sourceWatermark === basis.sourceWatermark && source.scope === basis.scope &&
-      source.conditioning === basis.conditioning && source.unit === basis.unit && source.creditDefinition === basis.creditDefinition);
-    // Sum the values shown in the game cards so rounded rows and totals reconcile.
-    const mean = sharedBasis && known.length
-      ? known.reduce((total, { summary }) => total + Number(summary.mean!.toFixed(1)), 0) : null;
-    const scheduleKnown = coverageComplete && !uncertainRemaining && checkValid;
-    const status: CategorySummary["status"] = !gameIds.length && scheduleKnown ? "no_games"
-      : !sharedBasis || !known.length || !Number.isFinite(mean) ? "unavailable"
-      : known.length === gameIds.length && scheduleKnown ? "available" : "partial";
-    return [category, { status, mean, knownGames: known.length, expectedGames: gameIds.length,
-      limitations: !sharedBasis
-        ? ["Mixed forecast vintages — weekly total unavailable. Game forecasts must share a cutoff, model, run and source snapshot; per-game values remain visible."]
-        : status === "unavailable" ? ["Qualified team category forecast unavailable."] : [],
-    }];
-  })) as Record<TeamForecastCategory, CategorySummary>;
+  // Source and pipeline texts are for development. A visitor hears of the schedule only when its copy is over a day old.
+  const dev = process.env.NODE_ENV !== "production";
+  const oldestLoad = Math.min(...previews.map(({ date }) => Date.parse(scheduleRetrievedAtByDate?.[date] ?? ""))
+    .filter(at => Number.isFinite(at)));
+  const oldSchedule = checkValid && checkedAt.getTime() - oldestLoad > 86_400_000 ? new Intl.DateTimeFormat("en-US",
+    { timeZone: "America/New_York", month: "short", day: "numeric" }).format(oldestLoad) : null;
+  // A forecast belongs only to a game still ahead on this schedule; the reply holds one row per team and game.
+  const gameForecasts = new Map<number, TeamGameTotals | null>();
+  if (forecasts?.status === "ready") {
+    for (const { game, date, inferred } of previews) {
+      const start = Date.parse(game.startTimeUTC ?? "");
+      const ahead = Number.isFinite(start) ? start > checkedAt.getTime() : today !== null && date > today;
+      if (inferred || !ahead || !["Scheduled", "Pregame"].includes(gameStateLabel(game))) continue;
+      gameForecasts.set(game.id, forecasts.games.find(item => item.gameId === game.id &&
+        (item.teamId === teamId || item.team === team?.abbreviation)) ?? null);
+    }
+  }
+  const forecast = gameIds.filter(id => Object.values(gameForecasts.get(id)?.categories ?? {}).some(item => item.value !== null)).length;
+  const readAt = forecasts?.status === "ready" ? forecasts.readAt : null;
+  const readLongAgo = readAt !== null && checkValid && checkedAt.getTime() - Date.parse(readAt) >= 3_600_000;
   const headingId = `game-grid-team-heading-${teamId}`;
 
   return (
@@ -163,45 +124,30 @@ export default function TeamDetails({
         {historical && " Historical selection — no live remaining forecasts."}
       </p>
       <p className={styles.metadata}>
-        {checkValid ? `Forecast check: ${new Intl.DateTimeFormat("en-US", {
-          timeZone: "America/New_York", month: "short", day: "numeric", year: "numeric",
-          hour: "numeric", minute: "2-digit", timeZoneName: "short",
-        }).format(checkedAt)}. ` : "Forecast check time unavailable. "}
         {scheduleCoverage ? `Schedule coverage: ${scheduleCoverage.known} of ${scheduleCoverage.expected} calendar dates. ` : "Schedule coverage unavailable. "}
-        {sourceDate && isValid(sourceDate) ? `Schedule source observed: ${scheduleObservedAt}.` : "Schedule source freshness unavailable."}
+        {dev && (sourceDate && isValid(sourceDate) ? `Schedule source observed: ${scheduleObservedAt}.` : "Schedule source freshness unavailable.")}
       </p>
-      {forecastReadStatus && <p className={styles.metadata} role="status">{forecastReadStatus}</p>}
-      {onRetryForecasts && <button type="button" className={styles.closeButton}
-        aria-disabled={forecastReadPending || undefined} aria-busy={forecastReadPending || undefined}
-        onClick={() => { if (!forecastReadPending) onRetryForecasts(); }}>Refresh team forecasts</button>}
-      <h3>Remaining-week category forecasts</h3>
-      <p className={styles.metadata}>
-        {gameIds.length} confirmed upcoming regular-season {gameIds.length === 1 ? "game" : "games"} in the included dates.
-        {uncertainRemaining && " Remaining eligibility is unavailable for games without a current state, actual date or start time."}
-        {!coverageComplete && " Incomplete schedule coverage may omit games."}
-      </p>
-      <p className={styles.metadata}>
-        Totals sum the displayed full-game pregame means, rounded to one decimal. These are not live remaining-game forecasts.
-      </p>
-      <dl className={styles.categories} aria-label="Remaining-week category forecasts">
-        {TEAM_FORECAST_CATEGORIES.map((category) => {
-          const summary = remainingSummaries[category];
-          const hasMean = (summary.status === "available" || summary.status === "partial") &&
-            summary.mean !== null && Number.isFinite(summary.mean) && summary.mean >= 0;
-          const knownSubtotal = hasMean && (summary.status === "partial" || !coverageComplete || uncertainRemaining);
-          return (
-            <div key={category} className={styles.category}>
-              <dt><span>{category}</span><span className={styles.categoryName}>{CATEGORY_NAMES[category]}</span></dt>
-              <dd>{hasMean ? summary.mean!.toFixed(1) : summary.status === "no_games" ? "No remaining games" : "Unavailable"}</dd>
-              <dd className={styles.coverage}>
-                {knownSubtotal ? "Known subtotal, " : summary.status === "unavailable" && summary.knownGames > 0 ? "Per-game coverage: " : "Coverage: "}
-                {summary.knownGames} of {summary.expectedGames} games
-              </dd>
-              {summary.limitations.length > 0 && <dd className={styles.coverage}>{summary.limitations.join(" ")}</dd>}
-            </div>
-          );
-        })}
-      </dl>
+      {oldSchedule && <p className={styles.metadata}>This schedule was last loaded on {oldSchedule}, so a late change may be missing.</p>}
+      <div role="group" aria-labelledby={`${headingId}-forecasts`}>
+        <h3 id={`${headingId}-forecasts`}>Team forecasts</h3>
+        <p className={styles.metadata}>
+          {gameIds.length} confirmed upcoming regular-season {gameIds.length === 1 ? "game" : "games"} in the included dates.
+          {uncertainRemaining && " Remaining eligibility is unavailable for games without a current state, actual date or start time."}
+          {!coverageComplete && " Incomplete schedule coverage may omit games."}
+        </p>
+        {readAt && <p className={styles.metadata}>
+          {readSentence(readAt)}{readLongAgo && " Refresh for an updated forecast."}
+        </p>}
+        {forecasts?.status === "ready" ? <>
+          <p className={styles.metadata}>Sum of skaters from FORGE&apos;s forecast, if this expected lineup plays. Not checked against team results.</p>
+          {gameIds.length > 0 && <p className={styles.metadata}>Forecast for {forecast} of {gameIds.length} upcoming {gameIds.length === 1 ? "game" : "games"}. No weekly total is shown.</p>}
+        </> : <p className={styles.metadata} role="status">
+          {forecasts?.status === "loading" ? "Loading team forecasts…" : "Team forecasts are unavailable right now. The schedule here is not affected."}
+        </p>}
+        {onRetryForecasts && <button type="button" className={styles.closeButton}
+          aria-disabled={forecasts?.status === "loading" || undefined} aria-busy={forecasts?.status === "loading" || undefined}
+          onClick={() => { if (forecasts?.status !== "loading") onRetryForecasts(); }}>Refresh team forecasts</button>}
+      </div>
       <h3>{extended ? "Selected 10-day game previews" : "Selected game previews"}</h3>
       {previews.length === 0 ? (
         <p>{coverageComplete ? "No upcoming games in this selection." : "Schedule unavailable for this selection. Retry the schedule read."}</p>
@@ -217,55 +163,36 @@ export default function TeamDetails({
             const slateCount = leagueSlateCounts[index];
             const covered = coveredDates ? coveredDates.includes(date) : coverageComplete && date <= weekEnd;
             const eligible = gameIds.includes(game.id);
+            const totals = gameForecasts.get(game.id);
             const venue = typeof game.venue === "string" ? game.venue : game.venue?.default;
             return (
               <li key={game.id} className={styles.preview}>
                 <TeamGameHeading opponentId={opponent.id} home={home} />
                 <p>{format(parseISO(date), "EEE, MMM d, yyyy")} · {time} · {gameStateLabel(game)}</p>
                 <p className={styles.metadata}>
-                  {home ? "Home" : "Away"}{venue ? ` · ${venue}` : " · Venue unavailable"} · Regular-season slate: {covered && typeof slateCount === "number" && Number.isFinite(slateCount) ? `${slateCount} games` : "unavailable"}.
+                  {home ? "Home" : "Away"}{venue ? ` · ${venue}` : dev ? " · Venue unavailable" : ""}
+                  {covered && typeof slateCount === "number" && Number.isFinite(slateCount) ? ` · Regular-season slate: ${slateCount} games`
+                    : dev ? " · Regular-season slate: unavailable" : ""}.
                 </p>
                 <p className={styles.metadata}>
-                  {date > weekEnd ? "Next calendar week — outside remaining-week totals. " : ""}
-                  {excludedDays.includes(day) ? "Excluded date — outside remaining-week totals. " : ""}
-                  {!eligible && date <= weekEnd && !excludedDays.includes(day) ? "Outside confirmed remaining predictions. " : ""}
+                  {date > weekEnd ? "Next calendar week — outside the remaining week. " : ""}
+                  {excludedDays.includes(day) ? "Excluded date — outside the remaining week. " : ""}
+                  {!eligible && date <= weekEnd && !excludedDays.includes(day) ? "Not a confirmed upcoming game. " : ""}
                   {inferred ? "Date inferred from selected column. " : ""}
                   {!covered ? "Schedule coverage unavailable for this date. " : ""}
                 </p>
-                <p className={styles.metadata}>Full-game pregame category means (regulation and overtime).</p>
-                {scheduleRetrievedAtByDate?.[date] && <p className={styles.metadata}>
+                {dev && scheduleRetrievedAtByDate?.[date] && <p className={styles.metadata}>
                   Schedule retrieved: {scheduleRetrievedAtByDate[date]}. Provider source freshness unavailable.
                 </p>}
-                <dl className={styles.gameCategories} aria-label={`Game ${game.id} category forecasts`}>
-                  {TEAM_FORECAST_CATEGORIES.map((category) => {
-                    const summary = forecastsByGame.get(game.id)!.categories[category];
-                    const source = forecastsByGame.get(game.id)!.sources[category];
-                    return (
-                      <div key={category} className={styles.category}>
-                        <dt><span>{category}</span><span className={styles.categoryName}>{CATEGORY_NAMES[category]}</span></dt>
-                        <dd>{summary.status === "available" ? summary.mean!.toFixed(1) : "Unavailable"}</dd>
-                        <dd className={styles.coverage}>Coverage: {summary.knownGames} of 1 game</dd>
-                        {summary.limitations.length > 0 && <dd className={styles.coverage}>{summary.limitations.join(" ")}</dd>}
-                        {source && <dd className={styles.coverage}>
-                          Model: {source.modelVersion}. Cutoff: {source.cutoffAt}. Issued: {source.issuedAt}.
-                          {" "}Source: {source.sourceWatermark}. Source available: {source.sourceAvailableAt}.
-                        </dd>}
-                      </div>
-                    );
-                  })}
-                </dl>
-                {!Object.keys(forecastsByGame.get(game.id)!.sources).some((category) =>
-                  forecastsByGame.get(game.id)!.sources[category as TeamForecastCategory]) && (
-                  <p className={styles.metadata}>Category forecasts and forecast source freshness unavailable for this game.</p>
-                )}
+                {totals !== undefined && forecasts &&
+                  <TeamGameForecast gameId={game.id} totals={totals} readAt={forecasts.readAt} checkedAt={checkedAt} />}
               </li>
             );
           })}
         </ol>
       )}
       <p className={styles.limitations}>
-        Category means require an admitted team forecast source. Schedule games and BPA scores are not category projections.
-        Started, completed, postponed, cancelled and excluded games do not count as remaining predictions.
+        Forecasts cover full games (regulation and overtime) that have not started. Week Score and BPA are not category forecasts.
       </p>
     </section>
   );
