@@ -41,3 +41,11 @@
 .rest li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .day footer { padding-top: v.$space-xs; border-top: 1px solid v.$draft-border; color: s.$ink-muted; font-size: s.$text-xs; }
 .day footer b { color: s.$ink; }
+// At 15 px two players still stand side by side on a phone, each with his whole opponent: the air between goes, no letter.
+@media (max-width: 640px) {
+  .day { padding-inline: v.$space-xs-plus; }
+  .rest { column-gap: v.$space-xs-plus; }
+  .rest li { gap: 3px; }
+  .rest li small { letter-spacing: -.04em; word-spacing: -4px; }
+  .rest strong { padding-inline: 2px; font-family: v.$font-family-primary; font-variant-numeric: tabular-nums; }
+}

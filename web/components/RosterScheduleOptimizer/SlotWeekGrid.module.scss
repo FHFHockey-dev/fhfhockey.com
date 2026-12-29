@@ -63,6 +63,8 @@ td[data-focused] .cellButton, td[data-focused] .cellBody, td[data-focused] .empt
 
 // Narrow screens keep seven readable columns and scroll; desktop fits the panel.
 @media (max-width: 760px) { .scroller { overflow-x: auto; } .grid { min-width: 680px; } }
+// Phones: a day is wide enough for the opponent beside the points at 15 px; the week scrolls sideways in its frame as before.
+@media (max-width: 640px) { .grid { min-width: 800px; } }
 
 // Optimize animation: days still waiting are dimmed, the day being optimized pulses as its chips settle.
 .status { color: s.$accent; text-transform: none; letter-spacing: 0; }
@@ -229,15 +231,15 @@ td[data-pulse] .cellButton, td[data-pulse] .cellBody, td[data-pulse] .empty { an
 .netRow { padding-left: calc(var(--band) + 3px); padding-block: 0; row-gap: 0; }
 .netRow .netTitle { grid-column: 1 / -1; padding-inline: v.$space-xxs; color: s.$ink-muted; font-size: s.$text-micro; font-weight: s.$weight-medium; line-height: 13px; }
 .net { display: block; padding-inline: v.$space-xxs; overflow: hidden; color: s.$ink-muted; font: s.$text-xs v.$font-family-numbers; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
-// Three figures in one narrow day: smaller and closer, never cut.
-.net[data-goalies] { padding-inline: 1px; font-family: v.$font-family-primary; font-size: s.$text-micro; letter-spacing: -.035em; word-spacing: -.02em; }
+// Three figures in one narrow day: full height, set narrower, never cut.
+.net[data-goalies] { width: calc(100% / .82); padding-inline: 1px; transform: scaleX(.82); transform-origin: left; font-family: v.$font-family-primary; font-size: s.$text-micro; letter-spacing: -.035em; word-spacing: -.02em; }
 .net [data-sign="up"] { color: s.$good; }
 .net [data-sign="down"] { color: s.$bad; }
 .partial.partial { color: s.$warn; }
 // In the narrowest days (1280 px) the lines tighten so the partial mark is never cut.
 @container (max-width: 86px) {
   .net { padding-inline: 1px; letter-spacing: -.04em; }
-  .net[data-goalies] { font-size: s.$text-micro; }
+  .net[data-goalies] { width: calc(100% / .7); transform: scaleX(.7); }
   // Opponent, start mark and points stand side by side in 80 px.
   .grid .opp { letter-spacing: -.04em; }
   .opp > .start { margin-left: 1px; }
@@ -259,10 +261,12 @@ td[data-pulse] .cellButton, td[data-pulse] .cellBody, td[data-pulse] .empty { an
 .grid[data-fit] tbody .row + .row { padding-top: 1px; }
 .grid[data-plan] .headRow .count, .grid[data-plan] .footRow { display: none; } // the Position view keeps both
 .grid[data-fit] .group { margin-block: 1px; }
-.grid[data-fit] tbody :is(.cellButton, .cellBody) { min-height: 0; row-gap: 0; }
+.grid[data-fit] tbody :is(.cellButton, .cellBody) { min-height: 0; padding-block: 0; row-gap: 0; line-height: 16px; }
 .grid[data-plan] .net { line-height: 14px; }
 @mixin one-line-rows {
-  tbody .row:not([data-lane]) { --cell-height: 24px; }
+  tbody .row:not([data-lane]) { --cell-height: 20px; }
+  tbody .row[data-lane] { --cell-height: 30px; }
+  tbody .row[data-lane] :is(.cellButton, .cellBody) { line-height: 14px; }
   tbody .row:not([data-lane]) :is(.cellButton, .cellBody):not([data-stream]) { grid-template-areas: "name points"; column-gap: 1px; padding: 0 1px 0 v.$space-xxs; }
   tbody .row:not([data-lane]) :is(.cellButton, .cellBody):not([data-stream]) > :is(.opp, .noGameTag) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   // A goalie's start mark stays beside the name; only the opponent's text goes.
@@ -274,8 +278,8 @@ td[data-pulse] .cellButton, td[data-pulse] .cellBody, td[data-pulse] .empty { an
   tbody .row:not([data-lane]) .forecastPoints[data-goalie] { display: contents; }
   tbody .row:not([data-lane]) :is(.cellButton, .cellBody):not([data-stream]) .logo { display: none; }
 }
-// With goalies the figures above the grid take a second line; the rows give that height back, a pixel each.
-@media (max-height: 940px) { .grid[data-plan][data-size="medium"] { --cell-height: 35px; } }
+// On a lower screen the rows give up the air around their two lines.
+@media (max-height: 940px) { .grid[data-plan][data-size="medium"] { --cell-height: 32px; } }
 @media (max-height: 899px) { .grid[data-plan][data-size="medium"] { @include one-line-rows; } }
 @media (max-height: 1079px) { .grid[data-plan][data-size="large"] { @include one-line-rows; } }
 .fold.fold { width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }

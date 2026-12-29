@@ -8,3 +8,5 @@
 .tag { padding: 1px v.$space-sm; border-radius: s.$radius-small; background: v.$primary-color-opaque; color: v.$color-white; font-weight: s.$weight-bold; }
 .chosen .back { min-height: 32px; margin-left: auto; padding: 2px 10px; border: 1px solid v.$draft-border; background: v.$draft-input; color: s.$ink; font-size: 15px; }
 @media (max-width: 1100px) { .chosen .back { min-height: v.$touch-target-min; } }
+// Nothing chosen yet is a sentence, not a box: the rows below get its height.
+@media (min-width: 1101px) { .chosen:not([data-chosen]) { margin-bottom: 0; padding-block: 0; border-color: transparent; } }
