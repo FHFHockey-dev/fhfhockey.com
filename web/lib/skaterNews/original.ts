@@ -2,16 +2,13 @@ import { BEAT_REPORTER_REVIEWS } from "lib/lines/beatReporters";
 import { timestampMicros } from "lib/projections/evidenceTime";
 import { normalizeIdentityName } from "lib/sources/playerIdentity";
 import { easternReportDate, verifiedOriginalTweetUrl } from "lib/sources/projectedLineups";
-import { REMAINS_OUT_SINCE } from "lib/sources/remainsOutStart";
+import { SKATER_NEWS_START, skaterPositions } from "./availability";
 import { tweetPipelineFlags, type TweetInterpretation } from "lib/sources/tweetInterpretation";
 import type { TweetNewsAutomationPlayer as Player, TweetNewsAutomationReviewRow as Review } from "lib/sources/tweetNewsAutomation";
 import { readTweetNewsRosterEvidence, type TweetNewsRosterEvidence as Receipt } from "lib/sources/tweetNewsRosterEvidence";
 import { tweetPublicationFromUrl } from "lib/sources/tweetPublicationTime";
 import { teamsInfo } from "lib/teamsInfo";
 
-// RC moves the activation forward before a later launch. Neither the relay nor the job's clock can admit older drafts.
-export const SKATER_NEWS_START = Math.max(Date.parse("2027-01-01T05:00:00.000Z"), Date.parse(REMAINS_OUT_SINCE));
-export const skaterPositions = ["C", "L", "R", "LW", "RW", "D"];
 const handle = (value: string | null | undefined) => value?.replace(/^@/, "").toLowerCase();
 
 function oneClubReporter(row: Review) {

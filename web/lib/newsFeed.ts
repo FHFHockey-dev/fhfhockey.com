@@ -1,3 +1,4 @@
+import { latestReports, readSkaterNotes, SKATER_NEWS_START, tentative } from "./skaterNews/availability";
 import { unboundPowerPlayPersonnel } from "lib/sources/reportedPowerPlay";
 import { buildTweetPatternReviewText } from "./sources/tweetPatternReview";
 import { reportedScratchOccurrences, selectReportedScratches, type ReportedScratch } from "./sources/reportedScratch";
@@ -58,6 +59,7 @@ export type NewsFeedItemRow = {
 };
 
 export type NewsFeedItem = NewsFeedItemRow & {
+  skater_updates?: Array<{ name: string; questionable: boolean }>;
   players: NewsFeedItemPlayer[];
   alias_correction_ids?: string[];
   alias_reviewed_subjects?: NewsAliasSubject[];
@@ -1117,9 +1119,12 @@ export async function fetchNewsFeedItems(args: {
   categories?: string[];
   reviewItemId?: string | null;
 }): Promise<NewsFeedItem[]> {
+  const asOf = new Date().toISOString();
+  const newsPage = args.status === "published" && args.limit === NEWS_PAGE_FEED_LIMIT && !args.categories?.length
+    && !args.reviewItemId && Date.parse(asOf) >= SKATER_NEWS_START;
   let query = args.supabase
     .from("news_feed_items" as any)
-    .select(NEWS_CARD_COLUMNS.join(","))
+    .select(NEWS_CARD_COLUMNS.join(","), newsPage ? { count: "exact" } : undefined)
     .order("published_at", { ascending: false, nullsFirst: false })
     .order("created_at", { ascending: false })
     .limit(args.limit ?? 100);
@@ -1134,7 +1139,7 @@ export async function fetchNewsFeedItems(args: {
     query = query.in("category", args.categories);
   }
 
-  const { data: itemRows, error: itemError } = await query;
+  const { data: itemRows, error: itemError, count } = await query;
   if (itemError) throw itemError;
 
   const items = (itemRows ?? []) as NewsFeedItemRow[];
@@ -1180,7 +1185,7 @@ export async function fetchNewsFeedItems(args: {
     // A missing matchup leaves the source readable even when its lineup cannot be substantiated.
     if (!error) for (const game of data ?? []) games.set(game.id, game);
   }
-  return items.map(rawItem => {
+  const publicItems = items.map(rawItem => {
     const edition = applyNewsAliasEditions(rawItem, playersByItemId.get(rawItem.id) ?? [],
       aliasesReviews.get(rawItem.source_review_item_id ?? "") ?? null, aliasEditions.get(rawItem.id) ?? []);
     const item = edition.row;
@@ -1276,6 +1281,29 @@ export async function fetchNewsFeedItems(args: {
       ...directEntries.filter(entry => !publicItem.reported_lineup_entries?.some(other => other.playerId === entry.playerId))];
     return publicItem;
   });
+  if (newsPage) {
+    const history = items.map((item, index) => {
+      const shown = publicItems[index]!;
+      const notes = readSkaterNotes(item.metadata?.skaterAvailabilityV1);
+      const trusted = !shown.alias_correction_ids?.length && notes.every(n => n.url === shown.source_url
+        && n.teamId === shown.team_id && n.club === shown.team_abbreviation && n.publishedAt === shown.source_posted_at);
+      return { id: item.id, published_at: item.published_at, updated_at: item.updated_at, notes: trusted ? notes : [] };
+    });
+    // A short result alone does not prove complete history. A missing or corrected reading for
+    // this club after activation also leaves a practice report as practice.
+    const current = latestReports(history, asOf, count, NEWS_PAGE_FEED_LIMIT);
+    for (const [index, card] of history.entries()) {
+      const updates = card.notes.flatMap(note => {
+        if (!tentative(note.cue)) return [];
+        const promoted = note.cue === "practice" && current.some(n => n.id === note.id && n.playerId === note.playerId)
+          && !history.some((other, i) => !other.notes.length && items[i]?.team_id === note.teamId
+            && Date.parse(other.published_at ?? "") >= SKATER_NEWS_START);
+        return [{ name: note.name, questionable: note.cue !== "practice" || promoted }];
+      });
+      if (updates.length) publicItems[index]!.skater_updates = updates;
+    }
+  }
+  return publicItems;
 }
 
 export async function fetchNewsFeedKeywordPhrases(args: {

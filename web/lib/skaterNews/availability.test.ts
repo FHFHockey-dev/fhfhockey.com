@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { isNewsRelayAccount, sanitizePublicNewsText } from "lib/newsFeed";
+import { fetchNewsFeedItems, isNewsRelayAccount, sanitizePublicNewsText } from "lib/newsFeed";
 import { BEAT_REPORTER_REVIEWS } from "lib/lines/beatReporters";
 import { buildTweetNewsAutomationCandidate, type TweetNewsAutomationReviewRow } from "lib/sources/tweetNewsAutomation";
 
+import { skaterNotes } from "./questionable";
+import { readTweetNewsRosterEvidence } from "lib/sources/tweetNewsRosterEvidence";
+import { latestReports, readSkaterNotes, type HistoryCard } from "./availability";
 import { memoryDatabase } from "../../__tests__/integration/linesPostPath/memoryDatabase";
 import job from "pages/api/v1/db/auto-news-feed-items";
 vi.mock("lib/cron/withCronJobAudit", () => ({ withCronJobAudit: (fn: unknown) => fn }));
@@ -227,4 +230,240 @@ it("the 14-day job admits the cutoff, never replays older drafts, and leaves lab
     expect(cards.filter(c => c.card_status === "published")).toHaveLength(1);
     expect(db.tables).not.toHaveProperty("forge_roster_events");
   } finally { vi.useRealTimers(); }
+});
+
+function update(text: string, indexes = [0], at = start) {
+  return report(text, indexes.map(i => directory[i]!), "injury", at);
+}
+const birch = "Sam Birch";
+const later = "2027-01-01T12:00:00.000Z";
+function notes(row: TweetNewsAutomationReviewRow) {
+  return candidate(row)?.metadata.skaterAvailabilityV1;
+}
+
+describe("skater updates", () => {
+  it("publishes matching originals from both tables and holds only the table missing its proof", async () => {
+    vi.useFakeTimers().setSystemTime(new Date(now));
+    try {
+      const first = update("Sam Birch is questionable tonight.");
+      const second = update("Ben Reed is questionable tonight.", [1], later);
+      const other = { ...second, id: "second", source_table: "line_source_snapshots", source_row_key: "fixture:" + second.source_row_key };
+      for (const missing of ["lines_ccc", "line_source_snapshots", "neither"]) {
+        const db = reviews([first, other]);
+        db.tables.lines_ccc = missing === "lines_ccc" ? [] : [capture(first)];
+        db.tables.line_source_snapshots = missing === "line_source_snapshots" ? [] : [capture(other)];
+        const spy = vi.spyOn(db, "from");
+        await runJob(db);
+        for (const row of [first, other]) {
+          expect(spy.mock.calls.filter(([table]) => table === row.source_table)).toHaveLength(1);
+          const card = db.tables.news_feed_items!.find(c => c.source_review_item_id === row.id)!;
+          expect(card.card_status).toBe(row.source_table === missing ? "draft" : "published");
+          expect(Boolean(card.metadata.skaterAvailabilityV1)).toBe(row.source_table !== missing);
+        }
+      }
+    } finally { vi.useRealTimers(); }
+  });
+  it("does not query captures for goalies, mixed subjects, unknown positions, raw events or pre-start originals", async () => {
+    vi.useFakeTimers().setSystemTime(new Date(now));
+    try {
+      const unknown = update("Sam Birch is questionable tonight.");
+      unknown.metadata.intakeRosterEvidence.players = [{ ...directory[0]!, position: "" }];
+      for (const row of [
+        update("Max Brook is a game-time decision with an injury.", [5]),
+        update("Sam Birch and Max Brook are questionable.", [0, 5]), unknown,
+        { ...update("Sam Birch is questionable."), source_table: "line_source_ifttt_events" },
+        update("Sam Birch is questionable.", [0], "2027-01-01T04:59:59.999Z"),
+      ]) {
+        const db = reviews([row]);
+        const spy = vi.spyOn(db, "from");
+        await runJob(db);
+        expect(spy.mock.calls.filter(([name]) => ["lines_ccc", "line_source_snapshots"].includes(name))).toEqual([]);
+        expect(db.tables.news_feed_items!.some(c => c.metadata.skaterAvailabilityV1)).toBe(false);
+      }
+    } finally { vi.useRealTimers(); }
+  });
+  it("keeps provisional skater updates out of ordinary builds and prior drafts out of the author lookup", async () => {
+    vi.useFakeTimers().setSystemTime(new Date(now));
+    try {
+      const row = update("Sam Birch is questionable tonight.");
+      expect(buildTweetNewsAutomationCandidate({ row, players: directory, nowIso: now })?.cardStatus).not.toBe("published");
+      const db = reviews([row]);
+      db.tables.news_feed_items!.push({ id: "earlier", source_review_item_id: row.id, card_status: "draft",
+        metadata: { automation: { source: "tweet_news_phrase_dictionary" } } });
+      const spy = vi.spyOn(db, "from");
+      await runJob(db);
+      expect(spy.mock.calls.filter(([name]) => ["lines_ccc", "line_source_snapshots"].includes(name))).toEqual([]);
+      expect(db.tables.news_feed_items![0]!.card_status).toBe("draft");
+    } finally { vi.useRealTimers(); }
+  });
+  it.each([
+    ["is a game-time decision", "decision"], ["is questionable", "questionable"],
+    ["is an option tonight", "option"], ["is back at practice", "practice"],
+  ])("publishes %s as an unlinked report with the original time", (phrase, cue) => {
+    const row = update(birch + " " + phrase + ".");
+    const card = candidate(row);
+    expect(card).toMatchObject({ category: "NEWS UPDATE", subcategory: null, playerAssignments: [], reviewAssignments: [], cardStatus: "published" });
+    expect(card?.metadata.skaterAvailabilityV1).toEqual([expect.objectContaining({
+      playerId: 1, name: birch, position: "C", teamId: 52, club: "WPG", cue, author: "fixturebeat",
+      publishedAt: start, url: row.source_url, id: row.tweet_id, gameId: 2026020999, endRule: "game",
+    })]);
+    expect(card?.metadata).not.toHaveProperty("interpretation");
+  });
+  it("retains the existing day-to-day card, label and player", () => {
+    const card = candidate(update(birch + " is day-to-day."));
+    expect(card).toMatchObject({ category: "INJURY", subcategory: "DAY TO DAY", cardStatus: "published" });
+    expect(card?.playerAssignments.map(p => p.playerId)).toEqual([1]);
+    expect(card?.reviewAssignments.map(r => r.subcategory)).toEqual(["DAY TO DAY"]);
+    expect(card?.metadata.skaterAvailabilityV1).toMatchObject([{ cue: "day_to_day" }]);
+  });
+  it("only links and labels the confirmed skater in a mixed report", () => {
+    const r = update("Sam Birch remains out. Ben Reed and Amy Crane are questionable.", [0, 1, 2]);
+    const card = candidate(r);
+    expect(card?.playerAssignments.map(p => p.playerId)).toEqual([1]);
+    expect(card?.reviewAssignments.map(a => [a.subcategory, a.playerIds])).toEqual([["OUT", [1]]]);
+    expect(notes(r)).toMatchObject([{ playerId: 1, cue: "out" }, { playerId: 2, cue: "questionable" }, { playerId: 3, cue: "questionable" }]);
+  });
+  it("holds goalie, ambiguous, speculative, contradictory, stale and unverified text", () => {
+    for (const r of [
+      update("Max Brook is questionable.", [5]), update("Sam Birch and Max Brook are questionable.", [0, 5]),
+      update("Sam Birch is questionable. Max Brook starts."), update("Sam Birch might be an option tonight."),
+      update("Sam Birch is still out there."), update("Sam Birch is not questionable."),
+      update("Sam Birch is questionable. Sam Birch is back at practice."),
+      update("Sam Birch is questionable.", [0], "2027-01-01T04:59:59.999Z"),
+      { ...update("Sam Birch is questionable."), source_handle: "other" },
+    ]) {
+      expect(notes(r)).toBeUndefined();
+      expect(candidate(r)?.category).not.toBe("NEWS UPDATE");
+    }
+    vi.stubEnv("TWEET_PIPELINE_PUBLISHING_ENABLED", "false");
+    expect(candidate(update("Sam Birch is questionable."))).toBeNull();
+  });
+  it("stores a verified game unit as Back evidence with no change to its card", () => {
+    const row = report(pp);
+    expect(candidate(row)?.category).toBe("LINE COMBINATION");
+    expect(notes(row)).toMatchObject(five.map(p => ({ playerId: p.id, cue: "power_play" })));
+    const practice = report("Practice lines:\nSam Birch - Ben Reed - Amy Crane", five.slice(0, 3), "practice_lines");
+    expect(notes(practice)).toBeUndefined();
+  });
+  it("uses the original before the relay clock and keeps unbound news historical", () => {
+    const r = update("Sam Birch is an option tonight.");
+    const unbound = { ...r, source_row_key: r.source_row_key.replace(":2026020999:", ":no-game:"), metadata: { ...r.metadata, retainedGameId: null } };
+    expect(notes(unbound)).toMatchObject([{ endRule: "historical", gameId: null, publishedAt: start }]);
+    const old = update("Sam Birch is questionable.", [0], "2027-01-01T04:59:59.999Z");
+    const quoted = { ...r, source_url: old.source_url, quoted_text: old.enriched_text, quoted_tweet_url: old.source_url,
+      raw_text: "", enriched_text: "", source_row_key: r.source_row_key.replace("no-quoted-tweet", old.tweet_id),
+      metadata: { ...old.metadata, primaryTextSource: "quoted_oembed", quotedTweetId: old.tweet_id,
+        quotedAuthorHandle: "fixturebeat", intakeRosterEvidence: { ...old.metadata.intakeRosterEvidence, source: "quoted" } } };
+    expect(notes(quoted)).toBeUndefined();
+  });
+  it("persists no tentative highlights, links, event, review or model call", async () => {
+    vi.useFakeTimers().setSystemTime(new Date(now));
+    try {
+      const row = update("Sam Birch is back at practice.", [0], later);
+      const db = reviews([row]);
+      const summary = await runJob(db);
+      expect(summary.inference.attempted).toBe(0);
+      expect(db.tables.tweet_pattern_review_items).toEqual([row]);
+      expect(db.tables.news_feed_items).toMatchObject([{ card_status: "published", category: "NEWS UPDATE",
+        metadata: { skaterAvailabilityV1: [{ cue: "practice" }] } }]);
+      expect(db.tables.news_feed_item_players).toEqual([]);
+      expect(db.tables).not.toHaveProperty("forge_roster_events");
+    } finally { vi.useRealTimers(); }
+  });
+});
+
+function published(row: TweetNewsAutomationReviewRow, key: string, at = now) {
+  return { id: key, published_at: at, updated_at: at, notes: readSkaterNotes(notes(row)) };
+}
+describe("published history at the read cutoff", () => {
+  it("uses distinct originals and proves the preceding state before promoting practice", () => {
+    const practice = update("Sam Birch is back at practice.", [0], later);
+    const out = update("Sam Birch remains out.");
+    const back = update("Sam Birch returns to the lineup.");
+    const previous = published(out, "301");
+    const cue = published(practice, "1");
+    expect(cue.notes[0]?.cue).toBe("practice");
+    expect(previous.notes[0]?.cue).toBe("out");
+    expect(published(back, "301").notes[0]?.cue).toBe("return");
+    const state = (others: HistoryCard[], count: number | null = 1 + others.length, cap = 150) =>
+      latestReports([cue, ...others], now, count, cap).find(n => n.id === practice.tweet_id)?.status;
+    expect(state([previous])).toBe("Questionable");
+    expect(state([previous, { ...previous, id: "duplicate" }])).toBe("Questionable");
+    expect(state([published(back, "301")])).toBeUndefined();
+    expect(state([])).toBeUndefined();
+    expect(state([previous], 3)).toBeUndefined();
+    expect(state([previous], null)).toBeUndefined();
+    expect(state([previous], 2, 2)).toBeUndefined();
+    expect(state([{ ...previous, updated_at: "2027-01-01T19:00:00.001Z" }])).toBeUndefined();
+    expect(state([{ ...previous, published_at: null }])).toBeUndefined();
+    expect(state([{ ...previous, notes: previous.notes.map(n => ({ ...n, gameId: 8 })) }])).toBeUndefined();
+    const newerBack = published(update("Sam Birch returns to the lineup.", [0], "2027-01-01T08:00:00.000Z"), "302", "2027-01-01T09:00:00.000Z");
+    expect(state([newerBack, previous])).toBeUndefined();
+    expect(state([previous, published(back, "conflict")])).toBeUndefined();
+  });
+  it("rejects an entire malformed, goalie, revoked, conflicting or relabelled note", () => {
+    const list = readSkaterNotes(notes(update("Sam Birch is questionable.")));
+    expect(list).toHaveLength(1);
+    for (const change of [{ position: "G" }, { gameId: -1 }, { club: "NYI" }, { cue: "out" }, { disputed: true },
+      { revoked: true }, { author: "other" }, { publishedAt: later }, { url: "https://example.invalid" }]) {
+      expect(readSkaterNotes([{ ...list[0], ...change }])).toEqual([]);
+    }
+  });
+});
+
+it("the actual job sees the same 300 reviews while News alone sees an earlier published Out, Back or incomplete history", async () => {
+  vi.useFakeTimers().setSystemTime(new Date(now));
+  try {
+    const practice = { ...update("Sam Birch is back at practice.", [0], later), id: "1" };
+    const batch = [practice, ...Array.from({ length: 299 }, (_, i) => ({
+      ...update("Sam Birch.", [0], new Date(Date.parse(later) - i - 1).toISOString()), id: String(2 + i),
+      source_created_at: new Date(Date.parse(now) - i - 1).toISOString(),
+    }))];
+    const old = { ...update("Sam Birch remains out."), id: "301", source_created_at: "2027-01-01T06:00:00.000Z" };
+    const db = reviews([...batch, old]);
+    await runJob(db);
+    expect(db.tables.news_feed_items!.some(item => item.source_review_item_id === "301")).toBe(false);
+    const stored = db.tables.news_feed_items!.find(item => item.source_review_item_id === "1")!;
+    expect(stored.metadata.skaterAvailabilityV1[0].cue).toBe("practice");
+    const prior = { ...stored, id: "prior", source_review_item_id: "301", source_url: old.source_url,
+      tweet_url: old.source_url, source_tweet_id: old.tweet_id, category: "INJURY", subcategory: "OUT",
+      blurb: old.raw_text, metadata: { skaterAvailabilityV1: notes(old) } };
+    db.tables.news_feed_items!.push(prior);
+    const read = async (count: number | null) => {
+      const supabase = { from(table: string) {
+        const q = db.from(table);
+        if (table === "news_feed_items") {
+          const then = q.then;
+          q.then = (ok: (r: object) => void, fail: unknown) => then((r: object) => ok({ ...r, count }), fail);
+        }
+        return q;
+      } };
+      const cards = await fetchNewsFeedItems({ supabase, status: "published", limit: 150 });
+      return cards.find(card => card.source_review_item_id === "1");
+    };
+    expect((await read(2))?.skater_updates).toEqual([{ name: birch, questionable: true }]);
+    expect((await read(null))?.skater_updates).toEqual([{ name: birch, questionable: false }]);
+    expect((await read(151))?.skater_updates).toEqual([{ name: birch, questionable: false }]);
+    prior.metadata.skaterAvailabilityV1 = notes(update("Sam Birch returns to the lineup."));
+    expect((await read(2))?.skater_updates).toEqual([{ name: birch, questionable: false }]);
+    expect(stored.metadata.skaterAvailabilityV1[0].cue).toBe("practice");
+    expect((await read(2))?.metadata).not.toHaveProperty("skaterAvailabilityV1");
+  } finally { vi.useRealTimers(); }
+});
+
+it("only positive out and return clauses can change the game state", () => {
+  expect(notes(update("Sam Birch is ruled out."))).toMatchObject([{ cue: "out" }]);
+  expect(notes(update("Sam Birch returns to the lineup."))).toMatchObject([{ cue: "return" }]);
+  expect(notes(update("Sam Birch will not play tonight."))).toMatchObject([{ cue: "out" }]);
+  expect(notes(update("Sam Birch is still out there."))).toBeUndefined();
+  const row = update("Sam Birch is on IR.");
+  expect(skaterNotes(row, readTweetNewsRosterEvidence(row)!, row.source_url, now, [])).toMatchObject([{ cue: "ir" }]);
+  expect(notes(update("Sam Birch is questionable for tomorrow."))).toBeUndefined();
+});
+it("ties at the preceding original and at the latest original are not broken by the card order", () => {
+  const earlier = published(update("Sam Birch remains out."), "1");
+  const cue = published(update("Sam Birch is back at practice.", [0], later), "2");
+  const tied = (card: HistoryCard) => ({ ...card, id: "3", notes: card.notes.map(n => ({ ...n, id: String(BigInt(n.id) + BigInt(1)) })) });
+  expect(latestReports([earlier, tied(earlier), cue], now, 3, 150)).toEqual([]);
+  expect(latestReports([earlier, cue, tied(cue)], now, 3, 150)).toEqual([]);
 });

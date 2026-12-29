@@ -37,6 +37,7 @@ type NewsCardProps = {
     | "source_url"
     | "published_at"
     | "source_posted_at"
+    | "skater_updates"
     | "lineup_matchup"
     | "reported_unbound_pp"
     | "reported_in_game_pp"
@@ -393,6 +394,11 @@ export default function NewsCard({
         {(!lineup || !lineup.rows.length) && !(rail && !lineup) ? (
           <p className={styles.blurb}>{details}</p>
         ) : null}
+        {!rail && item.skater_updates?.map(({ name, questionable }, index) => (
+          <p className={styles.blurb} key={index}>
+            <strong>{name}</strong> · {questionable ? "Questionable, reported, not confirmed" : "Back at practice"}
+          </p>
+        ))}
         {!lineup && presentation.unresolvedReason ? (
           <p className={styles.unverifiedNote}>{entries.length ? "Other player details not verified" : UNVERIFIED_DETAILS_COPY}</p>
         ) : null}

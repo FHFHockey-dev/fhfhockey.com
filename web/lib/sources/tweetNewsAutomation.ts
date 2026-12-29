@@ -7,6 +7,8 @@ import { timestampMicros } from "lib/projections/evidenceTime";
 import { reportedPracticeDepth } from "./reportedPracticeDepth";
 import type { TweetInterpretation } from "./tweetInterpretation";
 import { suggestTweetNewsDraft } from "./tweetNewsDraftRules";
+import { SKATER_NEWS_START, tentative } from "lib/skaterNews/availability";
+import { skaterNotes } from "lib/skaterNews/questionable";
 import { clubConfirmedByReporter } from "lib/skaterNews/original";
 import { REMAINS_OUT_SINCE } from "./remainsOutStart";
 import { readBilingualGameReport } from "./bilingualGameReport";
@@ -194,6 +196,7 @@ function normalizeForMatch(value: string): string {
 export function tweetNewsItemMetadata(row: TweetNewsAutomationReviewRow): Record<string, unknown> {
   const metadata = { ...row.metadata };
   delete metadata.intakeRosterEvidence;
+  delete metadata.skaterAvailabilityV1;
   delete metadata.goalieNewsReviewCustody;
   return metadata;
 }
@@ -922,14 +925,12 @@ export function buildTweetNewsAutomationCandidate(args: {
     players: args.players,
   });
   if (!context || context.exclusionRuleId) return null;
-  if (
-    context.manualAssignments.length === 0 &&
-    context.phraseMatches.length === 0 &&
-    !context.ruleAssignments.some(assignment => assignment.ruleId === "injury-remains-out")
-  ) {
-    return null;
-  }
 
+  const eligible = args.skaterProposals && context.roster?.publishedAt && !context.manualAssignments.length
+    && Date.parse(context.roster.publishedAt) >= SKATER_NEWS_START && tweetPipelineFlags().publishing;
+  const hasRule = context.manualAssignments.length || context.phraseMatches.length
+    || context.ruleAssignments.some(assignment => assignment.ruleId === "injury-remains-out");
+  if (!hasRule && !eligible) return null;
   const reviewAssignments =
     context.manualAssignments.length > 0
       ? context.manualAssignments
@@ -940,7 +941,29 @@ export function buildTweetNewsAutomationCandidate(args: {
         && assignment.subcategory === "WARMUP LINES" && assignment.autoPublish === selected.autoPublish
         && assignment.confidence === selected.confidence) ?? selected
     : selected;
-  if (!primaryAssignment) return null;
+  const nowIso = args.nowIso ?? new Date().toISOString();
+  const paired = !context.manualAssignments.length && readBilingualGameReport(context.text)?.pairs.length;
+  const fullText = normalizeNewsText(context.text).replace(/https?:\/\/\S+/gi, "").trim();
+  const blurb = paired && fullText.length <= 600 ? fullText : newsReportBlurb(context.text);
+  const source = getTweetNewsCandidateSource(args.row, blurb);
+  const verifiedUnits = eligible && context.roster ? sourceVerifiedUnitIndexes(args.row, context.roster) : [];
+  const notes = eligible && context.roster
+    ? skaterNotes(args.row, context.roster, source.sourceUrl, nowIso, verifiedUnits, context.moves) : [];
+  // The existing review suggestions (including QUESTIONABLE) are independent of public card links.
+  // Do not manufacture an injury, interpretation, highlight or event for a tentative-only report.
+  if (notes.length && notes.every(note => tentative(note.cue)) &&
+    reviewAssignments.every(a => a.ruleId === "injury-questionable-practice")) {
+    args.skaterProposals?.add(args.row);
+    return {
+      reviewItemId: args.row.id, sourceTweetId: args.row.tweet_id, sourceUrl: source.sourceUrl, tweetUrl: source.sourceUrl,
+      sourceLabel: source.sourceLabel, sourceAccount: source.sourceAccount, teamId: args.row.team_id, teamAbbreviation: args.row.team_abbreviation,
+      category: "NEWS UPDATE", subcategory: null, headline: "News update", blurb, cardStatus: "published",
+      observedAt: args.row.source_created_at, publishedAt: nowIso, playerAssignments: [], reviewAssignments,
+      metadata: { ...tweetNewsItemMetadata(args.row), skaterAvailabilityV1: notes,
+        automation: { source: "tweet_news_phrase_dictionary", generatedAt: nowIso, primaryRuleId: "skater-update", autoPublish: true } },
+    };
+  }
+  if (!primaryAssignment || !hasRule) return null;
   const confirmedStarter = primaryAssignment.category === "GOALIE START" && primaryAssignment.subcategory === "CONFIRMED STARTER";
   if (confirmedStarter && pendingGoalieReviewRequiresHuman(args.row)) return null;
 
@@ -952,18 +975,13 @@ export function buildTweetNewsAutomationCandidate(args: {
         metadata: args.row.metadata,
       })
     : null;
-  const paired = !context.manualAssignments.length && readBilingualGameReport(context.text)?.pairs.length;
-  const fullText = normalizeNewsText(context.text).replace(/https?:\/\/\S+/gi, "").trim();
-  const blurb = paired && fullText.length <= 600 ? fullText : newsReportBlurb(context.text);
-  const source = getTweetNewsCandidateSource(args.row, blurb);
   const claimInterpretation = publicClaimInterpretation(args.row.metadata);
   const timedAbsence = Array.isArray(claimInterpretation?.events)
     && claimInterpretation.events.some(event => event?.kind === "injury" && event.timeline?.purpose === "absence" && event.timeline.unit);
-  const nowIso = args.nowIso ?? new Date().toISOString();
   const shouldPublish =
     (!context.roster?.clubFromFullNames || context.manualAssignments.length > 0 ||
       (args.skaterProposals !== undefined && isLineCombinationCategory(primaryAssignment.category) && clubConfirmedByReporter(args.row, context.roster, source.sourceUrl,
-        args.players, primaryAssignment.subcategory, sourceVerifiedUnitIndexes(args.row, context.roster), nowIso))) &&
+        args.players, primaryAssignment.subcategory, verifiedUnits, nowIso))) &&
     !(context.roster?.proseNamesakeInitials?.length && !context.manualAssignments.length) &&
     (!(timedAbsence || context.mixed) || Boolean(source.sourceUrl) || context.manualAssignments.length > 0) &&
     (!tweetPipelineFlags().interpretation || tweetPipelineFlags().publishing) &&
@@ -1041,7 +1059,11 @@ export function buildTweetNewsAutomationCandidate(args: {
       autoPublish: shouldPublish,
     },
   };
-  if (shouldPublish && context.roster?.clubFromFullNames && !context.manualAssignments.length) args.skaterProposals?.add(args.row);
+  if (shouldPublish && notes.length && notes.every(note => tentative(note.cue)
+    || playerAssignments.some(p => p.playerId === note.playerId))) metadata.skaterAvailabilityV1 = notes;
+  if (shouldPublish && !context.manualAssignments.length && (context.roster?.clubFromFullNames || metadata.skaterAvailabilityV1)) {
+    args.skaterProposals?.add(args.row);
+  }
   if (claimInterpretation) metadata.interpretation = claimInterpretation;
   const newsLineup = newsLineupFromReviewRow(args.row, context.roster, source.sourceUrl);
   if (newsLineup) metadata.newsLineup = newsLineup;
