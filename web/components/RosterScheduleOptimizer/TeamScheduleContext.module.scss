@@ -186,3 +186,6 @@
   .days .opponentLogo { width: 14px; height: 14px; }
   .opponentAbbr { font-size: s.$text-micro; letter-spacing: -.02em; }
 }
+
+// A phone has room for the title on one line without "team"; screen readers still get it.
+@media (max-width: 640px) { .titleTeam { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }

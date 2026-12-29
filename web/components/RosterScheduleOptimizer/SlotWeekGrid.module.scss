@@ -237,7 +237,11 @@ td[data-pulse] .cellButton, td[data-pulse] .cellBody, td[data-pulse] .empty { an
 // In the narrowest days (1280 px) the lines tighten so the partial mark is never cut.
 @container (max-width: 86px) {
   .net { padding-inline: 1px; letter-spacing: -.04em; }
-  .net[data-goalies] { font-size: 10px; }
+  .net[data-goalies] { font-size: s.$text-micro; }
+  // Opponent, start mark and points stand side by side in 80 px.
+  .grid .opp { letter-spacing: -.04em; }
+  .opp > .start { margin-left: 1px; }
+  .cellButton > .points, .cellBody > .points, .forecastPoints .points { padding-inline: 2px; font-family: v.$font-family-primary; font-variant-numeric: tabular-nums; }
 }
 .net small { display: block; overflow: hidden; color: s.$ink-muted; font-family: v.$font-family-primary; font-size: s.$text-micro; text-overflow: ellipsis; white-space: nowrap; }
 

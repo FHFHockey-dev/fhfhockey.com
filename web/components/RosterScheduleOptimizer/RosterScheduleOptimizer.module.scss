@@ -5,6 +5,7 @@
 .workspace { @include v.draft-position-colors; }
 // Base size for inherited text (UI pass step 5): the panel-body step of the scale, not the page's 16px.
 .workspace { font-size: s.$text-md; }
+@media (max-width: 640px) { .workspace { --rso-small: 15px; } }
 // <small> without its own size takes the scale's detail step instead of the browser's relative "smaller".
 :where(.workspace) small { font-size: s.$text-xs; }
 .controlPlane { flex-shrink: 0; display: grid; grid-template-columns: 1.25fr 1fr 1.1fr 1fr 1.15fr auto; gap: v.$space-sm; }
@@ -719,7 +720,7 @@ details.alternative .candidateRow button { width: auto; }
 .rosterSummary .metrics article { align-items: flex-start; padding: 3px v.$space-xs-plus 3px 9px; text-align: left; }
 .rosterSummary .metrics article strong { font-size: s.$text-lg; line-height: 1.15; }
 // Short one-line notes (copy sized to fit) at a readable 11px; ellipsis stays as a guard.
-.rosterSummary .metrics article small { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.6875rem; line-height: 1.3; }
+.rosterSummary .metrics article small { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: s.$text-micro; line-height: 1.3; }
 .summaryFoot { display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xs v.$space-xs-plus; min-width: 0; }
 .summaryFoot:empty { display: none; }
 .rosterSummary .summaryFoot .goalieChip { flex: none; min-height: v.$control-height-xs; padding: 1px v.$space-sm; font-size: s.$text-xs; }
@@ -908,7 +909,7 @@ details.alternative .candidateRow button { width: auto; }
 // so "DUST" and "Protect" fit their cells.
 @media (min-width: 1101px) {
   .rosterColumns, .rosterRow[data-dense-roster] { grid-template-columns: minmax(0, 1fr) 112px 34px 34px 24px; }
-  .rosterColumns { font-size: 0.6875rem; letter-spacing: 0; }
+  .rosterColumns { letter-spacing: 0; }
   .rosterColumns > span:nth-last-child(-n + 3) { text-align: center; }
   .rosterColumns > div, .rosterRow[data-dense-roster] .contributionMetrics { grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.3fr); }
 }
@@ -1863,7 +1864,7 @@ details.alternative .candidateRow button { width: auto; }
   .rosterRow[data-dense-roster] .playerButton > img { width: 20px; height: 20px; }
 }
 @media (min-width: 1280px) { .panels { grid-template-columns: minmax(328px, 1.093fr) minmax(0, 2.3fr) minmax(272px, .907fr); } }
-// The folded Planner Setup leaves its week control in the desktop title bar, sized as the buttons beside it.
+// The week control stands in the desktop title bar, sized as the buttons beside it.
 .navBar > .barWeek { flex: none; border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: v.$draft-input; }
 .barWeek .navStepper { display: flex; align-items: stretch; }
 .barWeek .navStepper button { min-height: 28px; padding: 0 v.$space-sm; border: 0; border-radius: 0; background: transparent; color: s.$accent; font-size: s.$text-sm; white-space: nowrap; }
@@ -1873,13 +1874,11 @@ details.alternative .candidateRow button { width: auto; }
 .barWeek .navStepper select { min-height: 28px; padding: 0 v.$space-xs-plus; border: 0; border-radius: 0; background: transparent; font-size: s.$text-sm; text-align: center; text-align-last: center; }
 .barWeek .navStepper .stepperRange { display: none; }
 .barWeek .navStepper .nowDot { position: absolute; bottom: 2px; left: 50%; width: 4px; height: 4px; border-radius: 50%; background: s.$accent; transform: translateX(-50%); pointer-events: none; }
-// Narrower, the status messages need this room, and the week control stays in Planner Setup.
-@media (max-width: 1439px) { .navBar > .barWeek { display: none; } }
 
 // Best Fit's filters, in sight (TJ, December 28, 2026, layout A).
 .ownedFilter { display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xs; margin-block: v.$space-xs; }
-.ownedFilter > span { margin-right: v.$space-xs; color: s.$ink-muted; }
-.ownedFilter button { min-height: 32px; padding: v.$space-xxs 10px; }
+.ownedFilter > span { color: s.$ink-muted; }
+.ownedFilter button { min-height: 32px; padding: v.$space-xxs v.$space-xs-plus; white-space: nowrap; }
 .ownedFilter button[aria-pressed="true"] { @include s.toggle-on; }
 .ownedFilter small { flex-basis: 100%; color: s.$ink-muted; }
 .filtersInSight { display: grid; gap: v.$space-xs; margin-bottom: v.$space-sm; }
@@ -1893,4 +1892,45 @@ details.alternative .candidateRow button { width: auto; }
 .moreFilters select { width: auto; }
 // The way into all settings stands out like the other actions of the bar.
 .workspace .navBar .commandActions .settingsButton { @include s.house-button; display: inline-flex; align-items: center; gap: v.$space-xs; font-weight: s.$weight-bold; }
-@media (max-width: 1100px) { .ownedFilter button { min-height: v.$touch-target-min; } }
+@media (max-width: 1100px) { .ownedFilter button { min-height: v.$touch-target-min; padding-inline: 10px; } }
+
+// My Roster at 14 and 15 px with the Keep box: the name has the first line to itself, up to the boxes, so it is not cut; team, positions
+// and the numbers share the second.
+@media (min-width: 361px) {
+  .rosterColumns, .rosterRow[data-dense-roster] { grid-template-columns: minmax(0, 1fr) 125px 34px 32px 22px; column-gap: v.$space-xxs; }
+  .rosterColumns > div, .rosterRow[data-dense-roster] .contributionMetrics { grid-template-columns: 20px 30px 38px minmax(0, 1fr); column-gap: 3px; }
+  .rosterColumns > span:last-child { visibility: hidden; } // the dots speak for themselves
+  .rosterRow[data-dense-roster] .playerButton { grid-column: 1 / 3; padding-block: 2px; }
+  .rosterRow[data-dense-roster] .playerButton > span { display: grid; flex: 1; grid-template-columns: minmax(0, max-content); grid-auto-columns: max-content; justify-content: start; align-items: center; min-width: 0; line-height: 1.3; container-type: inline-size; }
+  .playerButton .playerMeta .playerChips > * { margin-left: v.$space-xs; }
+  .playerMeta .teamLetters { word-spacing: -2px; }
+  .playerButton .playerMeta.playerMeta { display: contents; }
+  .rosterRow[data-dense-roster] .playerButton > span > span, .playerButton .playerMeta .playerChips > * { grid-row: 1; }
+  .playerButton .playerMeta > span:first-child { grid-row: 2; grid-column: 1 / 5; max-width: calc(100cqw - 118px); font-size: s.$text-micro; white-space: nowrap; }
+  .rosterRow[data-dense-roster] .rosterContribution:not([open]) { position: relative; z-index: 1; align-self: end; margin-bottom: 1px; }
+  .rosterRow[data-dense-roster] .rosterContribution:not([open]) summary { min-height: 22px; }
+}
+@media (min-width: 361px) and (max-width: 1100px) { .rosterColumns, .rosterRow[data-dense-roster] { grid-template-columns: minmax(0, 1fr) 130px 44px 44px 36px; } }
+@media (max-width: 640px) {
+  .rosterColumns, .rosterRow[data-dense-roster] { column-gap: 0; }
+  .rosterColumns > div, .rosterRow[data-dense-roster] .contributionMetrics { grid-template-columns: 22px 32px 40px minmax(0, 1fr); column-gap: v.$space-xxs; }
+  // The logo names the team here; its letters stay for screen readers.
+  .playerMeta .teamLetters { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+// Weakest player and opponent are names, not numbers: they stand under their label.
+@media (min-width: 641px) and (max-width: 1100px) { .workspace .metrics article:nth-child(n + 4) { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; }
+  .workspace .metrics article:nth-child(n + 4) small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
+// 1101 to 1439 px: the same words with less air, so nothing covers anything.
+@media (min-width: 1101px) and (max-width: 1439px) {
+  .ownedFilter { gap: 3px; }
+  .ownedFilter button { padding-inline: v.$space-xs; }
+  .workspace .itineraryPanel .panelHead .viewSwitch button, .workspace .itineraryPanel .panelHead .optimizeButton { padding-inline: v.$space-xs; }
+  .candidatePanel .candidateToolbar .candidateViews button { padding-inline: v.$space-xs; }
+}
+// A phone's first screen still ends with the first player: the three figures keep their labels on one line.
+@media (max-width: 640px) {
+  .summaryBar .metrics { grid-template-columns: repeat(3, auto); }
+  .summaryBar .metrics article { padding-block: 3px; }
+  .summaryBar .metricLabel, .summaryBar .metricLabel > span { letter-spacing: 0; text-transform: none; white-space: nowrap; }
+  .summaryBar .metrics article strong .metricExtra { white-space: nowrap; }
+}

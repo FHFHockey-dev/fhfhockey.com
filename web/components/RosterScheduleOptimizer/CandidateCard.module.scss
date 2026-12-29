@@ -36,7 +36,7 @@
 .form[data-form="hot"] { color: s.$good; }
 .form[data-form="cold"] { color: s.$bad; }
 .form[data-form] { border-color: currentColor; } // HOT/COLD keep their outline, in their own colour (TJ 2026-11-23)
-.metrics { display: flex; gap: v.$space-xs; flex: 0 0 auto; }
+.metrics { display: flex; flex-wrap: wrap; gap: 0 v.$space-xs; flex: 0 1 auto; min-width: 0; }
 .metrics > span { display: flex; flex-direction: column; align-items: flex-end; min-width: 44px; }
 .metrics strong { font-size: s.$text-md; font-weight: s.$weight-bold; line-height: 1.1; white-space: nowrap; color: s.$ink; }
 .metrics strong[data-sign="positive"] { color: s.$good; }

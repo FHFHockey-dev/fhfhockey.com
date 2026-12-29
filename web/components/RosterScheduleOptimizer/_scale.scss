@@ -2,11 +2,13 @@
 // its sizes, weights, radii and text colours from here.
 @use "styles/vars" as v;
 
-// Type: six sizes, three weights.
-$text-micro: 11px; // chip labels, grid counts, unit captions (fhfh-styles §8.4 footnote floor ≈ 11 px)
-$text-xs: 12px; // secondary detail lines
-$text-sm: 13px; // controls and dense body text (table cell text, §8.4: 12.5–14.7 px)
-$text-md: 14px; // panel body (v.$font-size-sm)
+// Type: nothing under 14px on a computer, nothing under 15px on a phone (TJ, December 28, 2026, for RSO). The four small steps
+// are one size now and keep their names; the page sets --rso-small. Three weights.
+$small: var(--rso-small, 14px);
+$text-micro: $small; // chip labels, grid counts, unit captions
+$text-xs: $small; // secondary detail lines
+$text-sm: $small; // controls and dense body text
+$text-md: $small; // panel body
 $text-lg: 16px; // key values
 $text-xl: 20px; // headline numbers
 $weight-regular: 400;
