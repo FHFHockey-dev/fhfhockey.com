@@ -216,9 +216,30 @@ export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDat
 
   const sectionTitle = (title: string) => <h2 style={{ fontSize: 16, margin: "22px 0 10px" }}>{title}</h2>;
   const hasFailures = summary.auditFailures > 0 || (summary.cronFailures ?? 0) > 0;
-  const allRecovered = hasFailures && openFailures.length === 0 && recovered.length > 0 && !(summary.omittedFailureObservations ?? 0) && !(summary.cronFailures ?? 0);
+  // The last receipt may be newer than the failure shown after the alert cap.
+  const successGap = (group: FailureGroup) =>
+    (isoOf(group.lastSuccess) ?? 0) - Date.parse(receiptsOf(group)?.lastAt ?? group.latest.runTimeDisplay.split(" / ")[0]);
+  const allSucceededLater = hasFailures && openFailures.length === 0 && recovered.length > 0 &&
+    !(summary.omittedFailureObservations ?? 0) && !(summary.cronFailures ?? 0) &&
+    recovered.every((group) => successGap(group) > 0);
+  const allRecovered = allSucceededLater && recovered.every((group) => {
+    const proof = recoveryByJob?.get(group.jobName);
+    return proof && proof.unrecordedFailures === 0 && proof.scopes.length > 0 &&
+      proof.scopes.every((scope) => scope.verdict !== "unverified" && scope.at);
+  });
+  const recoveryHeadline = allRecovered ? "Earlier failures have recovered." : UNVERIFIED;
   const goalieCoverageNeedsAttention = goalieFreshness && ["warning", "critical", "unknown"].includes(goalieFreshness.status);
-  const headline = hasFailures && !allRecovered ? "Failures need attention." : forgeServing?.status === "critical" ? "FORGE projections are not being served." : goalieCoverageNeedsAttention ? "Goalie coverage needs attention." : pollerHealth?.status === "critical" ? "The X poller needs attention." : allRecovered ? "Earlier failures have recovered." : audits.length === 0 ? "Execution health is unknown." : !totalsComplete ? "Coverage needs attention." : exceptionLines.length > 0 ? "A few jobs need a look." : "Runs look healthy.";
+  const headline = hasFailures && !allSucceededLater ? "Failures need attention." : forgeServing?.status === "critical" ? "FORGE projections are not being served." : goalieCoverageNeedsAttention ? "Goalie coverage needs attention." : pollerHealth?.status === "critical" ? "The X poller needs attention." : allSucceededLater ? recoveryHeadline : audits.length === 0 ? "Execution health is unknown." : !totalsComplete ? "Coverage needs attention." : exceptionLines.length > 0 ? "A few jobs need a look." : "Runs look healthy.";
+
+  const recoveredLine = (group: FailureGroup) => {
+    const receipt = receiptsOf(group);
+    const success = localOf(group.lastSuccess!);
+    if (!receipt) return ` · failed ${localOf(group.latest.runTimeDisplay)}${group.rows.length > 1 ? ` (${group.rows.length}×)` : ""} · OK ${success}`;
+    const failed = ` · ${receipts(receipt.failed)} · last failed ${reportLocal(receipt.lastAt)}`;
+    const gap = successGap(group);
+    if (gap > 0 && !recoveryByJob) return `${failed} · a later run succeeded ${success}`;
+    return `${failed} · last success ${success}${gap < 0 ? " (before that failure)" : ""}${recoveryText(group, gap > 0)}`;
+  };
 
   return <div style={{ backgroundColor: "#F7F7F2", fontFamily: "Arial, sans-serif", fontSize: 14, lineHeight: 1.5, color: "#202020", maxWidth: 640, margin: "0 auto", padding: 20 }}>
     <div style={{ borderTop: "4px solid #B45309", paddingTop: 16 }}>
@@ -269,12 +290,7 @@ export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDat
       {sectionTitle("Recovered since failing")}
       {recovered.map((group) => <div key={group.jobName} style={{ fontSize: 13, padding: "6px 0", borderBottom: "1px solid #E1E3E0", overflowWrap: "anywhere" }}>
         <strong>{group.jobName}</strong>
-        <span style={muted}>{receiptsOf(group)
-          // A receipt the alert cap left out can be newer than the success that recovered the group's shown entries.
-          ? ` · ${receipts(receiptsOf(group)!.failed)} · last failed ${reportLocal(receiptsOf(group)!.lastAt)} · ${Date.parse(receiptsOf(group)!.lastAt) > (isoOf(group.lastSuccess) ?? 0)
-            ? `last success ${localOf(group.lastSuccess!)} (before that failure)${recoveryByJob ? recoveryText(group, false) : ""}`
-            : recoveryByJob ? `last success ${localOf(group.lastSuccess!)}${recoveryText(group, true)}` : `a later run succeeded ${localOf(group.lastSuccess!)}`}`
-          : ` · failed ${localOf(group.latest.runTimeDisplay)}${group.rows.length > 1 ? ` (${group.rows.length}×)` : ""} · OK ${localOf(group.lastSuccess!)}`}</span>
+        <span style={muted}>{recoveredLine(group)}</span>
         {details(group.latest)[0] ? <div style={muted}>{concise(details(group.latest)[0], 140)}</div> : null}
       </div>)}
       {receiptCounts ? <div style={{ ...muted, marginTop: 6 }}>A later success does not show that the failed work was redone; queue-backed jobs may have dropped it.</div> : null}

@@ -325,6 +325,56 @@ describe("CronAuditEmail", () => {
     expect(html).not.toContain("Earlier failures have recovered.");
   });
 
+  describe("recovery headline and latest failure", () => {
+    const failed = "2026-12-20T02:00:00.000Z";
+    const succeeded = "2026-12-20T03:00:00.000Z";
+    const verified = { gameId: 1, label: null, verdict: "verified" as const, at: succeeded };
+    const unknown = { gameId: 2, label: null, verdict: "unverified" as const, at: null };
+    const proof = { jobName: "stats", unrecordedFailures: 0, scopes: [verified] };
+
+    function report(recoveryProofs: React.ComponentProps<typeof CronAuditEmail>["summary"]["recoveryProofs"],
+      lastAt = failed, lastKnownSuccessDisplay = succeeded) {
+      const capped = lastAt !== failed;
+      return renderToStaticMarkup(<CronAuditEmail sinceDate="2026-12-19T13:00:00.000Z"
+        summary={{ auditRuns: 3, auditSuccesses: 1, auditFailures: capped ? 2 : 1, auditUnknown: 0, cronFailures: 0,
+          omittedFailureObservations: capped ? 1 : 0, totalRowsUpserted: 0, totalFailedRows: 0,
+          failedReceiptsByJob: [{ jobName: "stats", failed: capped ? 2 : 1, firstAt: failed, lastAt }], recoveryProofs }}
+        audits={[{ key: "s", label: "stats", jobName: "stats", status: "failure", method: "GET", route: "/stats",
+          routePath: "/stats", reason: "fixture", runTimeDisplay: failed, lastKnownSuccessDisplay, targetTable: null,
+          statusCode: 500, durationMs: 100, rowsUpserted: null, rowsAffected: null, failedRows: null, failedRowSamples: [] }]} />);
+    }
+
+    it.each([
+      { reason: "one unverified game", proofs: [{ ...proof, scopes: [unknown] }] },
+      { reason: "one of two games unverified", proofs: [{ ...proof, scopes: [verified, unknown] }] },
+      { reason: "work without a game", proofs: [{ ...proof, unrecordedFailures: 1 }] },
+      { reason: "no proof", proofs: undefined },
+    ])("does not claim recovery for $reason", ({ proofs }) => {
+      const html = report(proofs);
+      expect(html).not.toContain("Earlier failures have recovered.");
+      expect(html).toMatch(/<h1[^>]*>Later run succeeded; recovery unverified\.<\/h1>/);
+    });
+
+    it("keeps the proven headline and never promotes an open failure", () => {
+      expect(report([proof])).toContain("Earlier failures have recovered.");
+      expect(report([proof], failed, failed)).toContain("Failures need attention.");
+    });
+
+    it.each([
+      ["2026-12-20T02:59:00.000Z", true, false],
+      [succeeded, false, false],
+      ["2026-12-20T03:01:00.000Z", false, true],
+    ] as const)("compares the success strictly with the last capped receipt at %s", (lastAt, later, before) => {
+      for (const proofs of [undefined, []]) {
+        const html = report(proofs, lastAt);
+        expect(html).toContain("Failures need attention.");
+        expect(/later run succeeded/i.test(html)).toBe(later);
+        expect(html.includes("(before that failure)")).toBe(before);
+        expect(html).toContain(succeeded);
+      }
+    });
+  });
+
   it("does not say a later run succeeded when a receipt outside the shown entries failed after the last success", () => {
     const base = { label: "job", method: "POST", targetTable: null, statusCode: 503, durationMs: 1000, rowsUpserted: null,
       rowsAffected: null, failedRows: null, failedRowSamples: [], reason: "boom", jobName: "lines", routePath: "/lines" };
