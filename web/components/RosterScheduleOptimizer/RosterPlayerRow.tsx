@@ -10,10 +10,12 @@ import Image from "next/image";
 import { getLocalTeamLogoPath, fallbackTeamLogo } from "lib/images";
 
 export default function RosterPlayerRow({ player, entry, contribution, nameOf, slot, dropMarked, manual,
-  select, toggleDrop, position, remove, children, dropCandidate = false, weakestDrop = true, unprojected = false, unprojectedReason, missing, injuredWeek, dropFacts }: {
+  select, toggleDrop, kept = false, toggleKeep, position, remove, children, dropCandidate = false, weakestDrop = true, unprojected = false, unprojectedReason, missing, injuredWeek, dropFacts }: {
   player: PlanningPlayer; entry: RosterEntry; contribution?: PlayerContribution; nameOf: (id: string) => string;
   /** His Drop box (TJ 2026-12-06): ticked players are the only ones the planner may drop; with none ticked it picks. */
   slot?: string; dropMarked: boolean; manual: boolean; select: () => void; toggleDrop: () => void;
+  /** His Keep box (TJ, December 28, 2026): never suggested as a drop. Keep and Drop exclude each other. */
+  kept?: boolean; toggleKeep?: () => void;
   position: (value: RosterEntry["position"]) => void; remove: () => void; children?: ReactNode;
   /** The drop this page names: the suggested plan's, the manager's own, or else the weakest droppable player. */
   dropCandidate?: boolean;
@@ -49,6 +51,10 @@ export default function RosterPlayerRow({ player, entry, contribution, nameOf, s
     </button>
     <RosterContribution name={player.name} contribution={contribution} nameOf={nameOf}
       excluded={kind === "out" && injuredWeek ? { points: injuredWeek.points, text: injuredText! } : undefined} />
+    {toggleKeep && player.canDrop !== false ? <label className={styles.rosterProtection} title={kept ? "Kept: never suggested as a drop. Untick to let the planner choose him again." : "Tick to keep him: he is never suggested as a drop. This changes your plan."}>
+      <input type="checkbox" checked={kept} onChange={toggleKeep} aria-label={`Keep ${player.name}`} />
+      <span className={styles.scheduleSrOnly}>Keep {player.name}. This changes your plan.</span>
+    </label> : <span className={styles.rosterProtection} />}
     <label className={styles.rosterProtection} title={player.canDrop === false ? "Can't be dropped in your league"
       : dropMarked ? "The planner may drop him" : "Tick to let the planner drop him. With none ticked, it picks."}>
       <input type="checkbox" checked={dropMarked} disabled={player.canDrop === false} onChange={toggleDrop} aria-label={`Drop ${player.name}`} />

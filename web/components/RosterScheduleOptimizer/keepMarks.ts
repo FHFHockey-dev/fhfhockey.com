@@ -38,10 +38,12 @@ export function carryKeep(intent: PlanIntent, after: readonly string[]): PlanInt
   return !after.length || intent.excludedPlayerIds.filter(isKeep).length === kept.size ? intent : store(intent, kept);
 }
 
-/** What the planner is given: the kept players protected. While Drop boxes are ticked they are so already, like everyone
+/** What the planner is given: the kept players protected, and the entries that say so left out, so that a tick changes nothing
+ * but who may be dropped. While Drop boxes are ticked they are so already, like everyone
  * not ticked. For planning only, never to be saved or read for the Drop boxes: there a protected player means that the
  * boxes of all others are ticked. */
 export function withKeep(intent: PlanIntent, rosterIds: readonly string[]): PlanIntent {
-  const kept = keptPlayers(intent, rosterIds);
-  return kept.size && !intent.protectedPlayerIds.length ? { ...intent, protectedPlayerIds: [...kept] } : intent;
+  if (!intent.excludedPlayerIds.some(isKeep)) return intent;
+  const { protectedPlayerIds, excludedPlayerIds } = intent, kept = keptPlayers(intent, rosterIds);
+  return { ...intent, protectedPlayerIds: protectedPlayerIds.length ? protectedPlayerIds : [...kept], excludedPlayerIds: excludedPlayerIds.filter(entry => !isKeep(entry)) };
 }

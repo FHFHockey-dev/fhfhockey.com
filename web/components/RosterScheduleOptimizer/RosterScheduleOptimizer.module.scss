@@ -414,9 +414,9 @@ details.alternative .candidateRow button { width: auto; }
 .compactTable thead { top: 0; }
 .rangeMetric { font-family: v.$font-family-primary; font-variant-numeric: tabular-nums; }
 .fantasyAssigned { color: s.$good; }
-.rosterColumns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(135px, 1.15fr) 40px 40px; align-items: center; gap: v.$space-xs; padding-block: v.$space-xs; color: s.$ink-muted; font-size: s.$text-sm; }
+.rosterColumns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(135px, 1.15fr) 34px 34px 32px; align-items: center; gap: v.$space-xs; padding-block: v.$space-xs; color: s.$ink-muted; font-size: s.$text-sm; }
 .rosterColumns > div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.5fr); gap: v.$space-xs; text-align: center; }
-.rosterRow[data-dense-roster] { display: grid; grid-template-columns: minmax(0, 1fr) minmax(135px, 1.15fr) 40px 40px; align-items: center; gap: v.$space-xs; padding-block: 0; }
+.rosterRow[data-dense-roster] { display: grid; grid-template-columns: minmax(0, 1fr) minmax(135px, 1.15fr) 34px 34px 32px; align-items: center; gap: v.$space-xs; padding-block: 0; }
 .rosterRow[data-dense-roster] .playerButton { grid-column: 1; grid-row: 1; min-height: 40px; padding: 0 v.$space-xs; overflow: hidden; font-size: s.$text-sm; }
 .rosterRow[data-dense-roster] .playerButton > span { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .rosterRow[data-dense-roster] .playerButton small { font-size: s.$text-micro; }
@@ -426,9 +426,10 @@ details.alternative .candidateRow button { width: auto; }
 .rosterRow[data-dense-roster] .contributionMetrics { width: 100%; text-align: center; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.5fr); }
 .rosterRow[data-dense-roster] .contributionMetricLabel { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .rosterRow[data-dense-roster] .rosterContribution[open] { grid-column: 1 / -1; grid-row: 2; padding: v.$space-sm; border: v.$border-subtle; border-radius: s.$radius-small; background: v.$draft-input; }
-.rosterProtection { display: grid; grid-column: 3; grid-row: 1; place-items: center; min-height: 40px; }
+.rosterProtection { display: grid; grid-column: 4; grid-row: 1; place-items: center; min-height: 40px; }
+.rosterProtection:has(+ .rosterProtection) { grid-column: 3; } // Keep, before Drop
 .rosterProtection input { width: 18px; height: 18px; min-height: 0; padding: 0; }
-.rosterManagement { min-width: 0; grid-column: 4; grid-row: 1; }
+.rosterManagement { min-width: 0; grid-column: 5; grid-row: 1; }
 .rosterManagement > summary { cursor: pointer; list-style: none; min-width: 40px; min-height: 40px; display: grid; place-items: center; color: s.$ink-muted; font-size: s.$text-xl; }
 .rosterManagement > summary::-webkit-details-marker { display: none; }
 .rosterManagement[open] { grid-column: 1 / -1; grid-row: 3; padding: v.$space-sm; border: v.$border-subtle; border-radius: s.$radius-small; background: v.$draft-input; }
@@ -456,7 +457,7 @@ details.alternative .candidateRow button { width: auto; }
 }
 @media (max-width: 1100px) {
   // The numbers keep the desktop's fixed 112px (TJ 2026-12-06), so names get the rest of the row instead of truncating.
-  .rosterColumns, .rosterRow[data-dense-roster] { grid-template-columns: minmax(0, 1fr) 112px 44px 44px; }
+  .rosterColumns, .rosterRow[data-dense-roster] { grid-template-columns: minmax(0, 1fr) 112px 44px 44px 36px; }
   .rosterRow[data-dense-roster] .playerButton, .rosterRow[data-dense-roster] .rosterContribution summary, .rosterManagement > summary, .rosterProtection { min-height: v.$touch-target-min; }
   .rosterEntryTools > summary, .candidateFilterDetails > summary, .candidateSort select { min-height: v.$touch-target-min; }
   .rosterManagement > summary, .candidateFilterDetails > summary { min-width: 44px; }
@@ -465,10 +466,11 @@ details.alternative .candidateRow button { width: auto; }
 }
 @media (max-width: 360px) {
   .rosterColumns { display: none; }
-  .rosterRow[data-dense-roster] { grid-template-columns: minmax(0, 1fr) 44px 44px; }
+  .rosterRow[data-dense-roster] { grid-template-columns: minmax(0, 1fr) 44px 44px 40px; }
   .rosterRow[data-dense-roster] .playerButton { grid-column: 1; }
-  .rosterProtection { grid-column: 2; }
-  .rosterManagement { grid-column: 3; }
+  .rosterProtection { grid-column: 3; }
+  .rosterProtection:has(+ .rosterProtection) { grid-column: 2; }
+  .rosterManagement { grid-column: 4; }
   .rosterRow[data-dense-roster] .rosterContribution { grid-column: 1 / -1; grid-row: 2; }
   .rosterRow[data-dense-roster] .rosterContribution[open] { grid-row: 3; }
   .rosterManagement[open] { grid-row: 4; }
@@ -498,7 +500,7 @@ details.alternative .candidateRow button { width: auto; }
   .weekSummary .metrics article:nth-child(n + 4) .metricLabel button { width: 24px; height: 24px; min-height: v.$control-height-xs; }
   .weekSummary .metrics article:nth-child(n + 4) .metricLabel button { position: relative; }
   .weekSummary .metrics article:nth-child(n + 4) .metricLabel button::after { content: ""; position: absolute; inset: -8px; }
-  .rosterColumns, .rosterRow[data-dense-roster] { grid-template-columns: minmax(0, 1.4fr) minmax(128px, 1fr) 46px 28px; }
+  .rosterColumns, .rosterRow[data-dense-roster] { grid-template-columns: minmax(0, 1.4fr) minmax(122px, 1fr) 34px 34px 26px; }
   .rosterRow[data-dense-roster] .playerButton, .rosterRow[data-dense-roster] .rosterContribution summary, .rosterProtection, .rosterManagement > summary { min-height: v.$control-height-sm; }
   .itineraryPanel .panelHead { flex-wrap: wrap; }
   .itineraryPanel .panelHead h2 { white-space: nowrap; }
@@ -905,9 +907,9 @@ details.alternative .candidateRow button { width: auto; }
 // stretching column, so the name takes the spare width and the gap between them closes. Header labels drop to 11px
 // so "DUST" and "Protect" fit their cells.
 @media (min-width: 1101px) {
-  .rosterColumns, .rosterRow[data-dense-roster] { grid-template-columns: minmax(0, 1fr) 112px 36px 24px; }
+  .rosterColumns, .rosterRow[data-dense-roster] { grid-template-columns: minmax(0, 1fr) 112px 34px 34px 24px; }
   .rosterColumns { font-size: 0.6875rem; letter-spacing: 0; }
-  .rosterColumns > span:nth-last-child(-n + 2) { text-align: center; }
+  .rosterColumns > span:nth-last-child(-n + 3) { text-align: center; }
   .rosterColumns > div, .rosterRow[data-dense-roster] .contributionMetrics { grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.3fr); }
 }
 // Players / Bench days sits in the roster header as the same pill as Starts / Points (TJ 2026-12-06), and every panel
