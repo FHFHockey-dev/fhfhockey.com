@@ -121,9 +121,9 @@ describe("\"Current week\" on a page left open past its week, with an edit that 
     expect(now).toMatchObject({ realized: {}, opponent: null, lockedAssignments: [], intent: { steps: [] }, rules: { goalieMinimum: { required: 4, credited: null } } }); expect(now.realized).toEqual({}); expect(now.roster).toEqual(old.roster);
     expect(old).toMatchObject({ realized: { GOALS: 9 }, opponent: { realized: { GOALS: 7 } }, rules: { goalieMinimum: { required: 4, credited: 2 } }, lockedAssignments: [{ playerId: "1" }] }); expect(old.intent.steps).toHaveLength(1);
   });
-  it("changed: an earlier \"were cleared\" line doesn't stand beside the warning, and nothing says to reload", async () => {
-    writeWorkspace(localStorage, plan("manual", { startDate: "2026-12-07", endDate: "2026-12-13" }), [], "owner"); await open("2026-12-20T17:00:00Z"); await access(); expect(shown()).toEqual(last); expect(screen.queryByText(/were cleared/)).not.toBeNull();
-    fail("full"); await flip(0); await later(); await press(); expect(shown()).toEqual(last); expect(warned("Dec 14–20")).not.toBeNull(); expect(screen.queryByText(/were cleared/)).toBeNull(); expect(screen.queryByText(/then reload/)).toBeNull();
+  it("changed: an earlier line about last week doesn't stand beside the warning, and nothing says to reload", async () => {
+    writeWorkspace(localStorage, plan("manual", { startDate: "2026-12-07", endDate: "2026-12-13" }), [], "owner"); await open("2026-12-20T17:00:00Z"); await access(); expect(shown()).toEqual(last); expect(screen.queryByText(/stay with that week/)).not.toBeNull();
+    fail("full"); await flip(0); await later(); await press(); expect(shown()).toEqual(last); expect(warned("Dec 14–20")).not.toBeNull(); expect(screen.queryByText(/stay with that week|were cleared/)).toBeNull(); expect(screen.queryByText(/then reload/)).toBeNull();
   });
   it("changed: a manual matchup's turn that can't be remembered changes nothing", async () => {
     const { before, edited } = await unsaved("manual", false, item => { item.realized = { GOALS: 9 }; }); fail({ partial: "marker" }); await press();

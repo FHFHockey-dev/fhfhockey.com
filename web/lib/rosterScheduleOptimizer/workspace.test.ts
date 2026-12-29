@@ -360,7 +360,39 @@ describe("current league planning range", () => {
     expect(moved.realized).toEqual({});
     expect(moved.opponent).toBeNull();
     // TJ #181: the manager hears once what was left behind.
-    expect(clearedWeekNotice(saved, moved)).toBe("Planned moves, lineup locks and Adds left for Dec 7–13 were cleared; adds reset Monday.");
+    expect(clearedWeekNotice(saved, moved)).toBe("Planned moves, lineup locks and Adds left for Dec 7–13 stay with that week; adds reset Monday.");
+  });
+  describe("the add reset in that line follows the league's own add limits (TJ, December 28, 2026)", () => {
+    const week = { startDate: "2026-12-14", endDate: "2026-12-20" }, next = { startDate: "2026-12-21", endDate: "2026-12-27" };
+    const left = (start: string | null, end = "", change: (saved: PlanningWorkspace) => void = () => undefined, dates = week) => {
+      const saved = defaultWorkspace(new Date("2026-12-16T17:00:00Z")); saved.context = { ...saved.context, ...dates, timeZone: "America/New_York" };
+      saved.intent = { ...saved.intent, steps: [{ id: "old", type: "add", playerId: "9", at: "2026-12-16T17:00:00.000Z", effectiveAt: "2026-12-16T17:00:00.000Z", conditional: false, dependsOn: [] }] };
+      if (start) saved.rules = { ...saved.rules, periods: [{ id: "yahoo-week-11", start, end, remaining: 2, source: "provider" }] };
+      change(saved); return saved;
+    };
+    const line = (saved: PlanningWorkspace, stays = true, to = next) => clearedWeekNotice(saved, moveToPlanningRange(saved, to, to.startDate), stays);
+    it.each([
+      ["weekly, Monday", "2026-12-14T08:00:00.000Z", "2026-12-21T08:00:00.000Z", "; adds reset Monday."],
+      ["weekly, stored at the league's midnight", "2026-12-14T05:00:00.000Z", "2026-12-21T05:00:00.000Z", "; adds reset Monday."],
+      ["weekly, Thursday", "2026-12-17T08:00:00.000Z", "2026-12-24T08:00:00.000Z", "; adds reset Thursday."],
+      ["two weeks", "2026-12-14T08:00:00.000Z", "2026-12-28T08:00:00.000Z", "; adds reset Monday, Dec 28."],
+      ["a month", "2026-12-01T08:00:00.000Z", "2027-01-01T08:00:00.000Z", "; adds reset Friday, Jan 1."],
+      ["a limit that ended inside the week", "2026-12-14T08:00:00.000Z", "2026-12-17T08:00:00.000Z", "."],
+      ["no limit known", null, "", "."],
+    ])("%s", (_, start, end, ending) => { expect(line(left(start, end))).toBe(`Planned moves for Dec 14–20 stay with that week${ending}`); });
+    it("says nothing about a reset where the league has no add limit or its source is unknown", () => {
+      const span = ["2026-12-14T08:00:00.000Z", "2026-12-21T08:00:00.000Z"] as const;
+      expect(line(left(...span, saved => { saved.rules.periods[0].unlimited = true; }))).toBe("Planned moves for Dec 14–20 stay with that week.");
+      expect(line(left(...span, saved => { saved.rules.periods[0].source = "unknown"; }))).toBe("Planned moves for Dec 14–20 stay with that week.");
+    });
+    it("uses the weekly reset the manager confirmed where no limit is stored", () => {
+      expect(line(left(null, "", saved => { saved.managerRuleOverrides = { confirmedRuleNotes: ["rso-input:weekly-reset:America/New_York"] }; }))).toBe("Planned moves for Dec 14–20 stay with that week; adds reset Monday.");
+    });
+    it("names a two-week matchup whole once it is over, with its own reset", () => {
+      const saved = left(null, "", plan => { plan.realized = { GOALS: 9 }; plan.rules.periods = [{ id: "Matchup", start: "2026-12-14T08:00:00.000Z", end: "2026-12-28T08:00:00.000Z", remaining: 1, source: "manager" }]; }, { startDate: "2026-12-14", endDate: "2026-12-27" });
+      expect(line(saved, true, { startDate: "2026-12-28", endDate: "2027-01-03" })).toBe("Planned moves and Adds left for Dec 14–27 stay with that matchup; adds reset Monday, Dec 28.");
+    });
+    it("doesn't say they stay where that isn't proven", () => { expect(line(left(null), false)).toBe("Planned moves for Dec 14–20 were cleared."); });
   });
   it("keeps context.asOf, which is evidence time, across a week move and a restored draft; a manual edit stamps it", () => {
     const saved: PlanningWorkspace = { ...defaultWorkspace(new Date("2026-09-26T00:00:00Z")), context: { ...defaultWorkspace().context,
@@ -382,10 +414,10 @@ describe("current league planning range", () => {
     expect(clearedWeekNotice(saved, moveToPlanningRange(saved, range, "2026-12-14"))).toBeNull();
     saved.intent = { ...saved.intent, steps: [{ id: "old", type: "add", playerId: "9", at: "2026-12-02T12:00:00.000Z",
       effectiveAt: "2026-12-02T12:00:00.000Z", conditional: false, dependsOn: [] }] };
-    expect(clearedWeekNotice(saved, moveToPlanningRange(saved, range, "2026-12-14"))).toBe("Planned moves for Nov 30–Dec 6 were cleared; adds reset Monday.");
+    expect(clearedWeekNotice(saved, moveToPlanningRange(saved, range, "2026-12-14"))).toBe("Planned moves for Nov 30–Dec 6 stay with that week.");
     const addsOnly = { ...saved, intent: { ...saved.intent, steps: [] }, managerRuleOverrides: { periods: [{ id: "Period 1",
       start: "2026-11-30T00:00:00.000Z", end: "2026-12-07T00:00:00.000Z", remaining: 2, source: "manager" as const }] } };
-    expect(clearedWeekNotice(addsOnly, moveToPlanningRange(addsOnly, range, "2026-12-14"))).toBe("Adds left for Nov 30–Dec 6 was cleared; adds reset Monday.");
+    expect(clearedWeekNotice(addsOnly, moveToPlanningRange(addsOnly, range, "2026-12-14"))).toBe("Adds left for Nov 30–Dec 6 stays with that week; adds reset Monday.");
     // Provider-reported periods are Yahoo's, not the manager's: leaving them behind is not news.
     const provider = { ...saved, intent: { ...saved.intent, steps: [] }, rules: { ...saved.rules, periods: [{ id: "yahoo-week-9",
       start: "2026-11-30T00:00:00.000Z", end: "2026-12-07T00:00:00.000Z", remaining: 2, source: "provider" as const }] } };

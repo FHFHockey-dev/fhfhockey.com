@@ -301,9 +301,25 @@ export function datesText({ startDate, endDate }: Pick<PlanningContext, "startDa
     : `${month(startDate)} ${day(startDate).getUTCDate()}–${month(endDate)} ${day(endDate).getUTCDate()}`;
 }
 
+/** When this league's adds reset after the plan's last day, from the add limit that covers it: a weekday for a weekly limit, with
+ * the date for a longer one (a two-week matchup, a month). Null when the league has no limit or RSO doesn't know it. */
+export function addsReset({ context, rules, managerRuleOverrides }: PlanningWorkspace): string | null {
+  const last = Date.parse(planningDayEnd(context.endDate)) - 1;
+  const limit = [...rules.periods, ...managerRuleOverrides?.periods ?? []].filter(period => period.source !== "unknown").map(period => {
+    const end = alignReset(period.end, context.timeZone), start = Date.parse(alignReset(period.start, context.timeZone));
+    return { end, start, length: Date.parse(end) - start, unlimited: period.unlimited };
+  }).filter(period => period.start <= last && last < Date.parse(period.end)).sort((a, b) => a.length - b.length)[0];
+  if (!limit) return managerRuleOverrides?.confirmedRuleNotes?.some(note => note.startsWith("rso-input:weekly-reset:")) ? "Monday" : null;
+  if (limit.unlimited) return null;
+  const day = new Date(`${planningDay(limit.end)}T12:00:00Z`), text = (options: Intl.DateTimeFormatOptions) => day.toLocaleDateString("en-US", { ...options, timeZone: "UTC" });
+  // An hour more or less where the clocks change inside the week.
+  return limit.length <= 7.1 * 86_400_000 ? text({ weekday: "long" }) : `${text({ weekday: "long" })}, ${text({ month: "short", day: "numeric" })}`;
+}
+
 /** TJ #181 (2026-12-18): one line saying what opening on the current week left behind, or null when nothing was.
- * Counts selected moves, lineup locks and the manager's own Adds left entries; provider-reported periods are not his. */
-export function clearedWeekNotice(before: PlanningWorkspace, after: PlanningWorkspace): string | null {
+ * Counts selected moves, lineup locks and the manager's own Adds left entries; provider-reported periods are not his.
+ * `stays`: that plan is proven stored under its own dates, so nothing was lost (TJ, December 28, 2026). */
+export function clearedWeekNotice(before: PlanningWorkspace, after: PlanningWorkspace, stays = true): string | null {
   const managerPeriods = (workspace: PlanningWorkspace) => workspace.rules.periods.filter(period => period.source === "manager").length
     + (workspace.managerRuleOverrides?.periods?.length ?? 0);
   const cleared = [
@@ -317,9 +333,9 @@ export function clearedWeekNotice(before: PlanningWorkspace, after: PlanningWork
   if (!(matchup && matchup.startDate < after.context.startDate) && after.context.startDate <= before.context.startDate && before.context.endDate <= after.context.endDate)
     return "Planned moves from last week were cleared. This matchup's score, opponent and locks were kept.";
   const list = cleared.length === 1 ? cleared[0] : `${cleared.slice(0, -1).join(", ")} and ${cleared.at(-1)}`;
-  const range = datesText(before.context);
-  const plural = cleared.length > 1 || cleared[0] !== "Adds left";
-  return `${list[0].toUpperCase()}${list.slice(1)} for ${range} ${plural ? "were" : "was"} cleared; adds reset Monday.`;
+  const plural = cleared.length > 1 || cleared[0] !== "Adds left", reset = addsReset(before);
+  const where = `with that ${datesBetween(before.context.startDate, before.context.endDate).length > 7 ? "matchup" : "week"}`;
+  return `${list[0].toUpperCase()}${list.slice(1)} for ${datesText(before.context)} ${stays ? `${plural ? "stay" : "stays"} ${where}` : plural ? "were cleared" : "was cleared"}${reset ? `; adds reset ${reset}` : ""}.`;
 }
 
 export function currentProviderPeriod(snapshot: PlanningSnapshot | null, context: PlanningContext, now: Date) {

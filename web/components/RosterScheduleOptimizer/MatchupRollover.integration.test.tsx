@@ -51,7 +51,7 @@ describe("a manual two-week matchup through the second Monday (TJ #333)", () => 
       open(instant); await settle();
       expect(stored(), instant).toMatchObject({ context: { startDate: "2026-12-14", endDate: "2026-12-27", leagueId: "league", teamId: "team" }, realized: saved.realized, opponent: saved.opponent,
         lockedAssignments: saved.lockedAssignments, rules: { periods: [{ id: "matchup", remaining: 2 }] } });
-      expect(screen.queryByText(/were cleared|was cleared/)).toBeNull();
+      expect(screen.queryByText(/(were|was) cleared|stays? with that/)).toBeNull();
       if (instant !== "2026-12-21T07:59:59Z") await waitFor(() => expect(activeGames()).toMatch(/^1\b/));
       cleanup();
     }
@@ -204,7 +204,7 @@ describe("a matchup that ends midweek (R06)", () => {
     open("2026-12-29T17:00:00Z"); await settle(); expect(stored()).toEqual(week);
     fireEvent.change(screen.getAllByLabelText("From")[0], { target: { value: "2026-12-14" } }); await settle(); fireEvent.change(screen.getAllByLabelText("Through")[0], { target: { value: "2026-12-20" } }); await settle();
     await current(); expect(stored()).toEqual(week); expect(own(old)).toEqual(old); expect((screen.getAllByLabelText("From")[0] as HTMLInputElement).value).toBe("2026-12-28");
-    expect(screen.queryByText(/(were|was) cleared/)).toBeNull();
+    expect(screen.queryByText(/(were|was) cleared|stays? with that/)).toBeNull();
   });
   it("unchanged: \"Current week\" keeps the score of a week narrowed or widened by hand", async () => {
     for (const dates of [{ startDate: "2026-12-23", endDate: "2026-12-27" }, { startDate: "2026-12-21", endDate: "2026-12-22" }, { startDate: "2026-12-21", endDate: "2026-12-28" }]) {

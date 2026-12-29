@@ -4842,8 +4842,8 @@ describe("current-week date controls", () => {
     const saved = JSON.parse(window.localStorage.getItem(activeKey())!);
     expect(saved.context.asOf).toBe("2026-10-18T20:00:00.000Z");
     expect(saved.intent.steps.map((step: PlanStep) => step.id)).toEqual(sameWeek ? ["sunday"] : []);
-    if (sameWeek) { expect(screen.queryByText(/This week is over/)).toBeNull(); expect(screen.queryByText(/were cleared; adds reset Monday/)).toBeNull(); }
-    else expect(await screen.findByText(/^Planned moves for Oct 12–18 were cleared; adds reset Monday\./)).toBeTruthy();
+    if (sameWeek) { expect(screen.queryByText(/This week is over/)).toBeNull(); expect(screen.queryByText(/stay with that week|were cleared/)).toBeNull(); }
+    else expect(await screen.findByText(/^Planned moves for Oct 12–18 stay with that week\./)).toBeTruthy();
   });
   it("opens a wider saved range on the current week and preserves manager intent (TJ #171)", async () => {
     setup(true);
@@ -4871,9 +4871,9 @@ describe("current-week date controls", () => {
     expect(JSON.parse(window.localStorage.getItem(activeKey())!).intent.protectedPlayerIds).toEqual([player.id]);
     expect(JSON.parse(window.localStorage.getItem(activeKey())!).intent.steps).toEqual([]);
     // TJ #181: one line says what was left behind, until dismissed.
-    const cleared = await screen.findByText(/^Planned moves for Oct 5–11 were cleared; adds reset Monday\./);
+    const cleared = await screen.findByText(/^Planned moves for Oct 5–11 stay with that week\./);
     fireEvent.click(within(cleared).getByRole("button", { name: "Dismiss" }));
-    expect(screen.queryByText(/were cleared; adds reset Monday/)).toBeNull();
+    expect(screen.queryByText(/stay with that week|were cleared/)).toBeNull();
     // A past week the manager picks in this session stays put.
     fireEvent.change(input("From"), { target: { value: "2026-10-05" } });
     fireEvent.change(input("Through"), { target: { value: "2026-10-11" } });
@@ -4882,7 +4882,7 @@ describe("current-week date controls", () => {
     expect(input("From").value).toBe("2026-10-05"); expect(JSON.parse(window.localStorage.getItem(activeKey())!).context.endDate).not.toBe("2026-10-11");
   });
   it.each([
-    ["a future saved week", "2026-10-19", "2026-10-25", [], "Planned moves for Oct 19–25 were cleared; adds reset Monday."],
+    ["a future saved week", "2026-10-19", "2026-10-25", [], "Planned moves for Oct 19–25 stay with that week."],
     ["the current saved week", "2026-10-12", "2026-10-18", ["now"], null],
   ] as const)("opens %s on the current week, keeping only the current week's moves", async (_label, startDate, endDate, kept, notice) => {
     vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-19T02:00:00Z"));
@@ -4901,7 +4901,7 @@ describe("current-week date controls", () => {
     expect(saved.intent.protectedPlayerIds).toEqual([player.id]);
     expect(saved.intent.steps.map((step: PlanStep) => step.id)).toEqual(kept);
     if (notice) expect(await screen.findByText(notice, { exact: false })).toBeTruthy();
-    else expect(screen.queryByText(/were cleared; adds reset Monday/)).toBeNull();
+    else expect(screen.queryByText(/stay with that week|were cleared/)).toBeNull();
   });
   it("says a past week picked by hand is over instead of loading, ranking or optimizing it, and goes back to the current week", async () => {
     // The league zone is the fixture's, never the machine's: this must read the same under TZ=UTC and New York.

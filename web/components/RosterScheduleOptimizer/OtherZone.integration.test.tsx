@@ -34,6 +34,7 @@ const weeks = () => Object.fromEntries(Object.keys(localStorage).filter(key => k
 const unchanged = (before: Record<string, string>) => { const after = weeks(); for (const [key, value] of Object.entries(before)) expect(after[key], key).toBe(value); };
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 130)); });
 /** `zone`: what Yahoo answers with; null while Yahoo is silent. */
+let account: (dates: Dates) => unknown = () => null;
 async function open(instant: string, zone: string | null) {
   vi.setSystemTime(new Date(instant)); const at = () => new Date().toISOString();
   const data = (seasonId: number) => ({ players, games: [], matchupWeeks, forecasts: [], baselineSources: [], participationSources: [], evidence: { schedule: { source: "synthetic", asOf: at(), seasonId: 20262027, completeness: "complete", limitations: [] } },
@@ -49,6 +50,7 @@ async function open(instant: string, zone: string | null) {
         lockedAssignments: [], realized: {}, opponent: null, evidence: { roster: { source: "synthetic", asOf: at(), seasonId: 20262027, completeness: "complete", limitations: [] } } } });
     }
     if (url.includes("/data?")) return json({ success: true, data: data(20262027), read: { nonce: (init?.headers as Record<string, string>)?.["X-RSO-Read-Nonce"], evaluatedAt: at() } });
+    if (url.includes("/workspace?")) { const query = new URL(url, "http://localhost").searchParams; return json({ data: account({ startDate: query.get("startDate")!, endDate: query.get("endDate")! }) }); }
     return json({ data: null });
   }));
   render(<RosterScheduleOptimizer />); await settle(); await settle();
@@ -66,7 +68,7 @@ const later = async () => { fireEvent.change(screen.getAllByLabelText("Action (l
 const ZONE_LINE = /This plan was saved under Eastern time/;
 
 beforeEach(() => { auth.user = { id: "owner" }; vi.useFakeTimers({ toFake: ["Date"] }); vi.stubGlobal("Worker", undefined); Object.defineProperty(window, "innerWidth", { value: 1440, configurable: true }); });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); sessionStorage.clear(); window.history.replaceState(null, "", "/"); vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); account = () => null; vi.restoreAllMocks(); localStorage.clear(); sessionStorage.clear(); window.history.replaceState(null, "", "/"); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("a plan stored before the league's time zone was known (R-TZ)", () => {
   it("is shown after ‹ when the zone is learned after the week turned: same instant, in league time, and nothing is stored by looking", async () => {
@@ -149,5 +151,42 @@ describe("a plan stored before the league's time zone was known (R-TZ)", () => {
     for (const provider of ["fantrax", "manual"] as const) {
       localStorage.clear(); sessionStorage.clear(); lastOpened(plan(NOW, false, LEAGUE, provider)); put(plan(LAST, true, DEVICE, provider)); const before = weeks(); await again(MONDAY, null); await step("Previous matchup week"); expect(adds(), provider).toBe(1); unchanged(before);
     }
+  });
+});
+
+describe("what the page says about a week without moves (TJ, December 28, 2026)", () => {
+  const NONE = "No plan was saved in this browser for these dates.", UNCHOSEN = "No moves were chosen for these dates. Suggested moves aren't saved until you choose one.", says = (text: string) => document.body.textContent!.includes(text);
+  const lastWeek = async (provider: Provider = "yahoo") => { await open(MONDAY, provider === "yahoo" ? LEAGUE : null); await step("Previous matchup week"); expect(from()).toBe(LAST.startDate); };
+  it("no plan in this browser: says so, and nothing about choosing", async () => {
+    for (const provider of ["yahoo", "fantrax", "manual"] as const) { cleanup(); localStorage.clear(); lastOpened(plan(NOW, true, LEAGUE, provider)); await lastWeek(provider); expect(says(NONE), provider).toBe(true); expect(says(UNCHOSEN), provider).toBe(false); }
+  });
+  it("a stored plan without chosen moves: says that, never that none was saved", async () => {
+    lastOpened(plan(NOW, false, LEAGUE)); put(plan(LAST, false, LEAGUE)); await lastWeek(); expect(adds()).toBe(0); expect(says(UNCHOSEN)).toBe(true); expect(says(NONE)).toBe(false);
+  });
+  it("a stored plan with a move, also under the old zone: neither", async () => {
+    for (const zone of [LEAGUE, DEVICE]) { cleanup(); localStorage.clear(); lastOpened(plan(NOW, false, LEAGUE)); put(plan(LAST, true, zone)); await lastWeek(); expect(adds()).toBe(1); expect(says(NONE) || says(UNCHOSEN), zone).toBe(false); }
+  });
+  it("a plan with a move waits behind the question: doesn't say none was chosen", async () => {
+    lastOpened(plan(NOW, false, LEAGUE)); put(plan(LAST, false, LEAGUE)); put(plan(LAST, true)); await lastWeek(); expect(question()).not.toBeNull(); expect(says(UNCHOSEN) || says(NONE)).toBe(false);
+    await pick("Keep this one"); expect(says(UNCHOSEN)).toBe(true);
+  });
+  it("the account's plan gets its own sentence beside either one", async () => {
+    account = dates => dates.startDate === LAST.startDate ? { workspace: plan(LAST, true, LEAGUE), snapshot: null, version: 1, updatedAt: "2026-12-17T17:00:00.000Z", capturedAt: "2026-12-17T17:00:00.000Z" } : null;
+    lastOpened(plan(NOW, false, LEAGUE)); await lastWeek(); expect(says(NONE)).toBe(true); expect(says("Your account has a plan for these dates, saved Thu, Dec 17, with 1 chosen move.")).toBe(true); const before = weeks();
+    await step("Next matchup week"); expect(says("Your account has a plan")).toBe(false); put(plan(LAST, false, LEAGUE)); await step("Previous matchup week"); expect(says(UNCHOSEN)).toBe(true); expect(says("Your account has a plan for these dates")).toBe(true); unchanged(before);
+  });
+  it("storage that can't be read, or a damaged record: says neither", async () => {
+    lastOpened(plan(NOW, false, LEAGUE)); localStorage.setItem(keyOf(plan(LAST, false, LEAGUE)), "{ damaged"); await lastWeek(); expect(says(NONE) || says(UNCHOSEN)).toBe(false);
+    cleanup(); localStorage.clear(); lastOpened(plan(NOW, false, LEAGUE)); await open(MONDAY, LEAGUE); const refuse = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new DOMException("denied", "SecurityError"); });
+    await step("Previous matchup week"); expect(says(NONE) || says(UNCHOSEN)).toBe(false); refuse.mockRestore();
+  });
+  it("a running or coming week: only what is true there", async () => {
+    lastOpened(plan(NOW, false, LEAGUE)); await open(MONDAY, LEAGUE); expect(says("No moves chosen yet. Suggested moves aren't saved until you choose one.")).toBe(true); expect(says(NONE) || says(UNCHOSEN)).toBe(false);
+    await step("Next matchup week"); expect(says(NONE)).toBe(false);
+  });
+  it("after the week turned: what stays with last week, its real dates, and only what the league's rules say about adds", async () => {
+    lastOpened(plan(LAST, true)); await open(MONDAY, null); expect(says("Planned moves for Dec 14–20 stay with that week.")).toBe(true); expect(says("were cleared")).toBe(false); expect(says("adds reset")).toBe(false);
+    cleanup(); localStorage.clear(); const limited = plan(LAST, true); limited.rules.periods = [{ id: "yahoo-week-11", start: "2026-12-14T08:00:00.000Z", end: "2026-12-21T08:00:00.000Z", remaining: 2, source: "provider" }]; lastOpened(limited);
+    await open(MONDAY, null); expect(says("Planned moves for Dec 14–20 stay with that week; adds reset Monday.")).toBe(true);
   });
 });

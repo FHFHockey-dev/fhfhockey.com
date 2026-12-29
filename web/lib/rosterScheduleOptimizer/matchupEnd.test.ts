@@ -39,14 +39,14 @@ describe("a matchup that ended midweek (R06): changed", () => {
     const saved = matchup(startDate, endDate), now = open(saved, day);
     expect(now).toMatchObject({ context: { startDate: monday, endDate: sunday }, realized: {}, opponent: null, lockedAssignments: [],
       rules: { periods: [], waivers: { mode: "budget", remainingBudget: null }, goalieMinimum: { required: 4, credited: null, periodStart: null, periodEnd: null } }, intent: { protectedPlayerIds: ["7"] } });
-    expect(clearedWeekNotice(saved, now)).toMatch(/lineup locks and Adds left .* were cleared/i);
+    expect(clearedWeekNotice(saved, now)).toMatch(/^Lineup locks and Adds left for \S+ \d+–\S*( ?\d+)? stay with that matchup; adds reset \w+day, \w{3} \d+\.$/);
   });
   it("clears it too when the page showed only part of its dates", () => {
     expect(open(matchup(undefined, undefined, saved => { saved.context.endDate = "2026-12-20"; }), "2026-12-23")).toMatchObject({ context: { startDate: "2026-12-21" }, realized: {}, opponent: null, rules: { periods: [] } });
   });
-  it("says what was cleared, never that it was kept, when the page showed only its last days", () => {
+  it("names what stays behind, never the score as kept, when the page showed only its last days", () => {
     const saved = matchup(undefined, undefined, item => { item.context.startDate = "2026-12-21"; item.intent.steps = [add("tue", "2026-12-22")]; }), now = open(saved, "2026-12-23");
-    expect(now).toMatchObject({ context: { startDate: "2026-12-21", endDate: "2026-12-27" }, realized: {} }); expect(clearedWeekNotice(saved, now)).toBe("Planned moves, lineup locks and Adds left for Dec 21–22 were cleared; adds reset Monday.");
+    expect(now).toMatchObject({ context: { startDate: "2026-12-21", endDate: "2026-12-27" }, realized: {} }); expect(clearedWeekNotice(saved, now)).toBe("Planned moves, lineup locks and Adds left for Dec 21–22 stay with that week; adds reset Wednesday, Dec 23.");
   });
   it("needs the copy under the matchup's own dates, not only the last plan opened", () => {
     const old = matchup(), only = store(), key = contextStorageKey(old.context); only.setItem(workspaceStorageKey(), JSON.stringify(old)); expect(readWorkspace(only, old.context)).toEqual(old);
