@@ -523,7 +523,11 @@ function saysRemainsOut(text: string): boolean {
   const match = REMAINS_OUT.exec(text);
   if (!match || /\b(?:was|were|no longer|not)\b/i.test(text.slice(0, match.index))) return false;
   const suffix = text.slice(match.index + match[0].length).trimStart();
-  return ABSENCE_SUFFIX.test(suffix) || OUT_FOR_GAME.test(suffix) || OUT_FOR_DURATION.test(suffix);
+  if (ABSENCE_SUFFIX.test(suffix)) return true;
+  const period = OUT_FOR_GAME.exec(suffix) ?? OUT_FOR_DURATION.exec(suffix);
+  if (!period) return false;
+  // A word boundary after "game" also matches "game-day skate" and "game day skate".
+  return !/\bgames?$/i.test(period[0]) || /^\s*(?:[.!]|$)/.test(suffix.slice(period[0].length));
 }
 
 /**

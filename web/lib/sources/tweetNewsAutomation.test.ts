@@ -81,12 +81,20 @@ describe("skaters still out for an activity", () => {
   it.each<[string, string]>([
     ["Gabriel Vilardi", "Vilardi is still out for a few more shots after practice."],
     ["Viggo Björck", "Björck is still out for extra reps on the ice."],
-  ])("keeps %s in draft without an injury label for on-ice activity", (name, text) => {
+    ["Gabriel Vilardi", "Vilardi is still out for the game-day skate, taking shots after the rest of the team left."],
+    ["Viggo Björck", "Björck is still out for the game day skate taking extra reps on the ice."],
+    ["Gabriel Vilardi", "Vilardi remains out for a game-day skate."],
+  ])("keeps %s in draft without an injury label for on-ice activity: %s", (name, text) => {
     expect(candidate(name, text)).toMatchObject({ cardStatus: "draft", reviewAssignments: [] });
   });
 
-  it("still publishes a confirmed absence for tonight's game", () => {
-    expect(candidate("Viggo Björck", "Björck is still out for tonight's game.")).toMatchObject({
+  it.each<[string, string]>([
+    ["Gabriel Vilardi", "Vilardi is still out for the game."],
+    ["Viggo Björck", "Björck is still out for the next game."],
+    ["Viggo Björck", "Björck is still out for tonight's game."],
+    ["Gabriel Vilardi", "Vilardi remains out for a game."],
+  ])("publishes the confirmed absence of %s: %s", (name, text) => {
+    expect(candidate(name, text)).toMatchObject({
       cardStatus: "published", category: "INJURY", subcategory: "OUT",
       reviewAssignments: [{ ruleId: "injury-remains-out", playerIds: [101] }],
     });
