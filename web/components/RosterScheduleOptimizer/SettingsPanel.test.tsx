@@ -45,6 +45,9 @@ describe("closing", () => {
   it("stays open for the click a list makes when something is chosen in it, and for a click made by the keyboard", () => {
     const { panel } = start(); box(panel); fireEvent.click(panel, { clientX: 0, clientY: 0, detail: 0 }); fireEvent.click(panel, { clientX: 200, clientY: 300, detail: 1 }); expect(screen.getByRole("dialog")).toBe(panel);
   });
+  it("gives the focus back without moving the page: the week stands where it was", () => {
+    const { button, panel } = start(), focus = vi.spyOn(button, "focus"); fireEvent.click(within(panel).getByRole("button", { name: "Close settings" })); expect(focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
+  });
   it("when the browser closes it by itself the page knows, and the button opens it again", () => {
     const { button, panel } = start() as { button: HTMLElement; panel: HTMLDialogElement }; panel.close(); fireEvent(panel, new Event("close")); expect(document.activeElement).toBe(button);
     fireEvent.click(button); expect(screen.getByRole("dialog")).toBe(panel);
@@ -54,6 +57,24 @@ describe("closing", () => {
   });
   it("one press beside doesn't count twice", () => {
     const { button, panel } = start(); box(panel); fireEvent.pointerDown(panel, { clientX: 200, clientY: 300 }); act(() => button.click()); fireEvent.click(panel, { clientX: 1000, clientY: 300, detail: 1 }); expect(screen.getByRole("dialog")).toBe(panel);
+  });
+});
+
+describe("the week beside it can still be scrolled", () => {
+  /** A list of 400 px in a box of 100 px, inside another such box; it goes on under the panel. jsdom lays nothing out. */
+  const setup = (page = 0) => {
+    const { panel } = start(); box(panel); const area = { left: 100, right: 1300, top: 0, bottom: 600, width: 1200, height: 600, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    const make = (parent: Element, overflowY: string) => { const node = parent.appendChild(document.createElement("div")); node.style.overflowY = overflowY; node.getBoundingClientRect = () => area; Object.defineProperties(node, { scrollHeight: { value: 400 }, clientHeight: { value: 100 } }); return node; };
+    const outer = make(document.body, "auto"), inner = make(outer, "auto"), cut = make(inner, "hidden"); Object.defineProperty(document, "scrollingElement", { configurable: true, value: { scrollTop: 0, scrollHeight: 600 + page, clientHeight: 600 } });
+    return { panel, outer, inner, cut, wheel: (deltaY: number, clientX = 300, more = {}) => fireEvent.wheel(panel, { clientX, clientY: 300, deltaY, ...more }), done: () => { outer.remove(); Reflect.deleteProperty(document, "scrollingElement"); } };
+  };
+  it("scrolls the innermost list under the pointer, and the next one once that is at its end", () => {
+    const { inner, outer, cut, wheel, done } = setup(); wheel(120); expect([inner.scrollTop, outer.scrollTop, cut.scrollTop]).toEqual([120, 0, 0]); wheel(2, 300, { deltaMode: 1 }); expect(inner.scrollTop).toBe(152);
+    inner.scrollTop = 300; wheel(50); expect([inner.scrollTop, outer.scrollTop]).toEqual([300, 50]); wheel(-40); expect([inner.scrollTop, outer.scrollTop]).toEqual([260, 50]); done();
+  });
+  it("leaves the wheel alone over the panel, beside the list, and while the page itself can scroll", () => {
+    const { inner, outer, wheel, done } = setup(); wheel(120, 1000); wheel(120, 50); expect([inner.scrollTop, outer.scrollTop]).toEqual([0, 0]); done(); cleanup();
+    const long = setup(500); long.wheel(120); expect(long.inner.scrollTop).toBe(0); long.wheel(-10); expect(long.inner.scrollTop).toBe(0); long.done();
   });
 });
 

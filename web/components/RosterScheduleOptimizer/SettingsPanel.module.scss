@@ -1,9 +1,10 @@
 @use "styles/vars" as v;
 @use "scale" as s;
 
-// The settings over the page: at the right on a computer, the whole window on a phone. 16 px throughout.
-.panel { position: fixed; inset: 0 0 0 auto; width: min(480px, 100vw); max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; overflow-y: auto; overscroll-behavior: contain; border: 0; border-left: v.$border-control; background: v.$surface-1; color: s.$ink; font-size: s.$text-lg; line-height: 1.4; box-shadow: -12px 0 30px rgba(v.$color-neutral-950, 0.67); }
-// The week beside it stays in view, not dimmed (TJ's choice of layout A). Browsers dim a little by themselves.
+// The settings over the page: at the right from 768 px up, the whole window on a phone. 16 px throughout.
+.panel { position: fixed; inset: 0 0 0 auto; width: min(480px, 100vw); max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; overflow-y: auto; overscroll-behavior: contain; border: 0; border-left: v.$border-control; background: v.$surface-1; color: s.$ink; font-size: s.$text-lg; line-height: 1.4; }
+// The week beside it stays in view, not dimmed (TJ, Dec 28, 2026), and without a shadow, which would lie over a day's
+// numbers. Browsers dim a little by themselves.
 .panel::backdrop { background: none; }
 .panel [hidden] { display: none; }
 // It stays in reach however far the list is scrolled, also above a phone's keyboard.
@@ -12,15 +13,21 @@
 .title h2 { margin: 0; font-size: s.$text-xl; }
 .title button { @include s.house-button; min-height: 40px; padding: v.$space-xs 14px; border-radius: s.$radius-small; font: inherit; font-weight: s.$weight-bold; cursor: pointer; }
 .head input { width: 100%; min-height: 40px; padding: v.$space-xs 10px; border: v.$border-control; border-radius: s.$radius-small; background: v.$color-neutral-950; color: s.$ink; font: inherit; }
+.head input::placeholder { color: s.$ink-muted; opacity: 1; }
 .group h3 { margin: 0; padding: 12px 12px v.$space-xs; color: s.$ink-strong; font-size: s.$text-lg; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 40px; padding: v.$space-xs 12px; border: 0; border-top: v.$border-subtle; background: none; color: s.$ink; font: inherit; text-align: left; cursor: pointer; }
 .row:hover { background: v.$button-tint; }
 .row[aria-expanded="true"] { background: v.$primary-color-opaque; color: v.$color-white; font-weight: s.$weight-bold; }
-.value { min-width: 0; overflow: hidden; color: s.$ink-muted; font-weight: s.$weight-regular; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.row > span:first-child { flex: 0 0 auto; max-width: 60%; }
+// A long value wraps; nothing is cut off.
+.value { min-width: 0; color: s.$ink-muted; font-weight: s.$weight-regular; text-align: right; overflow-wrap: anywhere; }
 .row[aria-expanded="true"] .value { color: v.$color-white; }
 .value[data-ask] { flex-shrink: 0; color: s.$warn; }
 .body { padding: 10px 12px 14px; background: v.$color-neutral-950; }
+// Also keeps a phone from zooming in on a field.
+.body input, .body select, .body textarea, .body button { font: inherit; }
 .none { margin: 0; padding: 12px; }
 .panel button:focus-visible, .panel input:focus-visible { @include s.focus-ring(-2px); }
 
-@media (max-width: 1100px) { .panel { width: 100vw; border-left: 0; box-shadow: none; } .row, .title button, .head input { min-height: 44px; } }
+@media (max-width: 1100px) { .row, .title button, .head input { min-height: 44px; } }
+@media (max-width: 767px) { .panel { width: 100vw; border-left: 0; } }

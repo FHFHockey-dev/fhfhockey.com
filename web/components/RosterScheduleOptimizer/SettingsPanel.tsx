@@ -13,7 +13,8 @@ type Props = { open: boolean; onClose: () => void;
   /** The setting unfolded now. */ shown: string | null; onShow: (id: string | null) => void;
   /** What must not disappear behind the panel: a plan that can't be stored, two versions of one. */ notice?: ReactNode };
 
-/** All settings in one panel over the page (TJ, Dec 28, 2026: "a pop-out, and click-away modal"). Closing it by the button, by
+/** All settings in one panel over the page (TJ, Dec 28, 2026: "a pop-out, and click-away modal"; "Preserve the undimmed week
+ * view"). The backdrop catches the press and shows nothing: beside the panel the week looks exactly as before. Closing it by the button, by
  * Escape or by a press beside it is the same: the field in use is left first, so what was typed counts, and nothing beneath is
  * pressed. A native modal dialog, so the page behind can be neither pressed nor reached by keyboard, and the browser's own
  * lists and date pickers work in it. Its fields stay in the page while it is closed. */
@@ -25,7 +26,7 @@ export default function SettingsPanel({ open, onClose, opener, rows, groups, sho
     if (!node || open === wasOpen.current) return;
     wasOpen.current = open;
     if (open) { beside.current = false; node.showModal(); return; }
-    node.close(); setQuery(""); opener.current?.focus();
+    node.close(); setQuery(""); opener.current?.focus({ preventScroll: true });
   }, [open, opener]);
   const close = () => {
     const field = document.activeElement;
@@ -37,9 +38,18 @@ export default function SettingsPanel({ open, onClose, opener, rows, groups, sho
     const box = dialog.current?.getBoundingClientRect();
     return !!box && event.target === dialog.current && (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom);
   };
+  /** The page beneath is asleep, so a wheel beside the panel reaches only the page as a whole. Where that has nothing to scroll,
+   * the list under the pointer gets it: the week stays readable to its end. */
+  const scrollBeneath = (event: { clientX: number; clientY: number; deltaY: number; deltaMode: number; target: EventTarget }) => {
+    const page = document.scrollingElement, by = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY, room = (node: Element) => by > 0 ? node.scrollHeight - node.clientHeight - node.scrollTop > 1 : by < 0 && node.scrollTop > 0;
+    if (!isBeside(event) || page && page.scrollHeight > page.clientHeight + 1) return;
+    const beneath = [...document.body.querySelectorAll("*")].filter(node => { if (!room(node) || dialog.current?.contains(node)) return false; const area = node.getBoundingClientRect();
+      return event.clientX >= area.left && event.clientX <= area.right && event.clientY >= area.top && event.clientY <= area.bottom && /auto|scroll/.test(getComputedStyle(node).overflowY); }).at(-1);
+    if (beneath) beneath.scrollTop += by;
+  };
   const wanted = query.trim().toLowerCase(), hits = wanted ? rows.filter(row => `${row.name} ${row.words ?? ""}`.toLowerCase().includes(wanted)) : rows, only = wanted && hits.length === 1 ? hits[0].id : null;
   return <dialog ref={dialog} className={styles.panel} aria-labelledby={`${base}-title`}
-    onPointerDown={event => { beside.current = isBeside(event); }}
+    onPointerDown={event => { beside.current = isBeside(event); }} onWheel={scrollBeneath}
     // It closes on the click that ends the press, never on the press: by then nothing is left of it that could reach the page.
     onClick={event => { const whole = beside.current && isBeside(event); beside.current = false; if (whole) close(); }}
     onCancel={event => { if (event.target !== dialog.current) return; event.preventDefault(); close(); }}
