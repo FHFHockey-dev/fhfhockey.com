@@ -1029,7 +1029,7 @@ const Filters: React.FC<FiltersProps> = ({
                       checked={teamBoostEnabled}
                       onChange={() => setTeamBoostEnabled((v) => !v)}
                     />
-                    Team boost
+                    Team boost · Week Score v4
                   </label>
                 </div>
               </div>

@@ -3,6 +3,14 @@
 /** Provisional v4: odds stay withheld; quiet-night bonus is capped per horizon. */
 export const WEEK_SCORE_VERSION = "schedule-v4-provisional-quiet-night-0.40-r1";
 
+/** Render the recorded method. A missing stamp cannot identify the formula used for an old card. */
+export function weekScoreLabel(version?: string) {
+  if (!version) return "Week Score · version unrecorded";
+  if (version === WEEK_SCORE_VERSION) return "Week Score v4";
+  if (version === "schedule-v4-provisional-quiet-night-0.40") return "Week Score v4 · original";
+  return "Week Score · unknown version";
+}
+
 /** One centered adjustment for the entire included horizon, not per game. */
 export function calculateSlateCrowding(
   slateCounts: readonly (number | null | undefined)[],

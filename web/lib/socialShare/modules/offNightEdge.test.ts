@@ -59,6 +59,7 @@ describe("6.1 schedule: GP by day and top 16 by actual Week Score", () => {
   it("matches the Game Grid edition's own score and order for what it counts", () => {
     for (const [at, dates] of [[THURSDAY, "rest-of-week"], [MONDAY, "rest-of-week"], [MONDAY, "weekly"]] as const) {
       const source = edition(at, dates), result = offNightSchedule(source, dates);
+      expect(result.scoreVersion).toBe("schedule-v4-provisional-quiet-night-0.40-r1");
       const grid = source.rows.filter(row => row.remainingGames > 0).slice(0, 16);
       expect(result.rows.map(row => row.score)).toEqual(grid.map(row => row.score));
       expect(new Set(result.rows.map(row => row.team))).toEqual(new Set(grid.map(row => row.team.abbreviation)));
@@ -109,6 +110,7 @@ describe("6.1 schedule: GP by day and top 16 by actual Week Score", () => {
 describe("6.2 candidates: at most one F and one D, with reasons and no filler", () => {
   it("gives one F and no D with the reason", () => {
     const team = topTeam(), result = build([{ id: 1, team }, { id: 2, team, pct: 80 }, { id: 3, team, position: "D", pct: 80 }, { id: 4, team, position: "D", pct: 90 }]);
+    expect(result.data?.scoreVersion).toBe("schedule-v4-provisional-quiet-night-0.40-r1");
     const row = rowOf(result.data, team);
     expect(row.picks.F?.nhlId).toBe(1);
     expect(row.picks.D).toBeNull();

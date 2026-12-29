@@ -1,4 +1,5 @@
 /* eslint-disable @next/next/no-img-element -- Native data URLs are embedded by html-to-image for exact PNG exports. */
+import { weekScoreLabel } from "components/GameGrid/utils/calcWeekScore";
 import type { CSSProperties } from "react";
 import type { SharePostCardProps } from "lib/socialShare/modules/contract";
 import { ownershipLabel } from "lib/socialShare/modules/shared/definitions";
@@ -45,7 +46,7 @@ function TeamHero({ data, team, logos }: { data: TeamStreamData; team: TeamStrea
   return <header className={styles.hero} style={teamBannerStyle(team.team) as CSSProperties} data-testid="team-stream-hero">
     <span className={styles.heroLogo}><PostTeamMark team={team.team} logo={logos[team.team]} size={112} /></span>
     <span className={styles.heroName}><strong>{team.teamName}</strong><small>{team.games} {team.games === 1 ? "game" : "games"} · {team.offNightGames} off-night</small></span>
-    <span className={styles.heroScore}><small>Week Score</small><strong data-testid="team-stream-score">{team.score.toFixed(1)}</strong><em data-testid="team-stream-rank">Rank {teamStreamRank(data, team)} of {data.teamsWithGames}</em></span>
+    <span className={styles.heroScore}><small>{weekScoreLabel(data.scoreVersion)}</small><strong data-testid="team-stream-score">{team.score.toFixed(1)}</strong><em data-testid="team-stream-rank">Rank {teamStreamRank(data, team)} of {data.teamsWithGames}</em></span>
   </header>;
 }
 

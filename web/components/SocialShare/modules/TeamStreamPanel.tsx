@@ -1,4 +1,5 @@
 /* eslint-disable @next/next/no-img-element -- Logos are the shell's prepared data URLs. */
+import { weekScoreLabel } from "components/GameGrid/utils/calcWeekScore";
 import type { SharePostPanelProps } from "lib/socialShare/modules/contract";
 import { ownershipLabel } from "lib/socialShare/modules/shared/definitions";
 import { focusOf, teamStreamPicks, teamStreamSelected, type TeamStreamData, type TeamStreamSettings } from "lib/socialShare/modules/teamStream";
@@ -11,12 +12,12 @@ export default function TeamStreamPanel({ data, settings, logos, change, disable
   const selected = teamStreamSelected(data, settings), focus = focusOf(settings.focus);
   const flagged = selected ? teamStreamPicks(selected.candidates, settings.focus).filter(candidate => candidate.yahooStatus) : [];
   return <div className={styles.panel} data-testid="team-stream-panel">
-    <p className={styles.panelHead}><b>Top {data.teams.length} by Week Score</b>{data.window.label} · {focus.short}</p>
+    <p className={styles.panelHead}><b>Top {data.teams.length} by {weekScoreLabel(data.scoreVersion)}</b>{data.window.label} · {focus.short}</p>
     <div className={styles.panelList}>
       {data.teams.map(team => {
         const picks = teamStreamPicks(team.candidates, settings.focus), pressed = team.team === selected?.team;
         return <button key={team.team} type="button" className={styles.option} aria-pressed={pressed} disabled={disabled} data-testid="team-stream-team" data-team={team.team}
-          aria-label={`${team.teamName}, rank ${team.rank}, Week Score ${team.score.toFixed(1)}`} onClick={() => change("team", team.team)}>
+          aria-label={`${team.teamName}, rank ${team.rank}, ${weekScoreLabel(data.scoreVersion)} ${team.score.toFixed(1)}`} onClick={() => change("team", team.team)}>
           <span className={styles.optionHead}>
             <b>{team.rank}</b>
             {logos[team.team] ? <img src={logos[team.team]!} alt="" /> : <i>{team.team}</i>}

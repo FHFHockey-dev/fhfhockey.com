@@ -48,6 +48,7 @@ describe("RSO explanatory team schedule context", () => {
     expect(within(aaa).getByLabelText("Oct 14: No game")).toBeTruthy();
     expect(screen.queryByLabelText(/Oct 12:/)).toBeNull();
     fireEvent.focus(screen.getByRole("button", { name: "About team schedule scores" }));
+    expect(screen.getByText(/Week Score v4/)).toBeTruthy();
     expect(screen.getByText(/Games without matchup odds score as average/)).toBeTruthy();
     expect(screen.getByText(/not how a player fits your roster/)).toBeTruthy();
     // Plain copy: the tooltip no longer prints the raw time-zone id (superstyle pass 7).

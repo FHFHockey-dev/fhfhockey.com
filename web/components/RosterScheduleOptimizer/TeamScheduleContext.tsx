@@ -57,7 +57,7 @@ export default function TeamScheduleContext({ dates, seasonId, timeZone, enabled
       ? <button type="button" className={styles.foldLabel} aria-expanded={open} aria-controls="rso-team-schedules" onClick={onFold}>{title}</button> : title}</h2>
     <div className={styles.contextToolbar}>
       {!desktop && <button type="button" className={styles.contextToggle} aria-expanded={open} aria-controls="rso-team-schedules" aria-labelledby="rso-team-schedules-title" onClick={() => setOpen(value => !value)}><span aria-hidden="true" /></button>}
-      <InfoTooltip label="About team schedule scores">Teams ranked by their Game Grid schedule score for these dates. Green days are off-nights: 8 or fewer NHL games that day, so more free agents are worth starting. OFF counts them; GP counts every game, including ones already played. Games without matchup odds score as average. This shows each team&apos;s schedule, not how a player fits your roster.</InfoTooltip>
+      <InfoTooltip label="About team schedule scores">Week Score v4 ranks these schedules for the selected dates. The Game Grid now uses v5. Green days are off-nights: 8 or fewer NHL games that day, so more free agents are worth starting. OFF counts them; GP counts every game, including ones already played. Games without matchup odds score as average. This shows each team&apos;s schedule, not how a player fits your roster.</InfoTooltip>
     </div>
     {open && <p className={styles.phoneKey} aria-hidden="true"><i />Off-night: 8 or fewer NHL games that day</p>}
     <div id="rso-team-schedules" className={styles.cards} role="group" aria-label="Top team schedule cards" tabIndex={0} hidden={!open}>

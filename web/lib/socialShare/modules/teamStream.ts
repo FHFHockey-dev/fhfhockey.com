@@ -1,3 +1,4 @@
+import { weekScoreLabel } from "components/GameGrid/utils/calcWeekScore";
 import type { EvDeploymentBucket, SpecialTeamsDeploymentBucket } from "lib/rankings/skaterDeploymentAggregation";
 import { MIN_SKATER_GAMES, RECENT_MAX_AGE_DAYS, type ShareMapRow } from "lib/socialShare/players";
 import { fantasyPointsPerGame, playerScore } from "lib/socialShare/score";
@@ -79,6 +80,7 @@ export type TeamStreamTeam = {
   candidates: TeamStreamCandidate[];
 };
 export type TeamStreamData = {
+  scoreVersion?: string;
   window: OffNightWindow; days: OffNightDay[]; teams: TeamStreamTeam[]; teamsWithGames: number; countedGames: number;
   /** Equal scores cut by the top eight: they share its last rank. */
   tiedOut: string[];
@@ -305,7 +307,7 @@ export function buildTeamStream(stage: TeamStreamStage, reads: TeamStreamReads):
   const sample = `${stage.from} to ${stage.formThrough}: ${stage.skaters} skaters; ${finished.length} streamers in the top ${teams.length}; skaters who played in the last ${RECENT_MAX_AGE_DAYS} days; L5 is the last ${TEAM_STREAM_FORM_GAMES} complete games and the delta compares them with the ${TEAM_STREAM_FORM_GAMES} before; ranked as Off-Night Edge: HOT (L5 FP/GP at least ${OFF_NIGHT_HOT_RATIO}× the five before and at or above his position's median) first, then L5 fantasy points per game × opportunity; ownership among qualified skaters: ${ownership.known} known, ${ownership.unknown} unknown, ${ownership.stale} stale`;
   return {
     state: reasons.length ? "partial" : "ready", reasons,
-    data: { window: stage.window, days: schedule.days, teams, teamsWithGames: schedule.teamsWithGames, countedGames: schedule.countedGames, tiedOut: schedule.tiedOut, formThrough: stage.formThrough, ownership },
+    data: { scoreVersion: schedule.scoreVersion, window: stage.window, days: schedule.days, teams, teamsWithGames: schedule.teamsWithGames, countedGames: schedule.countedGames, tiedOut: schedule.tiedOut, formThrough: stage.formThrough, ownership },
     // Opponents too: the rail shows their logos, and any team can be picked in the browser.
     teams: [...new Set(teams.flatMap(team => [team.team, ...team.schedule.flat().map(game => game.opponent)]))],
     pageNotes,
@@ -344,6 +346,6 @@ export const teamStreamModule = defineShareModule<TeamStreamSettings, TeamStream
     if (!team) return `FHFH Team Stream, ${data.window.label}: no team has a game in these dates.`;
     const days = data.days.map((day, index) => `${day.label} ${team.schedule[index]?.length ? team.schedule[index].map(game => `${game.home === false ? "at" : "vs"} ${game.opponent}`).join(" and ") : "no game"}${day.offNight ? " (off night)" : ""}`).join(", ");
     const picks = teamStreamPicks(team.candidates, settings.focus);
-    return `FHFH Team Stream, ${data.window.label}, ${focusOf(settings.focus).short.toLowerCase()}${data.window.past ? ", past dates; streamers and ownership are current, not as of then" : ""}. ${team.teamName}: Week Score ${team.score.toFixed(1)}, ${teamStreamRank(data, team).startsWith("T") ? "tied for " : ""}rank ${team.rank} of ${data.teamsWithGames}, ${team.games} games, ${team.offNightGames} on off nights. ${days}. Streamers: ${picks.length ? picks.map(candidate => pickText(candidate, settings.metric)).join(". ") : "none qualify"}. ${snapshot.evidence.cohort}.`;
+    return `FHFH Team Stream, ${data.window.label}, ${focusOf(settings.focus).short.toLowerCase()}${data.window.past ? ", past dates; streamers and ownership are current, not as of then" : ""}. ${team.teamName}: ${weekScoreLabel(data.scoreVersion)} ${team.score.toFixed(1)}, ${teamStreamRank(data, team).startsWith("T") ? "tied for " : ""}rank ${team.rank} of ${data.teamsWithGames}, ${team.games} games, ${team.offNightGames} on off nights. ${days}. Streamers: ${picks.length ? picks.map(candidate => pickText(candidate, settings.metric)).join(". ") : "none qualify"}. ${snapshot.evidence.cohort}.`;
   },
 });

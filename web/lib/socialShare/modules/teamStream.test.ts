@@ -176,6 +176,7 @@ describe("edition", () => {
     expect(result.teams).toEqual(expect.arrayContaining([TOP, SECOND, ...teamOf(result.data, TOP).schedule.flat().map(game => game.opponent)]));
     expect(result.pageNotes).toContain(`${SECOND} has no defenseman under the ceiling, so Best available shows forwards only.`);
     expect(result.pageNotes!.some(note => note.startsWith(`${result.data!.teams[2].team}: no streamer qualifies`))).toBe(true);
+    expect(result.data?.scoreVersion).toBe("schedule-v4-provisional-quiet-night-0.40-r1");
     expect(result.evidence.sources.map(source => source.name)).toEqual(["NHL schedule (Game Grid edition)", "NHL.com game stats", "Yahoo ownership", "NST game logs"]);
     expect(result.evidence.cohort).toMatch(/^Top 8 of \d+ teams with games; skaters at or under 50% rostered/);
   });
@@ -307,6 +308,7 @@ describe("shared quiet-night ranking and top-eight cutoff", () => {
     expect(input.source.state).toBe("ready");
     const edge = offNightSchedule(input, "weekly"), stream = teamStreamSchedule([input], "weekly");
     expect(stream.scoreVersion).toBe(WEEK_SCORE_VERSION);
+    expect(stream.scoreVersion).toBe("schedule-v4-provisional-quiet-night-0.40-r1");
     expect(stream.rows.map(r => [r.team, r.rank, r.score])).toEqual(edge.rows.slice(0, 8).map(r => [r.team, r.rank, r.score]));
     expect(stream.rows).toHaveLength(8);
     expect(stream.rows.map(r => r.rank)).toEqual([1, 1, 1, 1, 5, 5, 5, 5]);

@@ -1,4 +1,4 @@
-import calcWeekScore, { WEEK_SCORE_VERSION } from "components/GameGrid/utils/calcWeekScore";
+import calcWeekScore, { WEEK_SCORE_VERSION, weekScoreLabel } from "components/GameGrid/utils/calcWeekScore";
 import { countsAsOpportunity } from "lib/socialShare/mondayGrid";
 import { PICKUP_YAHOO_TEAM_ALIASES, type PickupOwnershipRow } from "lib/socialShare/pickupsFixture";
 import { positionGroup, RECENT_MAX_AGE_DAYS, resolveOwnership, MIN_SKATER_GAMES, type ShareMapRow } from "lib/socialShare/players";
@@ -68,6 +68,7 @@ export type OffNightWindow = Pick<PeriodWindow, "kind" | "week" | "from" | "thro
   /** Set when none of the dates have started: next week when they start next Monday. */
   upcoming?: "next-week" | "upcoming" | null };
 export type OffNightData = {
+  scoreVersion?: string;
   /** What the score counts: `weekly` is every game on the dates, played or not; only this week's rest of week counts just what is left. */
   dates: OffNightDates; window: OffNightWindow; weekStart: string; weekEnd: string; days: OffNightDay[]; rows: OffNightRow[];
   teamsWithGames: number; countedGames: number;
@@ -321,7 +322,7 @@ export function buildOffNightEdge(full: { edition: OffNightEditions; window: Per
   const rows = schedule.rows.map(row => ({ ...row, ...byTeam.get(row.team)! }));
   return {
     state: reasons.length ? "partial" : "ready", reasons,
-    data: { dates, window, weekStart: first.weekStart, weekEnd: last.weekEnd, days: schedule.days, countedGames: schedule.countedGames, teamsWithGames: schedule.teamsWithGames, tiedOut: schedule.tiedOut, ownership,
+    data: { scoreVersion: schedule.scoreVersion, dates, window, weekStart: first.weekStart, weekEnd: last.weekEnd, days: schedule.days, countedGames: schedule.countedGames, teamsWithGames: schedule.teamsWithGames, tiedOut: schedule.tiedOut, ownership,
       rows },
     // Opponents too: the day grid shows their logos, and the shell holds export until every listed logo is ready.
     teams: [...new Set(schedule.rows.flatMap(row => [row.team, ...row.opponentsByDay.flat()]))],
@@ -349,5 +350,5 @@ export const offNightEdgeModule = defineShareModule<OffNightSettings, OffNightDa
   load: () => import("./offNightEdge.sources").then(sources => sources.loadOffNightEdge),
   card: () => import("components/SocialShare/modules/OffNightEdgeCard").then(card => card.default),
   hasRows: data => data.rows.some(row => row.picks.F || row.picks.D),
-  altText: (snapshot, data) => `${data.window.kind === OFF_NIGHT_THIS_WEEK ? `FHFH Off-Night Edge, ${data.dates === "weekly" ? "full week" : "rest of week"}, ${data.window.from} to ${data.window.through}` : `FHFH Off-Night Edge, ${data.window.label}`}${data.window.past ? ", past dates; picks and ownership are current, not as of then" : ""}${data.window.upcoming ? `, ${data.window.upcoming === "next-week" ? "next week" : "upcoming"}; picks use recent form and ownership as of today` : ""}. ${data.rows.map(row => `${row.rank}. ${row.team}: ${row.games} games, ${row.offNightGames} off-night, score ${row.score.toFixed(1)}; ${pickText(row.picks.F)}; ${pickText(row.picks.D)}`).join(". ")}. NHL games by day: ${data.days.map(day => `${day.label} ${day.leagueGames}${day.offNight ? " (off night)" : ""}`).join(", ")}. ${snapshot.evidence.cohort}. ${snapshot.evidence.sample}.`,
+  altText: (snapshot, data) => `${data.window.kind === OFF_NIGHT_THIS_WEEK ? `FHFH Off-Night Edge, ${data.dates === "weekly" ? "full week" : "rest of week"}, ${data.window.from} to ${data.window.through}` : `FHFH Off-Night Edge, ${data.window.label}`}${data.window.past ? ", past dates; picks and ownership are current, not as of then" : ""}${data.window.upcoming ? `, ${data.window.upcoming === "next-week" ? "next week" : "upcoming"}; picks use recent form and ownership as of today` : ""}. ${weekScoreLabel(data.scoreVersion)}. ${data.rows.map(row => `${row.rank}. ${row.team}: ${row.games} games, ${row.offNightGames} off-night, score ${row.score.toFixed(1)}; ${pickText(row.picks.F)}; ${pickText(row.picks.D)}`).join(". ")}. NHL games by day: ${data.days.map(day => `${day.label} ${day.leagueGames}${day.offNight ? " (off night)" : ""}`).join(", ")}. ${snapshot.evidence.cohort}. ${snapshot.evidence.sample}.`,
 });

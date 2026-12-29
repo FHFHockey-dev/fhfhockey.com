@@ -4,6 +4,7 @@ import { useRouter } from "next/router";
 import Link from "next/link";
 import { useAuth } from "contexts/AuthProviderContext";
 import { SCHEDULE_FORMATS, type ShareDeploymentRow, type SharePlayerLayer, type SharePlayerRecent, type SharePpState, type ShareTrendKind, type ShareTrendWho, type SocialShareFormat, type SocialShareSnapshot, type ShareTeam, type ShareTeamRow } from "lib/socialShare/types";
+import { weekScoreLabel } from "components/GameGrid/utils/calcWeekScore";
 import { calendarWeekStart, selectScheduleDates, weekDates } from "lib/socialShare/schedule";
 import { bounded, downloadSharePng, readyShareFonts, SHARE_SIZE, teamLogoDataUrl, teamOutlineDataUrl } from "lib/socialShare/export";
 import { NEON_SPREADS, teamNeon } from "lib/socialShare/teamNeon";
@@ -101,7 +102,7 @@ function TeamMark({ team, logo, size }: { team: ShareTeam; logo: string | null |
 function CardHeader({ snapshot, brandLogo, eyebrow, title, compact }: { snapshot: SocialShareSnapshot; brandLogo: string | null; eyebrow: string; title: string; compact?: boolean }) {
   return <div className={cx(styles.gridHeader, compact && styles.compactHeader)}>
     <div className={styles.gridBrand}>{brandLogo ? <img src={brandLogo} alt="FHFH" width="135" height="40" /> : <strong>FHFH</strong>}<span>FHFHOCKEY.COM</span></div>
-    <div className={styles.gridTitle}><p>{eyebrow}</p><h2>{title}</h2></div>
+    <div className={styles.gridTitle}><p>{eyebrow}{snapshot.format !== "tuesday-trends" && <> · {weekScoreLabel(snapshot.weekScoreVersion)}</>}</p><h2>{title}</h2></div>
     {/* A full-week selection keeps the "week of" block; anything less names the covered days. */}
     {snapshot.selectedDates.length === 7 ? <div className={styles.gridWeek}><span>WEEK OF</span><strong>{dateLabel(snapshot.weekStart)} – {dateLabel(snapshot.weekEnd)}</strong><span>{snapshot.weekEnd.slice(0, 4)}</span></div>
       : <div className={styles.gridWeek} data-covered={snapshot.selectedDates.join(",")}><span>COVERS {coveredDays(snapshot).toUpperCase()}</span><strong>{snapshot.selectedDates.length ? `${dateLabel(snapshot.selectedDates[0])} – ${dateLabel(snapshot.selectedDates[snapshot.selectedDates.length - 1])}` : "No days"}</strong><span>{snapshot.weekEnd.slice(0, 4)}</span></div>}
@@ -856,7 +857,8 @@ export default function SocialShare({ format, asOf }: { format: SocialShareForma
   // Every card shows team logos now (the leaders card gained banners and week rows).
   const squareReady = assetsReady && logosReady;
   const previewShown = !!snapshot && squareReady;
-  const squareAlt = (current: SocialShareSnapshot) => gridCard ? gridAltText(current, trusted) : matchupKind ? matchupAltText(matchupKind, current, trusted) : playerCard ? playerAltText(playerCard, current, trusted) : trendKind ? trendAltText(trendKind, current, trusted) : tierMode ? tierAltText(tierMode, current, trusted) : altText(current, rows, trusted, !!focusTeam);
+  const squareAlt = (current: SocialShareSnapshot) => (trendKind ? "" : weekScoreLabel(current.weekScoreVersion) + ". ") +
+    (gridCard ? gridAltText(current, trusted) : matchupKind ? matchupAltText(matchupKind, current, trusted) : playerCard ? playerAltText(playerCard, current, trusted) : trendKind ? trendAltText(trendKind, current, trusted) : tierMode ? tierAltText(tierMode, current, trusted) : altText(current, rows, trusted, !!focusTeam));
   const trendHasRows = !trendKind || !snapshot ? true : trendReady(trendKind, snapshot, trusted) && trendColumns(trendKind, snapshot).some(column => column.rows.length > 0);
   const playerHasRows = !playerCard || !snapshot ? true : playerCard.kind === "pickups" ? Object.values(pickupTiers(snapshot, trusted).find(tier => tier.max === playerCard.max)?.groups ?? {}).some(list => list.length > 0) : Object.values(specialists(snapshot, trusted)).some(list => list.length > 0);
   const matchupHasRows = !matchupKind || !snapshot ? true : matchupKind === "easiest" ? easiestSchedules(snapshot, trusted).rows.length > 0 : streamingNights(snapshot, trusted).length > 0;
@@ -974,7 +976,7 @@ export default function SocialShare({ format, asOf }: { format: SocialShareForma
         {format !== "tuesday-trends" && <section className={styles.panel} aria-label="Complete ranked schedule"><div className={styles.panelHeader}><h2>All teams</h2><span>{snapshot?.rows.length || 0} teams</span></div>
           <p className={styles.explanation}>Schedule Score compares remaining selected games, off-night games and full-slate density. Odds and player projections are excluded. Zero-game teams have no score to publish. Matchups below include context; elapsed, live, postponed and nonregular games do not count as opportunities.</p>
           {/* The list scrolls on desktop, so it takes focus to scroll by keyboard (WCAG 2.1.1). */}
-          <ol className={styles.teamList} tabIndex={0} aria-label="All teams, ranked">{displayRows.map(row => <li key={row.team.id}><div><strong>{trusted ? `#${row.rank} ` : ""}{row.team.name}</strong><span>{row.remainingGames} {trusted ? "left" : "known left"} · {row.offNightGames} {trusted ? "off-night" : "known off-night"} · {trusted ? `Score ${scoreLabel(row)}` : "Unranked; score unavailable"}</span></div><p>{row.games.filter(game => snapshot!.selectedDates.includes(game.date)).map(game => `${dateLabel(game.date)} ${game.homeTeam.id === row.team.id ? "vs" : "@"} ${game.homeTeam.id === row.team.id ? game.awayTeam.abbreviation : game.homeTeam.abbreviation} (${game.status}${game.gameType !== 2 ? ", nonregular" : ""}; ${timeLabel(game.startTimeUtc)})`).join(" · ") || "No games on selected dates"}</p></li>)}</ol>
+          <ol className={styles.teamList} tabIndex={0} aria-label="All teams, ranked">{displayRows.map(row => <li key={row.team.id}><div><strong>{trusted ? `#${row.rank} ` : ""}{row.team.name}</strong><span>{row.remainingGames} {trusted ? "left" : "known left"} · {row.offNightGames} {trusted ? "off-night" : "known off-night"} · {trusted ? `${weekScoreLabel(snapshot!.weekScoreVersion)} ${scoreLabel(row)}` : "Unranked; score unavailable"}</span></div><p>{row.games.filter(game => snapshot!.selectedDates.includes(game.date)).map(game => `${dateLabel(game.date)} ${game.homeTeam.id === row.team.id ? "vs" : "@"} ${game.homeTeam.id === row.team.id ? game.awayTeam.abbreviation : game.homeTeam.abbreviation} (${game.status}${game.gameType !== 2 ? ", nonregular" : ""}; ${timeLabel(game.startTimeUtc)})`).join(" · ") || "No games on selected dates"}</p></li>)}</ol>
         </section>}
       </div>
     </>}

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildScheduleSnapshot, calendarWeekStart, selectScheduleDates, weekDates } from "./schedule";
-import calcWeekScore, { WEEK_SCORE_VERSION } from "components/GameGrid/utils/calcWeekScore";
+import calcWeekScore, { WEEK_SCORE_VERSION, weekScoreLabel } from "components/GameGrid/utils/calcWeekScore";
 import { assertExportable } from "./export";
 import type { SocialScheduleGame as GameData, SocialScheduleData as ScheduleData } from "./types";
 const upstream = vi.hoisted(() => ({ getSchedule: vi.fn() }));
@@ -572,4 +572,13 @@ it("neutralizes only the quiet-night term when selected game state makes an othe
   expect(partial.state).toBe("partial");
   expect(partial.rows.find(row => row.team.id === 1)!.score).toBeCloseTo(calcWeekScore([], 1, 1, 1, [1], true, false));
   expect(partial.rows.find(row => row.team.id === 1)!.score).toBeCloseTo(9.875);
+});
+
+it("keeps schedule exports on v4 and never assigns the current name to unversioned records", () => {
+  const saved = snapshot([game()]);
+  expect(saved.weekScoreVersion).toBe("schedule-v4-provisional-quiet-night-0.40-r1");
+  expect(weekScoreLabel(saved.weekScoreVersion)).toBe("Week Score v4");
+  expect(weekScoreLabel(undefined)).toBe("Week Score · version unrecorded");
+  expect(weekScoreLabel("schedule-v4-provisional-quiet-night-0.40")).toBe("Week Score v4 · original");
+  expect(weekScoreLabel("other")).toBe("Week Score · unknown version");
 });
