@@ -126,6 +126,7 @@ export function useHomepageGames({
           return;
         }
         const data = await res.json();
+        if (cancelled) return;
         // The games route also answers [] when its upstream body is malformed, so an
         // empty answer for a date that has games is not proof they are gone.
         if (!Array.isArray(data) || (data.length === 0 && hasGamesForDate())) {
@@ -158,6 +159,7 @@ export function useHomepageGames({
           });
 
         const liveGamesData = await Promise.all(liveGamePromises);
+        if (cancelled) return;
 
         const updatedGames = data.map((game) => {
           const overlay = liveGamesData.find((liveGame) => liveGame.id === game.id);

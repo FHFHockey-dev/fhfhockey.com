@@ -77,6 +77,146 @@ describe("useHomepageGames live refresh", () => {
     vi.unstubAllGlobals();
   });
 
+  describe("full refresh request guards", () => {
+    const complete = () => game({
+      homeTeam: { abbrev: "BOS", record: "8-3-0", score: 1 },
+      awayTeam: { abbrev: "NYR", record: "7-3-1", score: 2 },
+    });
+
+    it.each(["schedule", "landing"] as const)("starts no more work after leaving during %s", async (phase) => {
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => { finish = resolve; });
+      if (phase === "schedule") holdFull = pending;
+      else vi.mocked(Fetch).mockImplementationOnce(async () => {
+        await pending;
+        return { json: async () => ({}) } as Response;
+      });
+      const { result } = await mount();
+      expect(Fetch).toHaveBeenCalledTimes(phase === "schedule" ? 0 : 1);
+      holdFull = null;
+      act(() => result.current.changeDate(1));
+      await pass(0);
+      const accepted = result.current.lastUpdatedAt;
+      vi.mocked(Fetch).mockClear();
+      await pass(100);
+      finish();
+      await pass(0);
+      expect(Fetch).not.toHaveBeenCalled();
+      expect(result.current).toMatchObject({
+        currentDate: tomorrow, loading: false, games: [], error: null, lastUpdatedAt: accepted,
+      });
+    });
+
+    it("accepts a genuinely empty day after standings settle", async () => {
+      slates[today] = [];
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => { finish = resolve; });
+      vi.mocked(Fetch).mockImplementationOnce(async () => {
+        await pending;
+        return { json: async () => ({ standings: [] }) } as Response;
+      });
+      const { result } = await mount();
+      await pass(200);
+      expect(result.current.loading).toBe(true);
+      expect(Fetch).toHaveBeenCalledWith(expect.stringMatching(/\/standings\/now$/));
+      finish();
+      await pass(0);
+      expect(result.current).toMatchObject({
+        games: [], loading: false, error: null, notUpdated: false,
+        lastUpdatedAt: new Date(NOW.getTime() + 200).toISOString(),
+      });
+    });
+
+    it("starts polling one minute after both landing and standings settle", async () => {
+      slates[today] = [complete()];
+      let land!: () => void;
+      let stand!: () => void;
+      const landing = new Promise<void>((resolve) => { land = resolve; });
+      const standings = new Promise<void>((resolve) => { stand = resolve; });
+      vi.mocked(Fetch)
+        .mockImplementationOnce(async () => {
+          await landing;
+          return { json: async () => ({}) } as Response;
+        })
+        .mockImplementationOnce(async () => {
+          await standings;
+          return { json: async () => ({ standings: [] }) } as Response;
+        });
+      const { result } = await mount();
+      await pass(3000);
+      expect(Fetch).toHaveBeenCalledTimes(1);
+      land();
+      await pass(0);
+      await pass(4000);
+      expect(Fetch).toHaveBeenLastCalledWith(expect.stringMatching(/\/standings\/now$/));
+      expect(result.current.loading).toBe(true);
+      act(() => result.current.retry());
+      expect(full()).toHaveLength(1);
+      stand();
+      await pass(0);
+      expect(result.current.lastUpdatedAt).toBe(new Date(NOW.getTime() + 7000).toISOString());
+      await pass(MIN - 1);
+      expect(live()).toHaveLength(0);
+      await pass(1);
+      expect(live()).toHaveLength(1);
+    });
+
+    it("fills the missing side once and preserves the supplied record", async () => {
+      slates[today] = [{ ...complete(), gameState: "FUT", awayTeam: { abbrev: "NYR" } }];
+      vi.mocked(Fetch).mockResolvedValueOnce({ json: async () => ({ standings: [
+        { teamAbbrev: { default: "BOS" }, wins: 10, losses: 2, otLosses: 1 },
+        { teamAbbrev: { default: "NYR" }, wins: 5, losses: 2, otLosses: 2 },
+      ] }) } as Response);
+      const { result } = await mount();
+      expect(Fetch).toHaveBeenCalledTimes(1);
+      expect(Fetch).toHaveBeenCalledWith(expect.stringMatching(/\/standings\/now$/));
+      expect(result.current.games[0]).toMatchObject({
+        homeTeam: { record: "8-3-0" }, awayTeam: { record: "5-2-2" },
+      });
+    });
+
+    it.each([
+      ["empty", "ambiguous"], ["complete", "ambiguous"],
+      ["empty", "503"], ["complete", "503"],
+      ["empty", "valid"], ["complete", "valid"],
+    ] as const)("returns through a pending %s day with response %s", async (kind, reply) => {
+      slates[today] = [game({ gameState: "FUT" })];
+      slates[tomorrow] = kind === "empty" ? [] : [{ ...complete(), id: 2, gameState: "FUT" }];
+      const { result } = await mount();
+      const previous = result.current.lastUpdatedAt;
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => { finish = resolve; });
+      vi.mocked(Fetch).mockImplementationOnce(async () => {
+        await pending;
+        return { json: async () => ({ standings: [] }) } as Response;
+      });
+      await pass(1000);
+      act(() => result.current.changeDate(1));
+      await pass(200);
+      expect(result.current).toMatchObject({ currentDate: tomorrow, games: [], loading: true });
+      // A malformed upstream schedule can also yield an empty 200.
+      slates[today] = reply === "valid" ? [game({ id: 3, gameState: "FUT" })] : [];
+      if (reply === "503") {
+        vi.mocked(fetch).mockResolvedValueOnce({
+          ok: false, status: 503, json: async () => ({ error: "Unavailable" }),
+        } as Response);
+      }
+      act(() => result.current.changeDate(-1));
+      await pass(300);
+      const accepted = result.current.games;
+      const expected = {
+        currentDate: today, loading: false, error: null, notUpdated: reply !== "valid",
+        lastUpdatedAt: reply === "valid" ? new Date(NOW.getTime() + 1200).toISOString() : previous,
+      };
+      expect(accepted.map((item) => item.id)).toEqual([reply === "valid" ? 3 : 1]);
+      expect(result.current).toMatchObject(expected);
+      finish();
+      await pass(0);
+      expect(result.current.games).toBe(accepted);
+      expect(result.current).toMatchObject(expected);
+    });
+  });
+
   it("refreshes only the scores, once a minute, while a game is live", async () => {
     const { result } = await mount();
     const other = vi.mocked(Fetch).mock.calls.length;
