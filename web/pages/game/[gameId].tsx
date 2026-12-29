@@ -55,6 +55,9 @@ function GamePage({ gameId }: { gameId?: string }) {
     if (!gameId) return;
     let active = true;
     const isCurrent = () => active;
+    const checkGameId = (id: string | number | null | undefined) => {
+      if (id != null && String(id) !== gameId) throw new Error("Unexpected game ID");
+    };
     setGameDetailsStatus("loading");
     setGameLandingStatus("loading");
 
@@ -65,6 +68,7 @@ function GamePage({ gameId }: { gameId?: string }) {
         if (!res.ok) throw new Error(`Game details request failed (${res.status})`);
         const response = await res.json();
         if (!active) return;
+        checkGameId(response?.id);
         if (!response?.homeTeam?.abbrev || !response?.awayTeam?.abbrev) {
           setGameDetailsStatus("empty");
           return;
@@ -93,6 +97,7 @@ function GamePage({ gameId }: { gameId?: string }) {
         if (!res.ok) throw new Error(`Game landing request failed (${res.status})`);
         const landingResponse = await res.json();
         if (!active) return;
+        checkGameId(landingResponse?.id);
         if (
           typeof landingResponse?.gameState !== "string" ||
           !landingResponse.gameState.trim()

@@ -160,6 +160,58 @@ describe("game page request states", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("rejects another game's boxscore before showing it or asking for team stats", async () => {
+    boxscoreMock.mockResolvedValue(response({ ...boxscore("Other team", "TOR"), id: 2026020002 }));
+    render(<GamePage />);
+    await waitFor(() => expect(screen.queryByText("Loading game details...")).toBeNull());
+
+    expect(screen.queryByText("Other team")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+
+  it("rejects another game's landing answer while keeping the right boxscore", async () => {
+    landingMock.mockResolvedValue(response({ id: "2026020002", gameState: "FINAL" }));
+    render(<GamePage />);
+    await screen.findByText("Rangers");
+
+    expect(screen.queryByText("Three Stars of the Game")).toBeNull();
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+
+  it.each(["boxscore", "landing"])("keeps valid data when a retry returns another game's %s", async (source) => {
+    if (source === "boxscore") landingMock.mockRejectedValueOnce(new Error("Landing unavailable"));
+    else boxscoreMock.mockRejectedValueOnce(new Error("Boxscore unavailable"));
+    render(<GamePage />);
+    await screen.findByRole("alert");
+
+    if (source === "boxscore") {
+      boxscoreMock.mockResolvedValueOnce(response({ ...boxscore("Other team", "TOR"), id: "2026020002" }));
+    } else {
+      landingMock.mockResolvedValueOnce(response({ id: 2026020002, gameState: "FINAL" }));
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByText("Loading game details...")).toBeNull());
+
+    expect(screen.getByTestId("game-preview").textContent).toBe("2026020001: NYR");
+    expect(screen.getByText("Rangers")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(8); // Two pairs of requests, team stats only for the good boxscore.
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+
+  it.each([[router.query.gameId, 2026020001], [undefined, undefined]])(
+    "accepts matching or absent IDs (boxscore %s, landing %s)", async (boxId, landingId) => {
+      boxscoreMock.mockResolvedValue(response({ ...boxscore(), id: boxId }));
+      landingMock.mockResolvedValue(response({ id: landingId, gameState: "PRE" }));
+      render(<GamePage />);
+      expect(await screen.findByTestId("game-preview")).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
+    },
+  );
+
   it("allows one pending retry and clears its failure after successful recovery", async () => {
     boxscoreMock.mockRejectedValueOnce(new Error("Boxscore unavailable"));
 
