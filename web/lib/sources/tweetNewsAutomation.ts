@@ -7,6 +7,7 @@ import { timestampMicros } from "lib/projections/evidenceTime";
 import { reportedPracticeDepth } from "./reportedPracticeDepth";
 import type { TweetInterpretation } from "./tweetInterpretation";
 import { suggestTweetNewsDraft } from "./tweetNewsDraftRules";
+import { REMAINS_OUT_SINCE } from "./remainsOutStart";
 import { readBilingualGameReport } from "./bilingualGameReport";
 import { normalizeIdentityName, resolvePlayerIdentity } from "./playerIdentity";
 import { detectTweetLineContext, identityMentionPresent, surnameMentionPresent, tweetPipelineFlags } from "./tweetInterpretation";
@@ -512,6 +513,37 @@ function buildRuleAssignment(args: {
   };
 }
 
+// "Still out there shooting" and "still out for warmups" are no absence: only the end of the sentence or a word of absence may follow.
+const REMAINS_OUT = /\b(?:remains|still) out(?:\s*(?:[.!]|$)|\s+(?:tonight|tomorrow|indefinitely|of (?:the|tonight['’]s) lineup|with (?:an?|his) (?:[\w-]+ ){0,3}(?:injury|illness)|for (?!(?:the |an? )?(?:[\w-]+ )?(?:warm|skat|practice|drill|twirl)))\b)/i;
+function saysRemainsOut(text: string): boolean {
+  const match = REMAINS_OUT.exec(text);
+  return !!match && !/\b(?:was|were|no longer|not)\b/i.test(text.slice(0, match.index));
+}
+
+/**
+ * A skater our reader marks as out in the words "remains out" or "still out". The phrase dictionary doesn't hold them, so
+ * such a card stayed a draft (TJ, 2026-12-28; limits: study owner, RULING-LINES.md B). It speaks only when nothing else in
+ * the post would publish, and then it is the post's only label: that label also goes onto the review row, from which an
+ * editor can publish roster events. So it names the confirmed players and nobody else. The whole post stays as it was when
+ * one of them isn't a skater by stored position, when it is a goalie report, when the reader holds the club for review, or
+ * when it is older than REMAINS_OUT_SINCE.
+ */
+function remainsOutAssignment(row: TweetNewsAutomationReviewRow, roster: TweetNewsRosterEvidence | null,
+  assignments: TweetNewsAutomationAssignment[]): TweetNewsAutomationAssignment | null {
+  if (!roster?.publishedAt || !(Date.parse(roster.publishedAt) >= Date.parse(REMAINS_OUT_SINCE)) || roster.clubFromFullNames || row.review_status !== "pending" || row.parser_classification === "goalie_start"
+    || assignments.some(assignment => assignment.autoPublish && assignment.confidence === "auto")) return null;
+  const events = extractTweetPlayerEvents({ text: roster.text, publishedAt: roster.publishedAt, publicationRoster: true, reviewSpans: roster.reviewSpans,
+    players: roster.players.map(player => ({ playerId: player.id, fullName: player.fullName, lastName: player.lastName ?? getLastName(player.fullName),
+      teamId: player.team_id, position: player.position, aliases: player.aliases })) })
+    .filter(event => event.kind === "injury" && event.availability === "out" && event.modality === "affirmative" && !event.reviewReason
+      && saysRemainsOut(event.evidence.text));
+  const players = roster.players.filter(player => events.some(event => event.playerId === player.id));
+  if (!players.length || !players.every(player => player.team_id === row.team_id && ["C", "L", "R", "LW", "RW", "D"].includes(player.position ?? ""))) return null;
+  return { id: "auto-injury-remains-out", ruleId: "injury-remains-out", category: "INJURY", subcategory: "OUT", playerIds: players.map(player => player.id),
+    playerNames: players.map(player => player.fullName), highlightPhrases: ["remains out"], notes: "The report says the named players remain out.",
+    requiredEvidence: ["team", "player"], confidence: "auto", autoPublish: true };
+}
+
 function choosePrimaryAssignment(
   assignments: TweetNewsAutomationAssignment[],
 ): TweetNewsAutomationAssignment | null {
@@ -836,6 +868,8 @@ function buildAutomationContext(args: {
       notes: move.evidence.text, requiredEvidence: ["team", "player"], confidence: "auto", autoPublish: true });
   }
 
+  const remainsOut = manualAssignments.length ? null : remainsOutAssignment(args.row, roster, ruleAssignments);
+
   return {
     roster,
     text,
@@ -845,7 +879,7 @@ function buildAutomationContext(args: {
     matchedPlayers,
     preliminaryLineupCard,
     evidence,
-    ruleAssignments, moves, mixed, scratches,
+    ruleAssignments: remainsOut ? [remainsOut] : ruleAssignments, moves, mixed, scratches,
   };
 }
 
@@ -869,7 +903,8 @@ export function buildTweetNewsAutomationCandidate(args: {
   if (!context || context.exclusionRuleId) return null;
   if (
     context.manualAssignments.length === 0 &&
-    context.phraseMatches.length === 0
+    context.phraseMatches.length === 0 &&
+    !context.ruleAssignments.some(assignment => assignment.ruleId === "injury-remains-out")
   ) {
     return null;
   }

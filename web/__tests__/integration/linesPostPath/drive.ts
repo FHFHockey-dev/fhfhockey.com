@@ -4,7 +4,7 @@ import * as fx from "../../../../supabase/functions/x-timeline-poll/fxtwitter";
 import { storeAndEnqueue } from "../../../../supabase/functions/_shared/xTimelineStore";
 import { arrivesAt, fxStatus, world, type Post } from "./world";
 
-export type Handlers = { process: any; news: any; projected: any; fetchNews: (args: any) => Promise<any[]>; use: (db: any) => void; captured: () => any[] };
+export type Handlers = { process: any; news: any; projected: any; fetchNews: (args: any) => Promise<any[]>; use: (db: any) => void; captured: () => any[]; remainsOutSince: (value: string) => void };
 const response = () => { const res: any = { statusCode: 200, body: null, headersSent: false, setHeader: () => res, status: (code: number) => { res.statusCode = code; return res; },
   json: (body: unknown) => { res.body = body; return res; }, end: () => res }; return res; };
 
