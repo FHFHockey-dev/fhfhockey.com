@@ -42,7 +42,9 @@ export default function SettingsPanel({ open, onClose, opener, rows, groups, sho
     onPointerDown={event => { beside.current = isBeside(event); }}
     // It closes on the click that ends the press, never on the press: by then nothing is left of it that could reach the page.
     onClick={event => { const whole = beside.current && isBeside(event); beside.current = false; if (whole) close(); }}
-    onCancel={event => { if (event.target !== dialog.current) return; event.preventDefault(); close(); }}>
+    onCancel={event => { if (event.target !== dialog.current) return; event.preventDefault(); close(); }}
+    // Closed by the browser itself: the page has to hear of it. After the panel's own way, or once it is open again, there is nothing to say.
+    onClose={() => { if (wasOpen.current && !dialog.current?.open) close(); }}>
     <div className={styles.head}>
       <div className={styles.title}><h2 id={`${base}-title`}>Settings</h2><button type="button" aria-label="Close settings" onClick={close}>Close</button></div>
       {notice}

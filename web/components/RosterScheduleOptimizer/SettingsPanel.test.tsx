@@ -45,6 +45,13 @@ describe("closing", () => {
   it("stays open for the click a list makes when something is chosen in it, and for a click made by the keyboard", () => {
     const { panel } = start(); box(panel); fireEvent.click(panel, { clientX: 0, clientY: 0, detail: 0 }); fireEvent.click(panel, { clientX: 200, clientY: 300, detail: 1 }); expect(screen.getByRole("dialog")).toBe(panel);
   });
+  it("when the browser closes it by itself the page knows, and the button opens it again", () => {
+    const { button, panel } = start() as { button: HTMLElement; panel: HTMLDialogElement }; panel.close(); fireEvent(panel, new Event("close")); expect(document.activeElement).toBe(button);
+    fireEvent.click(button); expect(screen.getByRole("dialog")).toBe(panel);
+    // The browser reports a close a moment later. By then it may be open again, and that report is about the time before.
+    fireEvent(panel, new Event("close")); expect(screen.getByRole("dialog")).toBe(panel);
+    fireEvent.click(within(panel).getByRole("button", { name: "Close settings" })); expect(screen.queryByRole("dialog")).toBeNull();
+  });
   it("one press beside doesn't count twice", () => {
     const { button, panel } = start(); box(panel); fireEvent.pointerDown(panel, { clientX: 200, clientY: 300 }); act(() => button.click()); fireEvent.click(panel, { clientX: 1000, clientY: 300, detail: 1 }); expect(screen.getByRole("dialog")).toBe(panel);
   });
