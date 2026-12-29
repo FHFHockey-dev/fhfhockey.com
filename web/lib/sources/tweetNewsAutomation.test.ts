@@ -19,6 +19,7 @@ import { interpretTweetUnits } from "./tweetInterpretation";
 import { extractTweetPlayerEvents } from "./tweetPlayerEvents";
 import { selectClubRosterMoves } from "./reportedClubRosterMoves";
 import { pendingNewsAssignments } from "./tweetNewsRosterEvidence";
+import { REMAINS_OUT_SINCE } from "./remainsOutStart";
 
 const players: TweetNewsAutomationPlayer[] = [
   { id: 1, fullName: "Andrei Vasilevskiy", position: "G", team_id: 14 },
@@ -64,6 +65,33 @@ function buildRow(
     ...overrides,
   };
 }
+
+describe("skaters still out for an activity", () => {
+  function candidate(fullName: string, text: string) {
+    const player = { id: 101, fullName, lastName: fullName.split(" ")[1]!, team_id: 52, position: "C" };
+    const row = buildRow({
+      team_id: 52, team_abbreviation: "WPG", source_created_at: REMAINS_OUT_SINCE,
+      raw_text: text, review_text: text, quoted_text: null,
+      metadata: { intakeRosterEvidence: { source: "wrapper", publishedAt: REMAINS_OUT_SINCE, text, players: [player], reviewSpans: [] } },
+    });
+    const args = { row, players: [], nowIso: REMAINS_OUT_SINCE };
+    return buildTweetNewsAutomationCandidate(args) ?? buildTweetNewsAmbiguousCandidate(args);
+  }
+
+  it.each<[string, string]>([
+    ["Gabriel Vilardi", "Vilardi is still out for a few more shots after practice."],
+    ["Viggo Björck", "Björck is still out for extra reps on the ice."],
+  ])("keeps %s in draft without an injury label for on-ice activity", (name, text) => {
+    expect(candidate(name, text)).toMatchObject({ cardStatus: "draft", reviewAssignments: [] });
+  });
+
+  it("still publishes a confirmed absence for tonight's game", () => {
+    expect(candidate("Viggo Björck", "Björck is still out for tonight's game.")).toMatchObject({
+      cardStatus: "published", category: "INJURY", subcategory: "OUT",
+      reviewAssignments: [{ ruleId: "injury-remains-out", playerIds: [101] }],
+    });
+  });
+});
 
 describe("tweet news automation", () => {
   it("preserves serving starter publication and holds unknown or protected review custody", () => {

@@ -513,11 +513,17 @@ function buildRuleAssignment(args: {
   };
 }
 
-// "Still out there shooting" and "still out for warmups" are no absence: only the end of the sentence or a word of absence may follow.
-const REMAINS_OUT = /\b(?:remains|still) out(?:\s*(?:[.!]|$)|\s+(?:tonight|tomorrow|indefinitely|of (?:the|tonight['’]s) lineup|with (?:an?|his) (?:[\w-]+ ){0,3}(?:injury|illness)|for (?!(?:the |an? )?(?:[\w-]+ )?(?:warm|skat|practice|drill|twirl)))\b)/i;
+// "Out for" can describe a player staying on the ice. Require a game or an absence period.
+const REMAINS_OUT = /\b(?:remains|still) out\b/i;
+const ABSENCE_SUFFIX = /^(?:[.!]|$|(?:tonight|tomorrow|indefinitely|of (?:the|tonight['’]s) lineup|with (?:an?|his) (?:[\w-]+ ){0,3}(?:injury|illness))\b)/i;
+const OUT_FOR_GAME = /^for (?:(?:tonight|tomorrow)(?:['’]s game|(?=[.!]|$))|the (?:next |rest of the )?(?:game|season))\b/i;
+const OUT_FOR_DURATION = /^for (?:(?:the next|at least) )?(?:a|another|one|two|three|four|\d+(?:-\d+)?) (?:games?|days?|weeks?|months?)\b/i;
+
 function saysRemainsOut(text: string): boolean {
   const match = REMAINS_OUT.exec(text);
-  return !!match && !/\b(?:was|were|no longer|not)\b/i.test(text.slice(0, match.index));
+  if (!match || /\b(?:was|were|no longer|not)\b/i.test(text.slice(0, match.index))) return false;
+  const suffix = text.slice(match.index + match[0].length).trimStart();
+  return ABSENCE_SUFFIX.test(suffix) || OUT_FOR_GAME.test(suffix) || OUT_FOR_DURATION.test(suffix);
 }
 
 /**
