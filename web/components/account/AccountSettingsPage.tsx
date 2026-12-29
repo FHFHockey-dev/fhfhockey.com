@@ -1398,6 +1398,22 @@ function AccountSettings({ accountId }: { accountId: string }) {
     return nextTeams;
   }
 
+  // A default change spans two writes. Claim the list before React can render
+  // disabled buttons so another action cannot cancel the first one midway.
+  function beginTeamAction() {
+    if (latestActions.current.has("teams")) return null;
+    const isCurrent = beginAction("teams");
+    setIsSavedTeamSaving(true);
+    setSavedTeamsFeedback(null);
+    return isCurrent;
+  }
+
+  function finishTeamAction(isCurrent: () => boolean) {
+    if (!isCurrent()) return;
+    latestActions.current.delete("teams");
+    setIsSavedTeamSaving(false);
+  }
+
   async function clearOtherDefaultSavedTeams(
     isCurrent: () => boolean,
     nextDefaultId?: string | null,
@@ -1440,10 +1456,9 @@ function AccountSettings({ accountId }: { accountId: string }) {
       (editingSavedTeamId === null &&
         savedTeams.every((team) => !team.is_default));
 
-    setIsSavedTeamSaving(true);
-    setSavedTeamsFeedback(null);
+    const isCurrent = beginTeamAction();
+    if (!isCurrent) return;
 
-    const isCurrent = beginAction("teams");
     try {
       const cleared = shouldBeDefault &&
         await clearOtherDefaultSavedTeams(isCurrent, editingSavedTeamId);
@@ -1504,11 +1519,12 @@ function AccountSettings({ accountId }: { accountId: string }) {
           error instanceof Error ? error.message : "Unable to save team.",
       });
     } finally {
-      if (isCurrent()) setIsSavedTeamSaving(false);
+      finishTeamAction(isCurrent);
     }
   }
 
   function handleEditSavedTeam(team: SavedTeamRow) {
+    if (latestActions.current.has("teams")) return;
     setEditingSavedTeamId(team.id);
     setSavedTeamForm({
       name: team.name,
@@ -1523,10 +1539,9 @@ function AccountSettings({ accountId }: { accountId: string }) {
       return;
     }
 
-    setIsSavedTeamSaving(true);
-    setSavedTeamsFeedback(null);
+    const isCurrent = beginTeamAction();
+    if (!isCurrent) return;
 
-    const isCurrent = beginAction("teams");
     try {
       const cleared = await clearOtherDefaultSavedTeams(isCurrent, team.id);
 
@@ -1564,7 +1579,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
             : "Unable to change default team.",
       });
     } finally {
-      if (isCurrent()) setIsSavedTeamSaving(false);
+      finishTeamAction(isCurrent);
     }
   }
 
@@ -1573,10 +1588,9 @@ function AccountSettings({ accountId }: { accountId: string }) {
       return;
     }
 
-    setIsSavedTeamSaving(true);
-    setSavedTeamsFeedback(null);
+    const isCurrent = beginTeamAction();
+    if (!isCurrent) return;
 
-    const isCurrent = beginAction("teams");
     try {
       await requireAccountSession(user.id);
       if (!isCurrent()) return;
@@ -1606,7 +1620,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
           error instanceof Error ? error.message : "Unable to delete team.",
       });
     } finally {
-      if (isCurrent()) setIsSavedTeamSaving(false);
+      finishTeamAction(isCurrent);
     }
   }
 
@@ -1897,11 +1911,10 @@ function AccountSettings({ accountId }: { accountId: string }) {
       return;
     }
 
-    setIsSavedTeamSaving(true);
-    setSavedTeamsFeedback(null);
+    const isCurrent = beginTeamAction();
+    if (!isCurrent) return;
     setYahooFeedback(null);
 
-    const isCurrent = beginAction("teams");
     try {
       const currentSavedTeams = await reloadSavedTeams();
       if (!isCurrent()) return;
@@ -1967,7 +1980,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
       setSavedTeamsFeedback({ tone: "error", message });
       setYahooFeedback({ tone: "error", message });
     } finally {
-      if (isCurrent()) setIsSavedTeamSaving(false);
+      finishTeamAction(isCurrent);
     }
   }
 
@@ -3356,6 +3369,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
                               <button
                                 type="button"
                                 className={styles.secondaryButton}
+                                disabled={isSavedTeamSaving}
                                 onClick={() => handleEditSavedTeam(team)}
                               >
                                 Edit
@@ -3364,6 +3378,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
                                 <button
                                   type="button"
                                   className={styles.secondaryButton}
+                                  disabled={isSavedTeamSaving}
                                   onClick={() =>
                                     void handleSetDefaultSavedTeam(team)
                                   }
@@ -3374,6 +3389,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
                               <button
                                 type="button"
                                 className={styles.dangerButton}
+                                disabled={isSavedTeamSaving}
                                 onClick={() => void handleDeleteSavedTeam(team)}
                               >
                                 Delete

@@ -467,6 +467,89 @@ describe("saved teams", () => {
     expect(button().disabled).toBe(false);
   });
 
+  it.each([
+    { action: "Make Default", expectedDefault: "Alice Second", message: '"Alice Second" is now the default team.', remaining: ["Alice Team", "Alice Second"] },
+    { action: "Save Team", expectedDefault: "Alice Fourth", message: "Saved team created.", remaining: ["Alice Team", "Alice Second", "Alice Fourth"] },
+    { action: "Delete", expectedDefault: "Alice Team", message: '"Alice Second" was removed.', remaining: ["Alice Team"] },
+  ])("finishes $action before accepting a separate deletion", async ({ action, expectedDefault, message, remaining }) => {
+    const aliceTeams = () => db.state.rows.user_saved_teams.filter((team) => team.user_id === "alice");
+    db.state.rows.user_saved_teams.push({ ...aliceTeams()[1], id: "alice-third", name: "Alice Third" });
+    await open("saved-teams"); await screen.findByText("Alice Third"); await settle();
+    const buttons = (name: string) => screen.getAllByRole("button", { name }) as HTMLButtonElement[];
+    const gate = deferred();
+    const pause = vi.fn(async () => {
+      await gate.promise;
+      return { data: { session: db.state.session }, error: null };
+    });
+    if (action === "Delete") {
+      db.getSession.mockImplementationOnce(pause);
+      fireEvent.click(buttons("Delete")[1]);
+    } else {
+      db.state.hold = (request) => {
+        if (request.op === "update" && request.payload?.is_default === false) db.getSession.mockImplementationOnce(pause);
+      };
+      if (action === "Save Team") {
+        type("Team Name", "Alice Fourth");
+        fireEvent.click(screen.getByLabelText("Set as default team"));
+      }
+      fireEvent.click(buttons(action)[0]);
+    }
+    await waitFor(() => expect(pause).toHaveBeenCalledOnce());
+    const locked = ["Delete", "Make Default", "Edit"].flatMap(buttons).every((button) => button.disabled);
+    fireEvent.click(buttons("Delete")[2]);
+    await act(async () => gate.release()); await settle();
+
+    const defaults = () => aliceTeams().filter((team) => team.is_default).map((team) => team.name);
+    expect(defaults()).toEqual([expectedDefault]);
+    expect(aliceTeams().map((team) => team.name)).toContain("Alice Third");
+    expect(locked).toBe(true);
+    expect(screen.getByText(message)).toBeTruthy();
+    const third = buttons("Delete")[action === "Delete" ? 1 : 2];
+    expect(third.disabled).toBe(false);
+    fireEvent.click(third);
+    await screen.findByText('"Alice Third" was removed.');
+    expect(aliceTeams().map((team) => team.name)).toEqual(remaining);
+    expect(defaults()).toEqual([expectedDefault]);
+    expect(row("user_saved_teams", "bob")).toMatchObject({ id: "bob-team", is_default: true });
+    expect(writes().map((request) => request.actor)).toEqual(action === "Delete" ? ["alice", "alice"] : ["alice", "alice", "alice"]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("blocks a second team action even before the busy buttons render", async () => {
+    await open("saved-teams"); await screen.findByText("Alice Second"); await settle();
+    const [first, second] = screen.getAllByRole("button", { name: "Delete" }) as HTMLButtonElement[];
+    const edit = screen.getAllByRole("button", { name: "Edit" })[0];
+    let clickedBeforeRender = false;
+    db.getSession.mockImplementationOnce(async () => {
+      clickedBeforeRender = !first.disabled;
+      fireEvent.click(edit);
+      fireEvent.click(first);
+      return { data: { session: db.state.session }, error: null };
+    });
+    fireEvent.click(second); await settle();
+    expect(clickedBeforeRender).toBe(true);
+    expect(field("Team Name").value).toBe("");
+    expect(writes().map((request) => [request.actor, request.filters.id])).toEqual([["alice", "alice-second"]]);
+    expect(screen.getByText('"Alice Second" was removed.')).toBeTruthy();
+  });
+
+  it("allows a profile save while a team deletion awaits its session check", async () => {
+    const view = await open("saved-teams"); await screen.findByText("Alice Second"); await settle();
+    const gate = deferred();
+    db.getSession.mockImplementationOnce(async () => { await gate.promise; return { data: { session: db.state.session }, error: null }; });
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[1]);
+    await go(view, "profile"); await screen.findByDisplayValue("Alice Saved");
+    type("Display Name", "Alice New");
+    fireEvent.click(screen.getByRole("button", { name: "Save Profile" }));
+    await screen.findByText("Profile settings saved.");
+    await act(async () => gate.release()); await settle();
+    expect(writes().map((request) => [request.actor, request.table, request.op])).toEqual([
+      ["alice", "user_profiles", "upsert"], ["alice", "user_saved_teams", "delete"],
+    ]);
+    expect(row("user_profiles", "alice")!.display_name).toBe("Alice New");
+    expect(db.state.rows.user_saved_teams.some((team) => team.id === "alice-second")).toBe(false);
+  });
+
   it("does not add a team when the person changes after the old default was cleared", async () => {
     await open("saved-teams"); await screen.findByText("Alice Team"); await settle();
     type("Team Name", "Alice Third"); fireEvent.click(screen.getByLabelText("Set as default team"));
@@ -475,6 +558,8 @@ describe("saved teams", () => {
     await screen.findByText(/Refresh the page to continue/i);
     expect(document.body.textContent).not.toMatch(/nothing was changed/i);
     expect(writes().map((request) => request.op)).toEqual(["update"]);
+    expect(writes()[0].actor).toBe("alice");
+    expect((screen.getByRole("button", { name: "Save Team" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("stops part-way when the person changes between the two writes of one save", async () => {
