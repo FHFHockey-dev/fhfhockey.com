@@ -86,6 +86,45 @@ describe("verified owner testing access", () => {
     expect(await loadInSeasonAccess("member", { now, client })).toMatchObject({ eligible: true, grantingSources: ["patreon"] });
   });
 
+  it("checks freshness after the read and accepts the next verification on that same request", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(now);
+      const row = { ...patron, metadata: { ...patron.metadata, verified_at: new Date(now.getTime() - 3_600_000).toISOString() } };
+      const client = clientWith(null, null, [], { user_entitlements: { data: [row] } });
+      vi.mocked(refreshPatreonAccount, { partial: true }).mockImplementationOnce(async () => {
+        vi.setSystemTime(Date.now() + 80);
+        row.metadata.verified_at = new Date().toISOString();
+        return {};
+      });
+      const pending = loadInSeasonAccess("member", { client });
+      vi.setSystemTime(Date.now() + 1);
+      expect(await pending).toMatchObject({ eligible: true, grantingSources: ["patreon"] });
+      expect(refreshPatreonAccount).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+      vi.mocked(refreshPatreonAccount).mockReset();
+    }
+  });
+
+  it("drops an independent purchase that expires while a failed verification is pending", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(now);
+      const purchase = { ...paid, effective_to: new Date(now.getTime() + 1).toISOString() };
+      const stale = { ...patron, metadata: { ...patron.metadata, verified_at: "2026-09-25T00:00:00Z" } };
+      const client = clientWith(null, null, [purchase], { user_entitlements: { data: [stale] } });
+      vi.mocked(refreshPatreonAccount).mockImplementationOnce(async () => {
+        vi.setSystemTime(Date.now() + 1);
+        throw new Error("Unavailable");
+      });
+      expect(await loadInSeasonAccess("member", { client })).toMatchObject({ eligible: false, reason: "verification_unavailable" });
+    } finally {
+      vi.useRealTimers();
+      vi.mocked(refreshPatreonAccount).mockReset();
+    }
+  });
+
   it("reports a temporary verification failure after stale Patreon refresh fails", async () => {
     vi.mocked(refreshPatreonAccount).mockRejectedValueOnce(new Error("Provider unavailable"));
     const client = clientWith(null, null, [], { user_entitlements: { data: [{ ...patron, metadata: { ...patron.metadata, verified_at: "2026-09-25T00:00:00Z" } }] } });

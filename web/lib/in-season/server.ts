@@ -20,7 +20,6 @@ async function readAccessRows<T>(readPage: (from: number, to: number) => Promise
 }
 
 export async function loadInSeasonAccess(userId: string, options: { now?: Date; client?: typeof serviceRoleClient } = {}): Promise<InSeasonAccess> {
-  const now = options.now ?? new Date();
   const client = options.client ?? serviceRoleClient;
   // Reuse Draft Pro's verified owner allowlist, independent of paid or seasonal grants.
   // Only the server's Auth record can authorize testing access; never client metadata.
@@ -34,6 +33,9 @@ export async function loadInSeasonAccess(userId: string, options: { now?: Date; 
   const readPatreon = () => readAccessRows((from, to) => client.from("user_entitlements").select("source_provider,entitlement_key,entitlement_status,source_account_id,source_reference,effective_from,effective_to,metadata").eq("user_id", userId).eq("source_provider", "patreon").eq("entitlement_key", "patreon_supporter").order("id").range(from, to));
   const [grantResult, patreonResult] = await Promise.allSettled([readGrants(), readPatreon()]);
   let patreonRows = patreonResult.status === "fulfilled" ? patreonResult.value : [];
+  // A verification can go stale during the read, and its replacement can be
+  // stamped later still. Use the decision time at each step unless pinned.
+  let now = options.now ?? new Date();
   const stale = patreonRows.some((row) => {
     if (row.entitlement_status !== "active") return false;
     const verified = Date.parse(metadataString(row.metadata, "verified_at") ?? "");
@@ -48,6 +50,7 @@ export async function loadInSeasonAccess(userId: string, options: { now?: Date; 
       patreonVerificationFailed = true;
       patreonRows = [];
     }
+    now = options.now ?? new Date();
   }
   const grants: InSeasonGrant[] = (grantResult.status === "fulfilled" ? grantResult.value : []).map((row: any) => ({ source: row.source, reference: row.source_reference, status: row.status, effectiveFrom: row.effective_from, effectiveTo: row.effective_to }));
   for (const row of patreonRows) {
