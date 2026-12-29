@@ -6,6 +6,7 @@ import { anonymousWorkspace, contextStorageKey, readWorkspace, workspaceContextK
  * looked. Contents are compared, never times: Undo and provider plans don't move `asOf`. Nothing is merged. */
 type Reader = Pick<Storage, "getItem">;
 type Store = Pick<Storage, "getItem" | "setItem">;
+type Names = Reader & Partial<Pick<Storage, "key" | "length">>;
 
 /** The matchup values a week turn must keep: score, opponent, credited goalie starts and lineup locks. */
 export const matchupPart = (workspace: PlanningWorkspace) => JSON.stringify([workspace.realized ?? {}, workspace.opponent ?? null, workspace.rules.goalieMinimum.credited, workspace.lockedAssignments ?? []]);
@@ -20,8 +21,28 @@ export function samePlan(a: PlanningWorkspace, b: PlanningWorkspace): boolean {
   return overrides && chosen(a) === chosen(b);
 }
 
+/** Plans of this very person, league, team and dates that were stored under another time zone, the last saved first. The zone is
+ * part of a plan's name, and the league's own can become known only after the week has turned: then the plan is still there,
+ * but nothing asks for it (R-TZ). This only reads. Each comes back in the zone asked for; its moves are instants and stay. */
+export function plansInOtherZones(storage: Names, context: PlanningContext, principalId: string | null): Array<{ plan: PlanningWorkspace; zone: string; id: string }> {
+  const prefix = `${workspaceStorageKey(principalId)}:context:`, asked = JSON.parse(workspaceContextKey(context)) as unknown[], found: Array<{ plan: PlanningWorkspace; zone: string; id: string }> = [];
+  let count = 0;
+  try { count = storage.length ?? 0; } catch { /* refused storage lists nothing */ }
+  for (let index = 0; index < count; index++) try {
+    const key = storage.key?.(index);
+    if (!key?.startsWith(prefix) || key.endsWith(":undo")) continue;
+    const name = JSON.parse(decodeURIComponent(key.slice(prefix.length))) as unknown[], zone = name[6];
+    if (name.length !== asked.length || typeof zone !== "string" || zone === context.timeZone || !asked.slice(0, 6).every((part, at) => part === name[at])) continue;
+    const plan = readWorkspace({ getItem: own => own === key ? storage.getItem(key) : null }, { ...context, timeZone: zone }, principalId);
+    if (plan) found.push({ plan: { ...plan, context: { ...plan.context, timeZone: context.timeZone } }, zone, id: `zone:${key}:${plan.context.asOf}:${plan.intent.revision}` });
+  } catch { /* damaged, or another feature's key */ }
+  return found.sort((a, b) => Date.parse(b.plan.context.asOf) - Date.parse(a.plan.context.asOf) || b.plan.intent.revision - a.plan.intent.revision);
+}
+/** Something the manager would miss: a chosen move, a lineup lock or a typed score. */
+const holdsChoices = (plan: PlanningWorkspace) => plan.intent.steps.length > 0 || (plan.lockedAssignments ?? []).length > 0 || matchupPart(plan) !== matchupPart({ ...plan, realized: {}, opponent: null, lockedAssignments: [], rules: { ...plan.rules, goalieMinimum: { ...plan.rules.goalieMinimum, credited: null } } });
+
 /** What this tab last read or stored, by storage slot, so accounts, leagues and dates never mix. */
-export type SeenPlans = Map<string, { raw: string | null; plan: PlanningWorkspace | null; copies?: { shown: PlanningWorkspace; other: PlanningWorkspace } }>;
+export type SeenPlans = Map<string, { raw: string | null; plan: PlanningWorkspace | null; copies?: { shown: PlanningWorkspace; other: PlanningWorkspace; zone?: string; id?: string } }>;
 const look = (storage: Reader, context: PlanningContext, principalId: string | null) => {
   let raw: string | null = null;
   try { raw = storage.getItem(contextStorageKey(context, principalId)) ?? storage.getItem(workspaceStorageKey(principalId)); } catch { /* blocked storage holds nothing */ }
@@ -36,10 +57,10 @@ export function planIsStored(storage: Reader, plan: PlanningWorkspace, principal
 }
 /** The stored plan when it isn't the one this tab last saw and differs from `mine`; `unsaved` when `mine` also moved on.
  * `copies`: no other tab, but this browser held two different copies when the plan opened, and this is the one not shown. */
-export function newerStoredPlan(seen: SeenPlans, storage: Reader, mine: PlanningWorkspace, principalId: string | null): { plan: PlanningWorkspace; unsaved: boolean; copies?: true } | null {
+export function newerStoredPlan(seen: SeenPlans, storage: Reader, mine: PlanningWorkspace, principalId: string | null): { plan: PlanningWorkspace; unsaved: boolean; copies?: true; zone?: string; id?: string } | null {
   const last = seen.get(contextStorageKey(mine.context, principalId)), raw = look(storage, mine.context, principalId), copies = last?.copies;
   if (raw === null) return null;
-  const other = copies && !sameCopy(copies.other, mine) ? { plan: copies.other, unsaved: !sameCopy(copies.shown, mine), copies: true as const } : null;
+  const other = copies && !sameCopy(copies.other, mine) ? { plan: copies.other, unsaved: !sameCopy(copies.shown, mine), copies: true as const, zone: copies.zone, id: copies.id } : null;
   if (raw === last?.raw) return other;
   const plan = readWorkspace(storage, mine.context, principalId);
   if (!plan || last?.plan && samePlan(last.plan, plan) || samePlan(plan, mine)) return other;
@@ -93,6 +114,14 @@ export function seeCopies(seen: SeenPlans, storage: Reader, shown: PlanningWorks
   const slot = contextStorageKey(shown.context, principalId), entry = seen.get(slot);
   if (other && entry) seen.set(slot, { ...entry, copies: { shown, other } });
 }
+/** When the manager opens dates: a different plan for them under another zone is asked about like any second copy, once.
+ * Opening it puts it under the league's zone; the record it came from is never written to. */
+export function seeOtherZone(seen: SeenPlans, storage: Names, shown: PlanningWorkspace, settled: readonly string[], principalId: string | null): void {
+  const slot = contextStorageKey(shown.context, principalId), entry = seen.get(slot);
+  if (!entry || entry.copies) return;
+  const other = plansInOtherZones(storage, shown.context, principalId).find(({ plan, id }) => !settled.includes(id) && holdsChoices(plan) && !sameCopy(plan, shown));
+  if (other) seen.set(slot, { ...entry, copies: { shown, other: other.plan, zone: other.zone, id: other.id } });
+}
 /** Before another plan becomes the last one opened. Opening stores nothing, so a draft that has no copy under its own dates
  * gets one now; a copy that differs from the one there is put aside, to be asked about when those dates open again.
  * False when it doesn't fit, so nothing may take its place. */
@@ -123,9 +152,10 @@ export function settlePutAside(storage: Store, mine: PlanningWorkspace, undo: re
   const aside = parkedPlan(storage, mine.context, principalId)?.workspace, key = workspaceContextKey(mine.context);
   if (aside && [mine, ...undo].some(plan => workspaceContextKey(plan.context) === key && sameCopy(plan, aside))) parkPlan(storage, mine, null, principalId);
 }
-/** Leaving these dates stores nothing over either copy, unless their matchups differ: a week turn keeps only one of those. */
-export const mayLeaveCopies = (offer: { plan: PlanningWorkspace; unsaved: boolean; copies?: true }, mine: PlanningWorkspace) =>
-  offer.copies === true && !offer.unsaved && matchupPart(offer.plan) === matchupPart(mine);
+/** Leaving these dates stores nothing over either copy, unless their matchups differ: a week turn keeps only one of those.
+ * A copy under another zone has a record of its own, so it stays whatever it holds. */
+export const mayLeaveCopies = (offer: { plan: PlanningWorkspace; unsaved: boolean; copies?: true; zone?: string }, mine: PlanningWorkspace) =>
+  offer.copies === true && !offer.unsaved && (offer.zone !== undefined || matchupPart(offer.plan) === matchupPart(mine));
 /** What two versions of a plan disagree on, in the manager's words. */
 export function planDifferences(a: PlanningWorkspace, b: PlanningWorkspace): string {
   const [one, two] = [filled(a), filled(b)], differ = (pick: (plan: PlanningWorkspace) => unknown) => JSON.stringify(pick(one)) !== JSON.stringify(pick(two));
