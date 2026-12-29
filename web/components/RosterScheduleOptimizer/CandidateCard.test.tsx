@@ -15,7 +15,7 @@ const props = { player, plan, rank: 1, snapshot: null, categories: false, exclud
   details: () => "Lost active contribution: 1 AGP, 3 points.", select: vi.fn(), add: vi.fn(),
   selectPlan: vi.fn(), canSelectPlan: true, markAvailable: vi.fn() };
 
-const swap = { name: "Use this swap: add Available Wing, drop drop" };
+const swap = { name: "Choose this move: Available Wing in, drop out" };
 
 describe("complete acquisition card presentation", () => {
   it("shows a free agent's game and projection beyond the first week of the range", () => {
@@ -109,7 +109,7 @@ describe("complete acquisition card presentation", () => {
     render(<CandidateCard {...props} players={[player, dropped]} />);
     expect(screen.getByRole("button", { name: "Rostered Center" })).toBeTruthy();
     expect(screen.getByText("BOS · C")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Use this swap: add Available Wing, drop Rostered Center" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Choose this move: Available Wing in, Rostered Center out" })).toBeTruthy();
   });
   it("shows both nets on a swap, the goal's larger (blueprint D4), and with no plan only the metric that ranks it (TJ 2026-12-06)", () => {
     const shown = (view: ReturnType<typeof render>) => Array.from(view.container.querySelectorAll("[data-shown]")).map(node => node.getAttribute("data-metric"));
@@ -237,7 +237,7 @@ describe("complete acquisition card presentation", () => {
     const { container } = render(<CandidateCard {...props} player={{ ...player, lastFive: { games: 5, stats: { GOALS: 2, POINTS: 2, SHOTS_ON_GOAL: 14 } } }} />);
     const card = container.querySelector("article")!, footer = card.querySelector('[class*="footer"]')!;
     expect(footer.querySelector('[class*="notes"]')?.textContent).toContain("+1 active game, +4 projected points");
-    expect(footer.querySelector("button")?.textContent).toBe("Use this swap");
+    expect(footer.querySelector("button")?.textContent).toBe("Choose");
     expect(card.querySelectorAll('[class*="boxScore"]')).toHaveLength(1);
     // The box score leads the notes column beside the action (TJ 2026-11-23), so moves, schedule (when dated) and the
     // footer are the only body rows.
@@ -361,7 +361,7 @@ describe("swaps against holding the roster", () => {
     expect(screen.getByRole("article").getAttribute("data-gain")).toBe("false");
     expect(screen.queryByText(/^No gain/)).toBeNull();
     // The add drops nobody and its extra games are known, so the manager may still choose it.
-    expect((screen.getByRole("button", { name: "Use this swap: add Available Wing" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: "Choose this move: Available Wing in" }) as HTMLButtonElement).disabled).toBe(false);
   });
   it("holds a verified category swap that loses starts or improves no category", () => {
     const row = (delta: number, direction: "higher" | "lower" = "higher") => ({ key: "GAA", direction, ratio: true, multiplier: 1, before: 1, after: 1 + delta, delta, gain: null, sacrifice: null, components: null, opponent: 1, coverage: "known" as const, reason: null });
@@ -379,12 +379,12 @@ describe("a swap ranked for the manager's category (TJ #344)", () => {
   const render_ = (over: Partial<CandidatePlan>, focus: { key: string; direction: "higher" | "lower" } | null = { key: "SHOTS_ON_GOAL", direction: "higher" }, extra = {}) => {
     cleanup();
     render(<CandidateCard {...props} categories focus={focus} canSelectPlan selectPlan={vi.fn()} plan={{ ...plan, netPoints: null, categoryComparisonVerified: false, ...over }} {...extra} />);
-    return screen.getByRole("button", { name: /^Use this swap/ }) as HTMLButtonElement;
+    return screen.getByRole("button", { name: /^Choose this move/ }) as HTMLButtonElement;
   };
   const shots = [change("SHOTS_ON_GOAL", 14), change("HITS", -2)];
   it("allows a known improvement with a lost start and no opponent, and says what it is for and what it costs", () => {
     const button = render_({ netAGP: -1, categoryBreakdown: shots });
-    expect([button.disabled, button.textContent]).toEqual([false, "Use this swap for SOG"]);
+    expect([button.disabled, button.textContent]).toEqual([false, "Choose for SOG"]);
     expect(screen.getByText("+14 for SOG. Costs you 1 start")).toBeTruthy();
     expect(screen.getByText(/^HIT -2/)).toBeTruthy();
   });
@@ -416,7 +416,7 @@ describe("a swap ranked for the manager's category (TJ #344)", () => {
   });
   it("keeps today's rule when no category is chosen", () => {
     const button = render_({ netAGP: -1, categoryBreakdown: shots }, null);
-    expect([button.disabled, button.textContent]).toEqual([true, "Use this swap"]);
+    expect([button.disabled, button.textContent]).toEqual([true, "Choose"]);
   });
   it("blocks a worse, equal or unknown change, an unknown allowance, and an Out player", () => {
     for (const delta of [-3, 0, null]) expect(render_({ netAGP: 2, categoryBreakdown: [change("SHOTS_ON_GOAL", delta)] }).disabled).toBe(true);

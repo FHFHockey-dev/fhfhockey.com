@@ -397,7 +397,7 @@ describe("RSO Best Fit player details", () => {
     const { fetcher } = await mount({ stats: { GOALS: 1, ASSISTS: 0 }, pickup: "open spot" });
     const browser = screen.getByRole("region", { name: "Candidate browser" }), before = JSON.stringify(savedIntent());
     const tabs = within(screen.getByRole("navigation", { name: "Workspace views" })), tab = () => tabs.getAllByRole("button").find(button => button.getAttribute("aria-current"))!.textContent; fireEvent.click(tabs.getByRole("button", { name: "Candidates" }));
-    const tryIt = await within(browser).findByRole("button", { name: /^Preview this swap: add Useful pickup/ }), summary = screen.getByLabelText("Plan summary"), totals = summary.textContent;
+    const tryIt = await within(browser).findByRole("button", { name: /^Preview this move: Useful pickup/ }), summary = screen.getByLabelText("Plan summary"), totals = summary.textContent;
     const stored = () => JSON.stringify(Object.entries(localStorage).sort());
     // The page may still be remembering the lineup it shows, preview or not: compare from the moment the storage is quiet.
     for (let last = "", quiet = 0; quiet < 5; last = stored()) { await new Promise(resolve => setTimeout(resolve, 50)); quiet = stored() === last ? quiet + 1 : 0; } const kept = stored(), calls = fetcher.mock.calls.length;
@@ -410,17 +410,17 @@ describe("RSO Best Fit player details", () => {
     await new Promise(resolve => setTimeout(resolve, 100)); expect(JSON.stringify(savedIntent())).toBe(before); expect(stored()).toBe(kept);
     expect([tab(), document.activeElement === trial]).toEqual(["Week", true]);
     fireEvent.click(within(trial).getByRole("button", { name: "Go back" })); expect(screen.queryByRole("region", { name: "Preview" })).toBeNull(); expect(tab()).toBe("Candidates"); expect(JSON.stringify(savedIntent())).toBe(before); expect(stored()).toBe(kept); expect(fetcher.mock.calls.length).toBe(calls); expect(summary.textContent).toBe(totals);
-    fireEvent.click(within(browser).getByRole("button", { name: /^Preview this swap: add Useful pickup/ })); const again = await screen.findByRole("region", { name: "Preview" });
+    fireEvent.click(within(browser).getByRole("button", { name: /^Preview this move: Useful pickup/ })); const again = await screen.findByRole("region", { name: "Preview" });
     // The page's own league check still comes first, here as on the card.
-    const use = () => within(screen.getByRole("region", { name: "Preview" })).getByRole("button", { name: "Use this swap" }) as HTMLButtonElement;
-    await within(again).findByRole("button", { name: "Use this swap" }); expect(use().disabled).toBe(true); expect(within(again).getByText(/^Check your league/)).toBeTruthy();
+    const use = () => within(screen.getByRole("region", { name: "Preview" })).getByRole("button", { name: /^Choose this move/ }) as HTMLButtonElement;
+    await within(again).findByRole("button", { name: /^Choose this move/ }); expect(use().disabled).toBe(true); expect(within(again).getByText(/^Check your league/)).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: /^Confirm/ })[0]); await waitFor(() => expect(use().disabled).toBe(false)); fireEvent.click(use());
     await waitFor(() => expect(savedIntent().steps.map((step: { playerId: string }) => step.playerId)).toEqual(["9"])); expect(screen.queryByRole("region", { name: "Preview" })).toBeNull();
   });
   it("My Roster names the same next drop as the preview, and its own again afterwards (TJ 2026-12-28)", async () => {
     await mount({ stats: { GOALS: 2, ASSISTS: 0 }, ownership: 10, benchStats: { GOALS: 1, ASSISTS: 0 }, pickup: "full roster" });
     const browser = screen.getByRole("region", { name: "Candidate browser" }), line = () => screen.getByText(/^(Selected|Suggested) drop$|^Next drop after this move$/).closest("p")!.textContent;
-    const preview = await within(browser).findByRole("button", { name: "Preview this swap: add Useful pickup, drop Synthetic player" }), own = line(); expect(own).toMatch(/^Suggested drop/); fireEvent.click(preview); const box = await screen.findByRole("region", { name: "Preview" });
+    const preview = await within(browser).findByRole("button", { name: "Preview this move: Useful pickup in, Synthetic player out" }), own = line(); expect(own).toMatch(/^Suggested drop/); fireEvent.click(preview); const box = await screen.findByRole("region", { name: "Preview" });
     await waitFor(() => expect(box.textContent).toContain("Next drop after that: Benched player, ")); expect(line()).toMatch(/^Next drop after this move\s*Benched player/);
     fireEvent.click(within(box).getByRole("button", { name: "Go back" })); expect(line()).toBe(own);
   });
@@ -435,7 +435,7 @@ describe("RSO Best Fit player details", () => {
     expect((await screen.findAllByText(/^Out of date: a new day started at 3:00 a\.m\. ET.* and the update didn't load\./))[0].textContent).toContain("Recalculate before using this plan.");
     expect(reads()).toBe(before + 1);
     for (let look = 0; look < 3; look++) document.dispatchEvent(new Event("visibilitychange"));
-    for (const use of within(screen.getByRole("region", { name: "Candidate browser" })).queryAllByRole("button", { name: /^Use this swap/ })) expect((use as HTMLButtonElement).disabled).toBe(true);
+    for (const use of within(screen.getByRole("region", { name: "Candidate browser" })).queryAllByRole("button", { name: /^Choose this move/ })) expect((use as HTMLButtonElement).disabled).toBe(true);
     expect(reads()).toBe(before + 1);
     fetcher.mockImplementation(answer);
     fireEvent.click(screen.getByRole("button", { name: "Recalculate" }));

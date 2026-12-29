@@ -6,7 +6,7 @@ import type { NextDrop } from "lib/rosterScheduleOptimizer/nextDrop";
 import type { PlanningObjective, PlanStep } from "lib/rosterScheduleOptimizer/planningTypes";
 import { planningDay } from "lib/rosterScheduleOptimizer/planningDates";
 import { IF_MINIMUM_REACHED } from "lib/rosterScheduleOptimizer/pointsComparison";
-import { signedPoints, type PlanGrid, type PlanMove } from "./planGrid";
+import { moveName, signedPoints, type PlanGrid, type PlanMove } from "./planGrid";
 import { dayText, startsText } from "./TodayMoves";
 import styles from "./TrySwap.module.scss";
 
@@ -43,7 +43,7 @@ function NextLine({ next, nameOf }: { next: NextDrop; nameOf: Props["nameOf"] })
     {spared && ` ${nameOf(spared.playerId)} would have fewer${spared.pointsLeft === null ? "" : `, ${spared.pointsLeft.toFixed(1)}`}, but is protected ${spared.until ? `until the first game for you, on ${dayText(spared.until.date)}` : "while a game is left to play"}.`}</p>;
 }
 
-/** Shows a swap in the week without choosing it: nothing here writes the plan until "Use this swap". */
+/** Shows a swap in the week without choosing it: nothing here writes the plan until "Choose". */
 export default function TrySwap({ trial, objective, check, ask, nameOf, chosen, unavailable, onUse, onStop, grid, plain, onNext, slot, focusBox = false, ...week }: Props) {
   const [verdict, setVerdict] = useState<{ trial: SwapTrial; check: Props["check"]; result: MoveCheck | null } | null>(null), box = useRef<HTMLElement>(null), weekView = useRef<HTMLDivElement>(null);
   // The page builds the question anew each time; it counts as a new one only when its content changes.
@@ -67,7 +67,7 @@ export default function TrySwap({ trial, objective, check, ask, nameOf, chosen, 
   const bar = <section ref={box} tabIndex={-1} className={styles.bar} aria-label="Preview">
     <strong className={styles.tag}>PREVIEW, not saved</strong>
     <p role="status">{moves.flatMap((move, index) => index ? ["; ", move] : [move])}. {facts && "The other days are worked out again. "}Your plan hasn&apos;t changed.</p>
-    <div className={styles.actions}>{facts && !trial.later && <button type="button" className={styles.use} disabled={Boolean(blocked)} aria-describedby={note ? "rso-trial-note" : undefined} onClick={onUse}>Use this swap</button>}<button type="button" className={styles.back} onClick={onStop}>Go back</button></div>
+    <div className={styles.actions}>{facts && !trial.later && <button type="button" className={styles.use} disabled={Boolean(blocked)} aria-describedby={note ? "rso-trial-note" : undefined} aria-label={moveName("Choose", trial.steps.filter(step => step.type === "add").map(step => nameOf(step.playerId)), trial.steps.flatMap(step => step.type === "drop" ? nameOf(step.playerId) : step.dropPlayerId ? nameOf(step.dropPlayerId) : []))} onClick={onUse}>Choose</button>}<button type="button" className={styles.back} onClick={onStop}>Go back</button></div>
     {!settled ? <p className={styles.fact}>Working out the week with this move…</p> : !result ? <p className={styles.fact}>This swap can&apos;t be checked right now, so there is nothing to show.</p>
       : !facts ? <p className={styles.fact}>{unavailable ? <>This move can&apos;t be shown yet. <span>{unavailable}</span></> : "This swap breaks a league rule with your roster as it is now."}</p>
         : <div className={styles.fact}><p><b>What changes:</b> {week.pointsLeague && <><b data-sign={points === null || Math.abs(points) < 0.05 ? undefined : points > 0 ? "up" : "down"}>{points === null ? "points unknown" : `${signedPoints(points)} pts`}</b>{points !== null && facts.conditional && ` ${IF_MINIMUM_REACHED}`}, </>}

@@ -263,7 +263,7 @@ it("orders unranked discovery by verified upcoming team games without inventing 
   expect(screen.queryAllByLabelText(/^Result /)).toHaveLength(0);
   for (const article of screen.getAllByRole("article")) {
     expect(within(article).queryByLabelText("Net plan comparison")).toBeNull();
-    expect(within(article).queryByRole("button", { name: /^Use this swap/ })).toBeNull();
+    expect(within(article).queryByRole("button", { name: /^Choose this move/ })).toBeNull();
   }
   fixture.candidates = [{ playerId: "alpha", complete: true, plans: [{ objective: "outcome", steps: [], netAGP: 1, netPoints: 3, dropped: [], displacedPlayerIds: [] }] }];
   view.rerender(<CandidateBrowser {...props} calendar={calendar} />);
@@ -481,7 +481,7 @@ it.each([[false, "best"], [true, "best"], [false, "zero tie"], [true, "zero tie"
   const out = screen.getAllByRole("article").find(card => card.getAttribute("data-rso-candidate-id") === "out")!;
   expect(ids().at(-1)).toBe("out");
   expect(within(out).queryByLabelText(/^Result /)).toBeNull();
-  expect((within(out).getByRole("button", { name: /^Use this swap/ }) as HTMLButtonElement).disabled).toBe(true);
+  expect((within(out).getByRole("button", { name: /^Choose this move/ }) as HTMLButtonElement).disabled).toBe(true);
   // Still findable and inspectable by name.
   fireEvent.click(screen.getByText("Find & filter"));
   fireEvent.change(screen.getByRole("searchbox", { name: "Find candidate" }), { target: { value: "Hurt" } });
@@ -503,7 +503,7 @@ it.each([["points", "loser"], ["schedule", "fewer"]] as const)("lists swaps that
     expect(last.getAttribute("data-rso-candidate-id")).toBe(losing);
     expect(cards.map(card => within(card).queryByLabelText(/^Result /)?.textContent ?? null)).toEqual(["1", "2", "3", null]);
     expect(last.getAttribute("data-gain")).toBe("false");
-    expect((within(last).getByRole("button", { name: /^Use this swap/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(last).getByRole("button", { name: /^Choose this move/ }) as HTMLButtonElement).disabled).toBe(true);
     expect(within(last).getByText(/^No gain: /)).toBeTruthy();
   };
   check();
@@ -531,7 +531,7 @@ it.each(["points", "schedule"] as const)("says Hold is still best only when a sw
   };
   expect(show({ maybe, worse })).toBeTruthy();
   expect(within(screen.getAllByRole("article")[0]).getByText(/^Uncertain: /)).toBeTruthy();
-  expect((within(screen.getAllByRole("article")[0]).getByRole("button", { name: /^Use this swap/ }) as HTMLButtonElement).disabled).toBe(false);
+  expect((within(screen.getAllByRole("article")[0]).getByRole("button", { name: /^Choose this move/ }) as HTMLButtonElement).disabled).toBe(false);
   expect(show({ maybe, sure })).toBeNull(); expect(show({ maybe, proven })).toBeNull();
   expect(show({ worse })).toBeNull(); expect(screen.getByText("No swap we compared beats holding your roster.")).toBeTruthy();
   // Filtering the sure gain out of view doesn't make Hold the best choice.

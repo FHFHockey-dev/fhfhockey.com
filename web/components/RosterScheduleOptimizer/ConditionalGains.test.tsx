@@ -24,7 +24,7 @@ it("Today lists them after the confirmed moves, labelled, with one prompt, and e
   const apart = within(screen.getByRole("region", { name: "If you reach your goalie minimum" })); const gains = apart.getAllByRole("definition"); expect(gains.map(row => row.textContent)).toEqual(Array(4).fill(`+1 start, +20 pts ${LABEL}`));
   // Heard with every gain, seen once in a move, under its last one.
   expect(gains.map(row => row.querySelector("small")!.className !== "")).toEqual([true, false, true, false]); expect(apart.queryByText("Skater")).toBeNull();
-  expect(screen.getAllByText("ASK")).toHaveLength(1); expect(apart.getAllByRole("button", { name: /^Use this swap/ })).toHaveLength(2);
+  expect(screen.getAllByText("ASK")).toHaveLength(1); expect(apart.getAllByRole("button", { name: /^Choose this move/ })).toHaveLength(2);
   // The confirmed list carries neither the label nor him.
   const sure = screen.getByRole("region", { name: "Best for the rest of the matchup" }).textContent!; expect(sure).not.toContain(LABEL); expect(sure).not.toContain("Goalie");
 });

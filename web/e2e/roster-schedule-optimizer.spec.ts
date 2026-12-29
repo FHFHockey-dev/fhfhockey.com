@@ -479,7 +479,7 @@ for (const opponentKnown of [true, false]) test(`category guide ${opponentKnown 
     const first = page.getByRole("region", { name: "Candidate browser" }).getByRole("article").first();
     await expect(first).toHaveAttribute("data-rso-candidate-id", players[2].id);
     await expect(first).toContainText(/for SOG\. Costs you 1 start/);
-    await expect(first.getByRole("button", { name: /^Use this swap.*for SOG$/ })).toBeEnabled();
+    await expect(first.getByRole("button", { name: /^Choose this move.*for SOG$/ })).toBeEnabled();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     await shot("ranked");
     // Asking for a category from the guide leaves Today for Full Week, where the ranking is.
@@ -824,7 +824,7 @@ test("Yahoo timeout retains schedule analysis and matchup-week navigation withou
   await openSetupTab(page, "Filters");
   await page.getByRole("button", { name: "All players", exact: true }).click();
   const candidateBrowser = page.getByRole("region", { name: "Candidate browser" });
-  await expect(candidateBrowser.getByRole("button", { name: /^Use this swap/ })).toHaveCount(0);
+  await expect(candidateBrowser.getByRole("button", { name: /^Choose this move/ })).toHaveCount(0);
   await expect(candidateBrowser.getByText("Net AGP", { exact: true })).toHaveCount(0);
   await openDisclosure(page, /^More tools$/);
   await openDisclosure(page, /^Why add\/drop plans may be unavailable$/);
@@ -840,7 +840,7 @@ test("Yahoo timeout retains schedule analysis and matchup-week navigation withou
   await expect(page.getByRole("region", { name: "Week", exact: true }).getByRole("table")).toContainText("A. Center");
   await openSetupTab(page, "Filters");
   await page.getByRole("button", { name: "All players", exact: true }).click();
-  await expect(candidateBrowser.getByRole("button", { name: /^Use this swap/ })).toHaveCount(0);
+  await expect(candidateBrowser.getByRole("button", { name: /^Choose this move/ })).toHaveCount(0);
   await expect(candidateBrowser.getByText("Net AGP", { exact: true })).toHaveCount(0);
   await expectDesktopFrameVisible(page);
   await page.screenshot({ path: testInfo.outputPath("rso-timeout-schedule.png"), fullPage: true });
@@ -1587,7 +1587,7 @@ test("candidate feedback views preserve eligibility, availability and planned-ad
   await expect(browser.locator("button").filter({ hasText: /^(Zeta Free Agent|Alpha Unknown)/ }).first()).toContainText("Zeta Free Agent");
   // An unknown allowance still ranks (fdd393195), but the swap can't be used until the league's adds are set.
   expect(forecasts.filter(row => row.playerId === high.id).reduce((sum, row) => sum + row.stats.GOALS!, 0)).toBe(20);
-  await expect(browser.getByRole("button", { name: /^Use this swap: add Zeta Free Agent/ })).toBeDisabled();
+  await expect(browser.getByRole("button", { name: /^Choose this move: Zeta Free Agent/ })).toBeDisabled();
   await openDisclosure(page, /^Why some players aren't ranked$/);
   await expect(browser.getByRole("list", { name: "Why some players aren't ranked" })).toContainText("Your league's add rules (timing or moves left) aren't set yet.");
   await browser.getByRole("button", { name: /^Zeta Free Agent/ }).scrollIntoViewIfNeeded();
@@ -1941,14 +1941,14 @@ test("Audit1 native candidate Worker finds complete swaps before any plan is sel
   const card = page.locator('[data-rso-candidate-id="fhfh:140"]');
   await expect(card.getByText("Net Pts", { exact: true }).locator("..").locator("strong")).toHaveText("+999");
   await expect(card).toContainText("Owned Weak");
-  await expect(card.getByRole("button", { name: /^Use this swap: add Strongest Last Candidate, drop Owned Weak$/ })).toBeDisabled();
+  await expect(card.getByRole("button", { name: /^Choose this move: Strongest Last Candidate in, Owned Weak out$/ })).toBeDisabled();
   await openSetupTab(page, "League & Scoring");
   await page.locator("#rso-rule-settings").getByRole("button", { name: "Confirm manual lineup settings", exact: true }).click();
   await openSetupTab(page, "League & Scoring");
-  await expect(card.getByRole("button", { name: /^Use this swap: add Strongest Last Candidate, drop Owned Weak$/ })).toBeEnabled();
+  await expect(card.getByRole("button", { name: /^Choose this move: Strongest Last Candidate in, Owned Weak out$/ })).toBeEnabled();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:anonymous")!).intent.steps)).toEqual([]);
   await page.reload();
-  const useSwap = card.getByRole("button", { name: /^Use this swap: add Strongest Last Candidate, drop Owned Weak$/ });
+  const useSwap = card.getByRole("button", { name: /^Choose this move: Strongest Last Candidate in, Owned Weak out$/ });
   await expect(useSwap).toBeEnabled();
   await expect(page.getByRole("button", { name: "Confirm manual lineup settings", exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:anonymous")!).intent.steps)).toEqual([]);

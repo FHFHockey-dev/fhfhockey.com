@@ -5,7 +5,7 @@ import type { TodayWindow } from "lib/rosterScheduleOptimizer/todayWindow";
 import { planningDay, planningDayStart } from "lib/rosterScheduleOptimizer/planningDates";
 import { IF_MINIMUM_REACHED } from "lib/rosterScheduleOptimizer/pointsComparison";
 import { clock, dayTurnText, moment, viewerZone } from "lib/rosterScheduleOptimizer/turnTimes";
-import { startsNet } from "./planGrid";
+import { moveName, startsNet } from "./planGrid";
 import styles from "./TodayMoves.module.scss";
 
 const SHOWN = 5;
@@ -62,9 +62,9 @@ export default function TodayMoves({ window, rankings, loading, now, endDate, ca
       {planNote && <p>{planNote}</p>}
       {usable && blocked && <p id={blocked}>Adds left for these dates are unknown. Set them in League rules to use this swap.</p>}
       {onPreview || usable && onUse ? <div className={styles.actions}>{onPreview && <button type="button" className={styles.show} aria-pressed={previewed === item.steps} disabled={outOfDate}
-        aria-label={`Preview this swap: add ${name(item.playerId)}${item.dropPlayerId ? `, drop ${name(item.dropPlayerId)}` : ""}${usable ? "" : `, for ${dayName}`}`} onClick={() => onPreview(item.steps, usable && canUse && item.budgetVerified, !usable)}>Preview</button>}
+        aria-label={`${moveName("Preview", [name(item.playerId)], item.dropPlayerId ? [name(item.dropPlayerId)] : [])}${usable ? "" : `, for ${dayName}`}`} onClick={() => onPreview(item.steps, usable && canUse && item.budgetVerified, !usable)}>Preview</button>}
       {usable && onUse && <button type="button" className={styles.use} disabled={!canUse || !item.budgetVerified} aria-describedby={!canUse ? reasonId : blocked}
-        aria-label={`Use this swap: add ${name(item.playerId)}${item.dropPlayerId ? `, drop ${name(item.dropPlayerId)}` : ""}`} onClick={() => onUse(item.steps)}>Use this swap</button>}</div> : null}
+        aria-label={moveName("Choose", [name(item.playerId)], item.dropPlayerId ? [name(item.dropPlayerId)] : [])} onClick={() => onUse(item.steps)}>Choose</button>}</div> : null}
     </li>;
   };
   /** One sentence on why the week plan on screen drops someone else for the same pickup, or null (TJ #533). */

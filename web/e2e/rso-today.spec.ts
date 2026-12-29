@@ -43,7 +43,7 @@ async function open(page: Page, at: string, addsEnd = "2026-10-12T07:00:00Z", we
   await expect(browser.getByRole("button", { name: "Full Week", exact: true })).toHaveAttribute("aria-pressed", "true");
   await browser.getByRole("button", { name: "Today", exact: true }).click();
   return { browser, reads: () => reads, setServerTime: (value: string) => { serverTime = value; },
-    list: (name: string) => browser.getByRole("region", { name, exact: true }).getByRole("listitem"), uses: () => browser.getByRole("button", { name: /^Use this swap/ }) };
+    list: (name: string) => browser.getByRole("region", { name, exact: true }).getByRole("listitem"), uses: () => browser.getByRole("button", { name: /^Choose this move/ }) };
 }
 
 for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`ranks the matchup and tonight, closes at the first lock and previews Saturday, at ${width}px`, async ({ page }) => {
@@ -73,7 +73,7 @@ test("using a Today move selects it, and it is still selected after the day turn
   await page.setViewportSize({ width: 1440, height: 900 });
   const { browser, list, uses, reads, setServerTime } = await open(page, "2026-10-06T19:00:00Z");
   await expect(list("Best tonight")).toHaveCount(1, { timeout: 60_000 });
-  await browser.getByRole("region", { name: "Best tonight" }).getByRole("button", { name: "Use this swap: add Tonight Pickup" }).click();
+  await browser.getByRole("region", { name: "Best tonight" }).getByRole("button", { name: "Choose this move: Tonight Pickup in" }).click();
   await page.getByRole("group", { name: "Schedule view" }).getByRole("button", { name: "Plan", exact: true }).click();
   const chosen = page.getByRole("region", { name: "Plan details" }).getByText("ADD Tonight Pickup").first();
   await expect(chosen).toBeVisible({ timeout: 30_000 });

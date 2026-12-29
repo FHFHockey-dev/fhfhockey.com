@@ -12,6 +12,7 @@ import ForecastPoints from "./ForecastPoints";
 import type { PlanningPlayer, PlanningSnapshot, PlanStep, ScoringCategory } from "lib/rosterScheduleOptimizer/planningTypes";
 import type { CanonicalSchedule } from "./canonicalSchedule";
 import Image from "next/image";
+import { moveName } from "./planGrid";
 import styles from "./CandidateCard.module.scss";
 
 const number1 = (value: number) => Number.isInteger(value) ? String(value) : value.toFixed(1);
@@ -256,7 +257,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
             </div>;
           })}
         </div>
-        {/* Text actions sit beside the name (TJ 2026-11-23), so the footer holds only the notes and Use this swap. */}
+        {/* Text actions sit beside the name (TJ 2026-11-23), so the footer holds only the notes, Preview and Choose. */}
         {textActions && <div className={styles.topActions}>
           {!(plan && selectPlan) && ACQUIRABLE.includes(player.availability) && <button className={styles.textButton} disabled={actionsExpired} aria-describedby={actionsExpired ? selectPlanReasonId : undefined} onClick={() => add(player)}>Select add</button>}
           {!plan && evaluationState === "completed" && diagnostic?.status === "not_selected" && compare
@@ -313,11 +314,11 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
           {allowanceReasonId && <p id={allowanceReasonId} className={styles.warning}>Adds left for these dates are unknown. Set them in League rules to use this swap.</p>}
         </div>
         {plan && (tryPlan || selectPlan) ? <div className={styles.actions}>{tryPlan ? <button type="button" className={styles.tryAction} disabled={actionsExpired} aria-pressed={trying}
-          aria-label={`Preview this swap: add ${player.name}${drops.length ? `, drop ${drops.map(nameOf).join(", ")}` : ""}`} onClick={() => tryPlan(plan.steps, Boolean(selectionAvailable))}>Preview</button> : null}
+          aria-label={moveName("Preview", [player.name], drops.map(nameOf))} onClick={() => tryPlan(plan.steps, Boolean(selectionAvailable))}>Preview</button> : null}
         {selectPlan ? <button className={styles.action} disabled={!canSelectPlan || !selectionAvailable}
           aria-describedby={!canSelectPlan ? selectPlanReasonId : lossReasonId ?? allowanceReasonId}
-          aria-label={`Use this swap: add ${player.name}${drops.length ? `, drop ${drops.map(nameOf).join(", ")}` : ""}${focus ? `, for ${focusLabel}` : ""}`}
-          onClick={() => selectPlan(plan.steps)}>{focus ? `Use this swap for ${focusLabel}` : "Use this swap"}</button> : null}</div> : null}
+          aria-label={`${moveName("Choose", [player.name], drops.map(nameOf))}${focus ? `, for ${focusLabel}` : ""}`}
+          onClick={() => selectPlan(plan.steps)}>{focus ? `Choose for ${focusLabel}` : "Choose"}</button> : null}</div> : null}
       </div>
     </div>
   </article>;

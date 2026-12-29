@@ -22,25 +22,25 @@ const onUse = vi.fn();
 const show = (at: string, over: Partial<Parameters<typeof TodayMoves>[0]> = {}, ruled: Partial<typeof rules> | object = {}) => { cleanup(); onUse.mockClear(); const now = new Date(at);
   render(<TodayMoves window={todayWindow(games, { ...rules, ...ruled }, now)} rankings={rankings} loading={false} now={now} endDate="2026-12-27" categories={false} players={players} canUse onUse={onUse} select={vi.fn()} {...over} />); };
 const state = () => screen.getAllByRole("status")[0].textContent, list = (name: string) => within(screen.getByRole("region", { name })).getAllByRole("listitem").map(row => row.textContent);
-const uses = () => screen.queryAllByRole("button", { name: /^Use this swap/ });
+const uses = () => screen.queryAllByRole("button", { name: /^Choose this move/ });
 
 it("leads with the matchup and names tonight's best, both gains on every move, before the lock", () => {
   show("2026-12-22T20:00:00Z");
   expect(state()).toBe("Today, Tue, Dec 22. Closes at 7:00 PM, when the first game locks.");
   expect(screen.getAllByRole("heading").map(row => row.textContent)).toEqual(["Best for the rest of the matchup", "Best tonight"]);
-  expect(list("Best for the rest of the matchup")).toEqual(["1ADDPlayer BB · CNo drop neededThrough Sun, Dec 27+3 starts, +12 ptsTonight0 starts, 0 ptsUse this swap", "2ADDPlayer AA · CNo drop neededThrough Sun, Dec 27+1 start, +5 ptsTonight+1 start, +5 ptsUse this swap"]);
-  expect(list("Best tonight")).toEqual(["1ADDPlayer AA · CNo drop neededTonight+1 start, +5 ptsThrough Sun, Dec 27+1 start, +5 ptsUse this swap"]);
+  expect(list("Best for the rest of the matchup")).toEqual(["1ADDPlayer BB · CNo drop neededThrough Sun, Dec 27+3 starts, +12 ptsTonight0 starts, 0 ptsChoose", "2ADDPlayer AA · CNo drop neededThrough Sun, Dec 27+1 start, +5 ptsTonight+1 start, +5 ptsChoose"]);
+  expect(list("Best tonight")).toEqual(["1ADDPlayer AA · CNo drop neededTonight+1 start, +5 ptsThrough Sun, Dec 27+1 start, +5 ptsChoose"]);
   expect(screen.getByText("Compared with making no moves. Through Sun, Dec 27 includes tonight and assumes you keep them and make no other move.")).toBeTruthy();
   fireEvent.click(uses()[0]);
   expect(onUse).toHaveBeenCalledExactlyOnceWith(B.steps);
 });
 it("previews every move without choosing it, and says which ones are for a later day (TJ 2026-12-28)", () => {
-  const onPreview = vi.fn(), buttons = () => screen.getAllByRole("button", { name: /^Preview this swap/ });
+  const onPreview = vi.fn(), buttons = () => screen.getAllByRole("button", { name: /^Preview this move/ });
   show("2026-12-22T20:00:00Z", { onPreview, previewed: B.steps }); expect(buttons()).toHaveLength(3); expect(buttons()[0].getAttribute("aria-pressed")).toBe("true"); expect(buttons()[1].getAttribute("aria-pressed")).toBe("false");
   fireEvent.click(buttons()[0]); expect(onPreview).toHaveBeenLastCalledWith(B.steps, true, false); expect(onUse).not.toHaveBeenCalled(); expect(uses()).toHaveLength(3);
   show("2026-12-22T20:00:00Z", { onPreview, canUse: false }); fireEvent.click(buttons()[0]); expect(onPreview).toHaveBeenLastCalledWith(B.steps, false, false);
   // Today is closed: the moves of the next day are only shown, and nothing can be used from here.
-  show("2026-12-23T01:00:00Z", { onPreview }); expect(uses()).toHaveLength(0); expect(buttons()[0].getAttribute("aria-label")).toBe("Preview this swap: add Player D, drop Weak Holder, for Sat, Dec 26"); fireEvent.click(buttons()[0]); expect(onPreview).toHaveBeenLastCalledWith(D.steps, false, true);
+  show("2026-12-23T01:00:00Z", { onPreview }); expect(uses()).toHaveLength(0); expect(buttons()[0].getAttribute("aria-label")).toBe("Preview this move: Player D in, Weak Holder out, for Sat, Dec 26"); fireEvent.click(buttons()[0]); expect(onPreview).toHaveBeenLastCalledWith(D.steps, false, true);
   show("2026-12-22T20:00:00Z", { onPreview, outOfDate: true }); expect((buttons()[0] as HTMLButtonElement).disabled).toBe(true);
 });
 it("says when the week plan skips tonight's best", () => {

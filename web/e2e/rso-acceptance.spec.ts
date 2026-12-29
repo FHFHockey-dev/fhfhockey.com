@@ -106,7 +106,7 @@ test("RSO inputs reuse connected answers on reload without selecting a plan or c
   await page.goto("/roster-schedule-optimizer");
   const candidates = page.getByRole("region", { name: "Candidates and detail" });
   const card = candidates.locator('[data-rso-candidate-id="fhfh:2"]');
-  const useSwap = card.getByRole("button", { name: /^Use this swap:/ });
+  const useSwap = card.getByRole("button", { name: /^Choose this move:/ });
   await expect(useSwap).toBeDisabled();
   await expect(page.getByRole("button", { name: "Confirm planning inputs", exact: true })).toHaveCount(0);
   await expect(card.getByText("Net Pts", { exact: true }).locator("..").locator("strong")).toHaveText("+7");

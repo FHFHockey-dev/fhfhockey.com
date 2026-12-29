@@ -104,7 +104,7 @@ it("ranks swaps by net AGP when the dates have no known add allowance, without m
   expect(cards.map(card => card.getAttribute("data-rso-candidate-id"))).toEqual(["c", "d"]);
   expect(within(cards[0]).getByLabelText("Net plan comparison").textContent).toBe("unknownNet Pts+1Net AGP");
   expect(within(cards[0]).getByText("Adds left for these dates are unknown. Set them in League rules to use this swap.")).toBeTruthy();
-  const use = within(cards[0]).getByRole("button", { name: /^Use this swap/ }) as HTMLButtonElement;
+  const use = within(cards[0]).getByRole("button", { name: /^Choose this move/ }) as HTMLButtonElement;
   expect(use.disabled).toBe(true);
   fireEvent.click(use);
   expect(props.selectPlan).not.toHaveBeenCalled();

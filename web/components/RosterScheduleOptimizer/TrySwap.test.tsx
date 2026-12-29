@@ -18,7 +18,7 @@ const ask = { weekPlan: [step("w", "x", "o", "2026-10-06")], chosen: [] };
 const show = (over: Partial<Parameters<typeof TrySwap>[0]> = {}) => { const props = { ...week, trial: swap, ask, objective: "outcome" as const, check: vi.fn(async () => good as MoveCheck | null), nameOf: (id: string) => names[id], chosen: 0, unavailable: null, onUse: vi.fn(), onStop: vi.fn(), onNext: vi.fn(), grid: vi.fn(() => <p>week grid</p>), ...over };
   render(<TrySwap {...props} />); return props; };
 const settle = () => act(async () => { await Promise.resolve(); });
-const use = () => screen.queryByRole("button", { name: "Use this swap" }) as HTMLButtonElement | null;
+const use = () => screen.queryByRole("button", { name: /^Choose this move/ }) as HTMLButtonElement | null;
 const says = () => screen.getByRole("region", { name: "Preview" }).textContent!;
 const result = (over: Partial<MoveCheck>) => ({ check: vi.fn(async () => ({ ...good, ...over }) as MoveCheck | null) });
 

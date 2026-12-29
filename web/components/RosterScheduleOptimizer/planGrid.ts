@@ -22,6 +22,8 @@ export type PlanGrid = { facts: PlanFacts; days: Map<string, PlanDay>; moves: Ma
   /** What a net leaves out, in words: unprojected starts (null: no points shown) and unknown goalie chances. Null when complete. */
   partialText: (playerIds: string[] | null, goalieIds?: string[]) => string | null; onMove?: (stepId: string) => void };
 
+/** The full names of the buttons "Preview" and "Choose" (TJ, Dec 28, 2026), for screen readers: who comes in and who goes out. */
+export const moveName = (does: "Preview" | "Choose", ins: string[], outs: string[] = []) => `${does} this move: ${[...ins.length ? [`${ins.join(", ")} in`] : [], ...outs.length ? [`${outs.join(", ")} out`] : []].join(", ")}`;
 export const signed = (value: number, digits = 0) => `${value > 0 ? "+" : value < 0 ? "−" : ""}${Math.abs(value).toFixed(digits)}`;
 export const signedPoints = (value: number | null) => value === null ? "unknown" : signed(Math.abs(value) < 0.05 ? 0 : value, 1);
 /** What a points net leaves out: starts it changes for players with no projection, and a scored stat nothing projects. The
