@@ -100,10 +100,11 @@ function store(players: Record<number, Game[]>) {
   Object.assign(rowsByMetric, rows);
 }
 
-let limit = 50;
+let asked = 0;
 async function board(window: number) {
-  // A new limit each time, so no answer comes from the route's own memory.
-  limit -= 1;
+  // A new date each time, so no answer comes from the route's own memory.
+  asked += 1;
+  const date = new Date(Date.UTC(2027, 0, asked)).toISOString().slice(0, 10);
   const res: any = {
     setHeader() {},
     status(code: number) {
@@ -119,7 +120,7 @@ async function board(window: number) {
     {
       method: "GET",
       headers: {},
-      query: { date: "2027-06-30", window: String(window), position: "all", limit: String(limit), seriesGames: "84" },
+      query: { date, window: String(window), position: "all", limit: "50", seriesGames: "84" },
     } as any,
     res,
   );
@@ -158,6 +159,13 @@ describe("skater-power: shots and ixG per 60 over several games", () => {
     expect(formatWindowGames(3, 5)?.text).toBe("3 of 5 GP");
   });
 
+  it("lets a short game count for little: 2.0, not 6.0", async () => {
+    store({ 1: [{ shots: 1, ixg: 0.1, toi: 5 * MIN }, { shots: 0, ixg: 0, toi: 25 * MIN }] });
+    const { shots, ixg } = await board(3);
+    expect(shots.row(1)).toMatchObject({ latestValue: 2, windowGames: 2 });
+    expect(ixg.row(1).latestValue).toBeCloseTo(0.2, 5);
+  });
+
   it("gives the totals' own number for the same games, for every window", async () => {
     let seed = 7;
     const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -179,8 +187,7 @@ describe("skater-power: shots and ixG per 60 over several games", () => {
         const seconds = last.reduce((sum, game) => sum + game.toi, 0);
         for (const key of ["shots", "ixg"] as const) {
           const total = last.reduce((sum, game) => sum + game[key], 0);
-          const shown = answer[key].row(Number(id))?.latestValue;
-          if (shown == null) continue; // Below the requested limit.
+          const shown = answer[key].row(Number(id)).latestValue;
           expect(Math.abs(shown - (total * 3600) / seconds)).toBeLessThan(0.01);
         }
       }
