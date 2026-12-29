@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type * as rsoPolicy from "../player-forecasts/rsoUsePolicy";
 import type * as reads from "./currentPlanningRead";
-import { addsLeftAfter } from "./movePreview";
+import { addsLeftAfter, chosenFor } from "./movePreview";
 import { executePlanCheck, type PlanCheckRequest } from "./planCheck";
 import { checkPlanSteps, evaluatePlan } from "./planning";
 import type { PlanIntent, PlanningSnapshot, PlanStep } from "./planningTypes";
@@ -56,6 +56,15 @@ describe("the check of a previewed move", () => {
     const snapshot = week(rows.map(row => row.id === "weak" ? { ...row, own: true } : row), { C: 3, G: 0 }, 2, 3), steps = [step("new", "low")];
     expect((await run(snapshot, { steps, preview: none }))!.next).toMatchObject({ playerId: "weak" });
     expect((await run(snapshot, { steps, preview: { weekPlan: null, chosen: [step("weak", undefined, 0)] } }))!.next).toMatchObject({ playerId: "mid", spared: { playerId: "weak" } });
+  });
+});
+
+describe("chosen moves that count in these dates", () => {
+  it("takes last week's Sunday-night pickup along, and nothing from other days", () => {
+    const at = (effectiveAt: string, id: string): PlanStep => ({ ...step("weak"), id, at: "2026-10-26T01:00:00Z", effectiveAt }), plan = (...steps: PlanStep[]) => ({ intent: { steps } }), dates = { startDate: WEEK[0], endDate: WEEK[6] };
+    // The planning day turns at 3 a.m. New York time: 07:00Z, and 08:00Z after the clocks change.
+    const last = plan(at("2026-10-26T06:59:00Z", "still Sunday"), at("2026-10-26T07:00:00Z", "Monday")), mine = plan(at("2026-11-02T07:59:00Z", "Sunday"), at("2026-11-02T08:00:00Z", "next Monday"));
+    expect(chosenFor(dates, last, mine).map(row => row.id)).toEqual(["Monday", "Sunday"]); expect(chosenFor(dates, null, undefined)).toEqual([]);
   });
 });
 

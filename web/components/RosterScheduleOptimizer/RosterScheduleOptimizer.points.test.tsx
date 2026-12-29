@@ -393,22 +393,36 @@ describe("RSO Best Fit player details", () => {
     expect([reads(), savedIntent().steps]).toEqual([before + 1, chosen]);
   });
 
-  it("tries a Best Fit swap in the week without touching the chosen plan, then uses it (TJ #497)", async () => {
-    await mount({ stats: { GOALS: 1, ASSISTS: 0 }, pickup: "open spot" });
+  it("previews a Best Fit swap in the week without touching the chosen plan, then uses it (TJ #497)", async () => {
+    const { fetcher } = await mount({ stats: { GOALS: 1, ASSISTS: 0 }, pickup: "open spot" });
     const browser = screen.getByRole("region", { name: "Candidate browser" }), before = JSON.stringify(savedIntent());
-    const tryIt = await within(browser).findByRole("button", { name: /^Try this swap: add Useful pickup/ });
+    const tabs = within(screen.getByRole("navigation", { name: "Workspace views" })), tab = () => tabs.getAllByRole("button").find(button => button.getAttribute("aria-current"))!.textContent; fireEvent.click(tabs.getByRole("button", { name: "Candidates" }));
+    const tryIt = await within(browser).findByRole("button", { name: /^Preview this swap: add Useful pickup/ }), summary = screen.getByLabelText("Plan summary"), totals = summary.textContent;
+    const stored = () => JSON.stringify(Object.entries(localStorage).sort());
+    // The page may still be remembering the lineup it shows, preview or not: compare from the moment the storage is quiet.
+    for (let last = "", quiet = 0; quiet < 5; last = stored()) { await new Promise(resolve => setTimeout(resolve, 50)); quiet = stored() === last ? quiet + 1 : 0; } const kept = stored(), calls = fetcher.mock.calls.length;
     fireEvent.click(tryIt);
-    const trial = await screen.findByRole("region", { name: "Trying a swap" });
-    await waitFor(() => expect(within(trial).getByRole("status").textContent).toMatch(/^Trying: add Useful pickup\. Against holding your roster: \+1 AGP, \+12\.0 FPts\. Your plan hasn't changed\.$/));
-    expect(within(trial).getByRole("button", { name: /^Useful pickup, C, 2026-10-23/ })).toBeTruthy(); expect(tryIt.getAttribute("aria-pressed")).toBe("true");
-    await new Promise(resolve => setTimeout(resolve, 100)); expect(JSON.stringify(savedIntent())).toBe(before);
-    fireEvent.click(within(trial).getByRole("button", { name: "Stop trying" })); expect(screen.queryByRole("region", { name: "Trying a swap" })).toBeNull(); expect(JSON.stringify(savedIntent())).toBe(before);
-    fireEvent.click(within(browser).getByRole("button", { name: /^Try this swap: add Useful pickup/ })); const again = await screen.findByRole("region", { name: "Trying a swap" });
+    const trial = await screen.findByRole("region", { name: "Preview" });
+    await waitFor(() => expect(trial.textContent).toContain("What changes: +12.0 pts, +1 start, compared with making no moves.")); expect(within(trial).getByRole("status").textContent).toBe("Useful pickup in from Fri, Oct 23, nobody out. The other days are worked out again. Your plan hasn't changed.");
+    expect(within(screen.getByRole("region", { name: "Week" })).getByRole("button", { name: /^Useful pickup, C, 2026-10-23/ })).toBeTruthy();
+    // P5: the totals on top stay those of the plan, and say so. P6: nothing is stored and nobody is asked.
+    expect(summary.textContent).toBe(`Without this move${totals}`); expect(tryIt.getAttribute("aria-pressed")).toBe("true");
+    await new Promise(resolve => setTimeout(resolve, 100)); expect(JSON.stringify(savedIntent())).toBe(before); expect(stored()).toBe(kept);
+    expect([tab(), document.activeElement === trial]).toEqual(["Week", true]);
+    fireEvent.click(within(trial).getByRole("button", { name: "Go back" })); expect(screen.queryByRole("region", { name: "Preview" })).toBeNull(); expect(tab()).toBe("Candidates"); expect(JSON.stringify(savedIntent())).toBe(before); expect(stored()).toBe(kept); expect(fetcher.mock.calls.length).toBe(calls); expect(summary.textContent).toBe(totals);
+    fireEvent.click(within(browser).getByRole("button", { name: /^Preview this swap: add Useful pickup/ })); const again = await screen.findByRole("region", { name: "Preview" });
     // The page's own league check still comes first, here as on the card.
-    const use = () => within(screen.getByRole("region", { name: "Trying a swap" })).getByRole("button", { name: "Use this swap" }) as HTMLButtonElement;
+    const use = () => within(screen.getByRole("region", { name: "Preview" })).getByRole("button", { name: "Use this swap" }) as HTMLButtonElement;
     await within(again).findByRole("button", { name: "Use this swap" }); expect(use().disabled).toBe(true); expect(within(again).getByText(/^Check your league/)).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: /^Confirm/ })[0]); await waitFor(() => expect(use().disabled).toBe(false)); fireEvent.click(use());
-    await waitFor(() => expect(savedIntent().steps.map((step: { playerId: string }) => step.playerId)).toEqual(["9"])); expect(screen.queryByRole("region", { name: "Trying a swap" })).toBeNull();
+    await waitFor(() => expect(savedIntent().steps.map((step: { playerId: string }) => step.playerId)).toEqual(["9"])); expect(screen.queryByRole("region", { name: "Preview" })).toBeNull();
+  });
+  it("My Roster names the same next drop as the preview, and its own again afterwards (TJ 2026-12-28)", async () => {
+    await mount({ stats: { GOALS: 2, ASSISTS: 0 }, ownership: 10, benchStats: { GOALS: 1, ASSISTS: 0 }, pickup: "full roster" });
+    const browser = screen.getByRole("region", { name: "Candidate browser" }), line = () => screen.getByText(/^(Selected|Suggested) drop$|^Next drop after this move$/).closest("p")!.textContent;
+    const preview = await within(browser).findByRole("button", { name: "Preview this swap: add Useful pickup, drop Synthetic player" }), own = line(); expect(own).toMatch(/^Suggested drop/); fireEvent.click(preview); const box = await screen.findByRole("region", { name: "Preview" });
+    await waitFor(() => expect(box.textContent).toContain("Next drop after that: Benched player, ")); expect(line()).toMatch(/^Next drop after this move\s*Benched player/);
+    fireEvent.click(within(box).getByRole("button", { name: "Go back" })); expect(line()).toBe(own);
   });
 
   it("keeps saying Out of date when the day turn's reload fails, refuses the old plan, and doesn't retry by itself (TJ #343)", async () => {

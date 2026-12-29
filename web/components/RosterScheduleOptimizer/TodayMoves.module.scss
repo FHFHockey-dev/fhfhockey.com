@@ -26,7 +26,9 @@
 .move dd small { display: block; color: s.$ink-muted; font-size: s.$text-micro; font-weight: s.$weight-regular; }
 .move dd .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .move [data-lead] dd { color: s.$good; font-size: s.$text-md; font-weight: s.$weight-bold; }
-.use { justify-self: start; @include s.house-button; font-weight: s.$weight-bold; }
+.use { @include s.house-button; font-weight: s.$weight-bold; }
+.actions { display: flex; flex-wrap: wrap; gap: v.$space-xs; }
+.show[aria-pressed="true"] { @include s.toggle-on; }
 // Gains that depend on the goalie minimum stand apart from the confirmed ones.
 .ifReached { display: grid; gap: v.$space-xs-plus; padding-top: v.$space-sm; border-top: v.$border-subtle; }
 // A preview is outlined, never filled like something to act on.

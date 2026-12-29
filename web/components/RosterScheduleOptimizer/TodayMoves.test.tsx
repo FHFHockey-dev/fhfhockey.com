@@ -34,6 +34,15 @@ it("leads with the matchup and names tonight's best, both gains on every move, b
   fireEvent.click(uses()[0]);
   expect(onUse).toHaveBeenCalledExactlyOnceWith(B.steps);
 });
+it("previews every move without choosing it, and says which ones are for a later day (TJ 2026-12-28)", () => {
+  const onPreview = vi.fn(), buttons = () => screen.getAllByRole("button", { name: /^Preview this swap/ });
+  show("2026-12-22T20:00:00Z", { onPreview, previewed: B.steps }); expect(buttons()).toHaveLength(3); expect(buttons()[0].getAttribute("aria-pressed")).toBe("true"); expect(buttons()[1].getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(buttons()[0]); expect(onPreview).toHaveBeenLastCalledWith(B.steps, true, false); expect(onUse).not.toHaveBeenCalled(); expect(uses()).toHaveLength(3);
+  show("2026-12-22T20:00:00Z", { onPreview, canUse: false }); fireEvent.click(buttons()[0]); expect(onPreview).toHaveBeenLastCalledWith(B.steps, false, false);
+  // Today is closed: the moves of the next day are only shown, and nothing can be used from here.
+  show("2026-12-23T01:00:00Z", { onPreview }); expect(uses()).toHaveLength(0); expect(buttons()[0].getAttribute("aria-label")).toBe("Preview this swap: add Player D, drop Weak Holder, for Sat, Dec 26"); fireEvent.click(buttons()[0]); expect(onPreview).toHaveBeenLastCalledWith(D.steps, false, true);
+  show("2026-12-22T20:00:00Z", { onPreview, outOfDate: true }); expect((buttons()[0] as HTMLButtonElement).disabled).toBe(true);
+});
 it("says when the week plan skips tonight's best", () => {
   const plan = (id: string) => ({ steps: move(id, [0, 0], [0, 0]).steps, gain: { games: 4, points: 16 } });
   show("2026-12-22T20:00:00Z", { weekPlan: plan("b") }); expect(list("Best tonight")[0]).toContain("Not in the suggested week plan, which adds +4 starts, +16 pts.");

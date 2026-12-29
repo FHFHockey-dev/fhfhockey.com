@@ -16,7 +16,7 @@ const plus = (value: number) => { const shown = Number(value.toFixed(1)); return
 /** "+3 starts, +12 pts". A day without a game is a known 0; only a missing projection reads unknown. */
 const starts = (games: number) => `${plus(games)} start${Math.abs(games) === 1 ? "" : "s"}`;
 /** Skater starts are whole; projected goalie starts keep their own label, and an unknown chance is said (TJ #342). */
-const startsText = ({ games, starts: parts }: Gain) => !parts ? starts(games) : [...(parts.skaterGames || !parts.goalieStarts && !parts.unknownPlayerIds.length ? [starts(parts.skaterGames)] : []),
+export const startsText = ({ games, starts: parts }: Gain) => !parts ? starts(games) : [...(parts.skaterGames || !parts.goalieStarts && !parts.unknownPlayerIds.length ? [starts(parts.skaterGames)] : []),
   ...(parts.goalieStarts ? [startsNet(0, { ...parts, skaterGames: 0 })] : []), ...(parts.unknownPlayerIds.length ? ["goalie start chance unknown"] : [])].join(", ");
 /** `label` false: the caller sets the goalie minimum's words apart from the number. */
 export const gainText = (gain: Gain, categories: boolean, label = true) => { const { points } = gain; return `${startsText(gain)}${categories ? "" : points === null ? ", points unknown" : `, ${plus(points)} pts${gain.conditional && label ? ` ${IF_MINIMUM_REACHED}` : ""}`}`; };
@@ -28,7 +28,7 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 /** Blueprint D2 and D3 (TJ #334, #343): the moves that count before today's first lock, best for the rest of the matchup
  * first and best tonight second; once Today is closed or off, a dated preview that can't be used. It follows the day the
  * plan starts from (TJ, F-042): on a later day it names that day, and its moves are only ever that preview. */
-export default function TodayMoves({ window, rankings, loading, now, endDate, categories, players, weekPlan, askStarts, outOfDate = false, canUse, reasonId, onUse, select }: {
+export default function TodayMoves({ window, rankings, loading, now, endDate, categories, players, weekPlan, askStarts, outOfDate = false, canUse, reasonId, onUse, onPreview, previewed, select }: {
   window: TodayWindow; rankings: TodayRankings | undefined; loading: boolean; now: Date; endDate: string; categories: boolean; players: ReadonlyMap<string, PlanningPlayer>;
   /** The suggested week plan and what it adds, to say when it skips tonight's best. */
   weekPlan?: { steps: PlanStep[]; gain: Gain };
@@ -36,7 +36,9 @@ export default function TodayMoves({ window, rankings, loading, now, endDate, ca
   askStarts?: ReactNode;
   /** The plan behind the ranking has expired and nothing newer has arrived. */
   outOfDate?: boolean;
-  canUse: boolean; reasonId?: string; onUse?: (steps: PlanStep[]) => void; select: (id: string) => void }) {
+  canUse: boolean; reasonId?: string; onUse?: (steps: PlanStep[]) => void;
+  /** Shows a move in the week without choosing it. `later`: it is for a day that can't be used from here. */
+  onPreview?: (steps: PlanStep[], canUse: boolean, later: boolean) => void; /** The moves on show. */ previewed?: PlanStep[]; select: (id: string) => void }) {
   const zone = viewerZone(), name = (id: string) => players.get(id)?.name ?? id, through = `Through ${dayText(endDate)}`;
   const today = window.state === "open" && !window.nextDayAdds && rankings?.today?.day === window.day ? rankings.today : null;
   // Ranked before the day turned: still only a preview until the page has recomputed for the new day.
@@ -59,8 +61,10 @@ export default function TodayMoves({ window, rankings, loading, now, endDate, ca
       {skipped && <p>Not in the suggested week plan, which adds {gainText(weekPlan!.gain, categories)}.</p>}
       {planNote && <p>{planNote}</p>}
       {usable && blocked && <p id={blocked}>Adds left for these dates are unknown. Set them in League rules to use this swap.</p>}
+      {onPreview || usable && onUse ? <div className={styles.actions}>{onPreview && <button type="button" className={styles.show} aria-pressed={previewed === item.steps} disabled={outOfDate}
+        aria-label={`Preview this swap: add ${name(item.playerId)}${item.dropPlayerId ? `, drop ${name(item.dropPlayerId)}` : ""}${usable ? "" : `, for ${dayName}`}`} onClick={() => onPreview(item.steps, usable && canUse && item.budgetVerified, !usable)}>Preview</button>}
       {usable && onUse && <button type="button" className={styles.use} disabled={!canUse || !item.budgetVerified} aria-describedby={!canUse ? reasonId : blocked}
-        aria-label={`Use this swap: add ${name(item.playerId)}${item.dropPlayerId ? `, drop ${name(item.dropPlayerId)}` : ""}`} onClick={() => onUse(item.steps)}>Use this swap</button>}
+        aria-label={`Use this swap: add ${name(item.playerId)}${item.dropPlayerId ? `, drop ${name(item.dropPlayerId)}` : ""}`} onClick={() => onUse(item.steps)}>Use this swap</button>}</div> : null}
     </li>;
   };
   /** One sentence on why the week plan on screen drops someone else for the same pickup, or null (TJ #533). */

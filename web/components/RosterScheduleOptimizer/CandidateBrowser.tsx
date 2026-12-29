@@ -82,7 +82,7 @@ type Props = {
   add: (player: PlanningPlayer) => void;
   selectPlan?: (steps: PlanStep[]) => void;
   /** Shows a swap in the week without choosing it (TJ #497). */
-  tryPlan?: (steps: PlanStep[], canUse: boolean) => void; triedSteps?: PlanStep[];
+  tryPlan?: (steps: PlanStep[], canUse: boolean, later?: boolean) => void; triedSteps?: PlanStep[];
   canSelectPlan?: boolean;
   planningExpired?: boolean;
   readOnly?: boolean;
@@ -368,7 +368,8 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
     {detailSlot && detailFacts.length > 0 && createPortal(<p className={styles.detailMetrics}>{detailFacts.join(" · ")}</p>, detailSlot)}
     {showToday ? <TodayMoves window={todayState!} rankings={today} loading={todayLoading} now={todayNow} endDate={snapshot!.context.endDate} categories={categories} players={new Map(players.map(player => [player.id, player]))}
       askStarts={askStarts} weekPlan={weekPlan && weekGain ? { steps: weekPlan, gain: weekGain } : undefined} outOfDate={Boolean(actionsExpired)} canUse={Boolean(canSelectPlan) && !actionsExpired && !readOnly} reasonId={expiredReasonId}
-      onUse={selectPlan && (steps => { if (!isExpired()) selectPlan(steps); })} select={select} />
+      onUse={selectPlan && (steps => { if (!isExpired()) selectPlan(steps); })}
+      onPreview={tryPlan && !readOnly ? (steps, canUse, later) => { if (!isExpired()) tryPlan(steps, canUse, later); } : undefined} previewed={triedSteps} select={select} />
       : weekOver ? <p className={styles.candidateStatus} role="status">This week is over, so no pickup can help it. Go to the current week to rank free agents.</p> : <>
     <div className={styles.candidateStatus}>
       {addCutoff && <p className={styles.limitation} role="note">{addCutoff.text}</p>}

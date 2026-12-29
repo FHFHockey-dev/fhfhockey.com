@@ -41,7 +41,7 @@ export type Props = {
   benchCapacity?: number;
   /** The lineups the provider recorded on elapsed days; those columns show them, with each player's actual points. */
   pastLineups?: PastLineup[];
-  /** The plan-from slider over the day columns; days before `planFrom.from` are greyed and left out of the plan. */
+  /** The plan-from slider over the day columns; days before `planFrom.from` are greyed and left out of the plan. A plan laid over the week keeps the greyed days, without the slider. */
   planFrom?: PlanFrom;
   /** A streaming plan laid over this lineup: its moves, who fills each streaming spot, and each day's net against holding. */
   plan?: PlanGrid;
@@ -359,7 +359,7 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
     <div className={styles.scroller} ref={gridRef}>
       <table className={styles.grid} data-plan={plan ? "" : undefined} data-fit={compact ? "" : undefined} data-size={compact ? slots.length + (reserve.length ? 1 : 0) <= 10 ? "small" : slots.length + (reserve.length ? 1 : 0) <= 14 ? "medium" : "large" : undefined} aria-label="Lineup by position" style={{ "--day-count": dates.length, ...(fit && !plan ? { "--fit-rows": slots.length + (reserve.length ? 1 : 0), "--fit-groups": groups.length + (reserve.length ? 1 : 0) } : {}) } as CSSProperties}>
         <thead role="rowgroup">
-          {planFrom && <tr role="row" className={`${styles.row} ${styles.headRow} ${styles.sliderRow}`}>
+          {planFrom && !plan && <tr role="row" className={`${styles.row} ${styles.headRow} ${styles.sliderRow}`}>
             <td role="cell" className={styles.sliderCell}><PlanFromSlider days={dates} {...planFrom} /></td>
           </tr>}
           <tr role="row" className={`${styles.row} ${styles.headRow}`}>
