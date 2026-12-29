@@ -35,7 +35,7 @@ describe("StreamingItinerary empty state", () => {
 
     expect(screen.getByText(/^To plan pickups, set when adds take effect and adds used per pickup\./)).toBeTruthy();
     expect(screen.queryByText(/acquisition/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Review Acquisitions" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review add rules" }));
     expect(onReviewRules).toHaveBeenCalledTimes(1);
   });
 

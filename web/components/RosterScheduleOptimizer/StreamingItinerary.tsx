@@ -191,7 +191,7 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
     const plain = plainPlanNote(reason);
     // The planner ends some reasons with a rules-review prompt; make it the action.
     if (onReviewRules && reason.endsWith(REVIEW_RULES)) {
-      return section(<p className={styles.note}>{plain ?? reason.slice(0, -REVIEW_RULES.length).trim()}{" "}<button type="button" className={styles.noteAction} onClick={onReviewRules}>Review Acquisitions</button></p>);
+      return section(<p className={styles.note}>{plain ?? reason.slice(0, -REVIEW_RULES.length).trim()}{" "}<button type="button" className={styles.noteAction} onClick={onReviewRules}>Review add rules</button></p>);
     }
     return section(<p className={styles.note}>{plain ?? reason}</p>);
   }

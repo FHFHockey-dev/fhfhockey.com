@@ -13,8 +13,8 @@ export default function NextStepLine({ always, line, rest, notes, more, stand }:
   return <div className={styles.steps} role="group" aria-label="Next step">
     {always.map(step => <div key={step.id} className={styles.always} role="alert">{step.content}</div>)}
     {(line || more > 0) && <div className={styles.line}>
-      {line && <div key={line.id} role="status" className={styles.step}>{!PLAIN.has(line.kind) && <strong>Next: </strong>}{line.content}</div>}
-      {more > 0 && <button type="button" aria-expanded={unfolded} aria-controls={unfolded ? list : undefined} onClick={() => setOpen(!unfolded)}>{more} more</button>}
+      {line && <div key={line.id} role="status" className={styles.step}>{!PLAIN.has(line.kind) && <strong>Next: </strong>}<span className={styles.words}>{line.content}</span></div>}
+      {more > 0 && <button type="button" className={styles.more} aria-expanded={unfolded} aria-controls={unfolded ? list : undefined} onClick={() => setOpen(!unfolded)}>{more} more</button>}
     </div>}
     {unfolded && <div id={list} className={styles.rest}>
       {rest.length > 0 && <><h3>Also to do</h3><ul>{rest.map(step => <li key={step.id}>{step.content}</li>)}</ul></>}

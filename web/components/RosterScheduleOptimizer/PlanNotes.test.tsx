@@ -12,7 +12,7 @@ const notes = [
 describe("PlanNotes", () => {
   it("maps known planner notes to plain lines and leaves unknown ones without a line", async () => {
     const { plainPlanNote } = await import("./PlanNotes");
-    expect(plainPlanNote(notes[0])).toBe("Set when adds take effect in Acquisitions.");
+    expect(plainPlanNote(notes[0])).toBe("Set when adds take effect in League rules.");
     expect(plainPlanNote("Streaming chains need acquisition timing and cost. Review Acquisitions.")).toBe("To plan pickups, set when adds take effect and adds used per pickup.");
     expect(plainPlanNote(notes[2])).toBeNull();
   });
@@ -32,7 +32,7 @@ describe("PlanNotes", () => {
     const { default: PlanNotes } = await import("./PlanNotes");
     const { container } = render(<PlanNotes notes={notes} />);
     const text = container.textContent ?? "";
-    expect(text).toContain("Set when adds take effect in Acquisitions.");
+    expect(text).toContain("Set when adds take effect in League rules.");
     expect(text).toContain("ordered by their per-game projections");
     for (const jargon of ["acquisition-effective", "conditional ability", "Beam width"]) expect(text.includes(jargon)).toBe(raw);
   });

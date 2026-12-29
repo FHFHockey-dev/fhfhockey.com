@@ -11,7 +11,7 @@ import { unprojectedNames } from "lib/rosterScheduleOptimizer/missingValues";
 import { IF_MINIMUM_REACHED, againstHold, type LineupGoal } from "lib/rosterScheduleOptimizer/pointsComparison";
 import type { PlanIntent, PlanningPlayer, PlanningResult, PlanningSnapshot, PlanStep, ScoringCategory } from "lib/rosterScheduleOptimizer/planningTypes";
 import type { InjuredOutWeek, PlayerRangeProjection } from "lib/rosterScheduleOptimizer/planning";
-import { providerListsOut } from "lib/rosterScheduleOptimizer/retention";
+import { knownOwnership, providerListsOut } from "lib/rosterScheduleOptimizer/retention";
 import { gamesMissed } from "lib/rosterScheduleOptimizer/ruledOut";
 import { planningDayEnd, planningDayStart } from "lib/rosterScheduleOptimizer/planningDates";
 import { weeklyLockNote } from "lib/rosterScheduleOptimizer/turnTimes";
@@ -58,8 +58,8 @@ type Props = {
   /** Phones: where the sort tabs and filter control render (the panel head); null keeps them in the browser. */
   toolbarSlot?: HTMLElement | null;
   /** Planner Setup's Filters tab: the find & filter fields render there; the toolbar keeps sort and one button that opens it. */
-  filterSlot?: HTMLElement | null;
-  openFilters?: () => void;
+  /** Wide screens show the filters over the list; narrower ones fold them behind Find & filter. */
+  filtersInSight?: boolean; showCount?: ReactNode;
   /** The player detail's metrics slot and its player: a candidate's projection, Net Pts and Net AGP render there. */
   detailSlot?: HTMLElement | null;
   selectedId?: string | null;
@@ -148,13 +148,15 @@ export function noRankingReason(diagnostics: CandidateDiagnostic[] | undefined):
 const priorityClears = (snapshot: PlanningSnapshot | null) => snapshot?.rules.waivers?.mode === "priority"
   ? snapshot.players.flatMap(player => player.availability === "waivers" && player.waiverClearsAt ? [player.waiverClearsAt] : []) : [];
 
-export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null, openFilters, detailSlot = null, selectedId = null, readOnly = false, emptyRoster = false, projectionsLoaded, projections, askStarts, scheduleGames, alternativeCount, onAlternativeCount, executionOptions, preferredSort, searchQuery, changeSearch, calendar, players, rosterIds, snapshot, intent, manual, select, add, selectPlan, tryPlan, triedSteps, chosenSteps, canSelectPlan, planningExpired, selectPlanReasonId, markAvailable, injuredWeekOf, weekOver = false, categoryFocus, onCategoryFocus, categoryRequests, categoryAsks = 0, onCompared }: Props) {
+export default function CandidateBrowser({ toolbarSlot = null, filtersInSight = false, showCount, detailSlot = null, selectedId = null, readOnly = false, emptyRoster = false, projectionsLoaded, projections, askStarts, scheduleGames, alternativeCount, onAlternativeCount, executionOptions, preferredSort, searchQuery, changeSearch, calendar, players, rosterIds, snapshot, intent, manual, select, add, selectPlan, tryPlan, triedSteps, chosenSteps, canSelectPlan, planningExpired, selectPlanReasonId, markAvailable, injuredWeekOf, weekOver = false, categoryFocus, onCategoryFocus, categoryRequests, categoryAsks = 0, onCompared }: Props) {
   const [view, setView] = useState<"team" | "all">("all");
   const [localQuery, setLocalQuery] = useState("");
   const query = searchQuery ?? localQuery;
   const setQuery = changeSearch ?? setLocalQuery;
   const [team, setTeam] = useState("");
   const [position, setPosition] = useState("");
+  /** Only free agents under this share of leagues (TJ, December 28, 2026); null: any. */
+  const [owned, setOwned] = useState<50 | 25 | null>(null);
   const [expansion, setExpansion] = useState({ count: intent.alternativeCount, query, extra: 0 });
   if (expansion.count !== intent.alternativeCount || expansion.query !== query) setExpansion({ count: intent.alternativeCount, query, extra: 0 });
   const extra = expansion.count === intent.alternativeCount && expansion.query === query ? expansion.extra : 0;
@@ -237,9 +239,12 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   }, [players, rosterIds, projections, metrics, sort, goal, categories, focus, holdUnknown, calendar, discoveryAsOf, snapshot]);
   const teams = [...new Set(candidates.map(row => row.player.teamAbbreviation).filter((value): value is string => Boolean(value)))].sort();
   const positions = [...new Set(candidates.flatMap(row => normalizeEligibility(row.player.eligiblePositions).positions))].sort();
-  const filtered = candidates.filter(({ player }) => (!team || player.teamAbbreviation === team)
+  const listed = candidates.filter(({ player }) => (!team || player.teamAbbreviation === team)
     && (!position || normalizeEligibility(player.eligiblePositions).positions.includes(position as typeof positions[number]))
     && `${player.name} ${player.teamAbbreviation ?? ""}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  // An unknown share is not a low one: those players are left out, and the page says how many.
+  const filtered = owned === null ? listed : listed.filter(({ player }) => { const share = knownOwnership(player); return share !== null && share < owned; });
+  const shareUnknown = owned === null ? 0 : listed.filter(({ player }) => knownOwnership(player) === null).length;
   // On phones Filters is a dropdown over the list: picking a team or position closes it (TJ 2026-11-23).
   const filtersRef = useRef<HTMLDetailsElement>(null);
   const closePhoneFilters = () => { if (filtersRef.current && window.matchMedia?.("(max-width: 640px)").matches) filtersRef.current.open = false; };
@@ -330,15 +335,15 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
       {rows.length > limit && <button onClick={showMore}>{`Show more recommendations (${rows.length - limit})`}</button>}</>;
   };
   // Find & filter fields: in the Filters tab when it exists (TJ 2026-12-19), else under the toolbar disclosure.
+  const viewSwitch = <div className={styles.candidateViews} role="group" aria-label="Candidate views">
+          <button aria-pressed={view === "team"} onClick={() => setView("team")}>By Team</button>
+          <button aria-pressed={view === "all"} onClick={() => setView("all")}>All players</button>
+        </div>;
   const filterFields = (inline: boolean) => <div className={styles.candidateFilters}>
         <label className={styles.field}>Find candidate<input id="rso-candidate-search" type="search" value={query} onChange={event => { setQuery(event.target.value); resetExpansion(); }} /></label>
         <label className={styles.field}>Team<select value={team} onChange={event => { setTeam(event.target.value); resetExpansion(); closePhoneFilters(); }}><option value="">All teams</option>{teams.map(value => <option key={value}>{value}</option>)}</select></label>
         <label className={styles.field}>Position<select value={position} onChange={event => { setPosition(event.target.value); resetExpansion(); closePhoneFilters(); }}><option value="">All positions</option>{positions.map(value => <option key={value}>{value}</option>)}</select></label>
         {inline && alternativeCount && onAlternativeCount && <label className={`${styles.field} ${styles.phoneOnly}`}>Plans to compare<select disabled={readOnly} value={alternativeCount} onChange={event => onAlternativeCount(Number(event.target.value) as 5 | 10 | 20)}><option value="5">5</option><option value="10">10</option><option value="20">20</option></select></label>}
-        <div className={styles.candidateViews} role="group" aria-label="Candidate views">
-          <button aria-pressed={view === "team"} onClick={() => setView("team")}>By Team</button>
-          <button aria-pressed={view === "all"} onClick={() => setView("all")}>All players</button>
-        </div>
         </div>;
   // One toolbar (sort, then find & filter); phones portal it into the panel head.
   const toolbar = <div className={styles.candidateToolbar}>
@@ -348,8 +353,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
       </div>}
       {categories && onCategoryFocus && snapshot && <label className={styles.categoryFocus}>Rank for<select id="rso-category-focus" value={focus?.key ?? ""} onChange={event => { onCategoryFocus(event.target.value || null); resetExpansion(); }}>
         <option value="">Most starts</option>{snapshot.rules.scoring.categories.map(({ key }) => <option key={key} value={key}>{categoryLabel(key)}</option>)}</select></label>}
-      {filterSlot ? <button type="button" className={styles.filterOpen} onClick={openFilters}><svg className={styles.filterGlyph} aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5L3 5Z" /></svg><span className={styles.headLong}>Find & filter</span><span className={styles.headShort} aria-hidden="true">Filters</span>{activeFilters > 0 && <b className={styles.filterCount}>{activeFilters}<span className={styles.scheduleSrOnly}> active</span></b>}</button>
-        : <details ref={filtersRef} className={styles.candidateFilterDetails}><summary><svg className={styles.filterGlyph} aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5L3 5Z" /></svg><span className={styles.headLong}>Find & filter</span><span className={styles.headShort} aria-hidden="true">Filters</span>{activeFilters > 0 && <b className={styles.filterCount}>{activeFilters}<span className={styles.scheduleSrOnly}> active</span></b>}</summary>{filterFields(true)}</details>}
+      {!filtersInSight && <details ref={filtersRef} className={styles.candidateFilterDetails}><summary><svg className={styles.filterGlyph} aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5L3 5Z" /></svg><span className={styles.headLong}>Find & filter</span><span className={styles.headShort} aria-hidden="true">Filters</span>{activeFilters > 0 && <b className={styles.filterCount}>{activeFilters}<span className={styles.scheduleSrOnly}> active</span></b>}</summary>{filterFields(true)}{viewSwitch}{showCount}</details>}
     </div>;
   // The card shows only the metric that ranks it; the player detail shows all three (TJ 2026-12-06). A row with no plan
   // lists its projection only, never an "unknown" plan figure.
@@ -365,7 +369,10 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
       <button aria-pressed={showToday} onClick={() => setHorizon("today")}>{todayState.isToday || todayState.state === "weekly" ? "Today" : gamesOn(todayState.day)}</button><button aria-pressed={!showToday} onClick={() => setHorizon("week")}>Full Week</button></div>}
     {/* One toolbar (sort, then find & filter), then one slot for status lines, then the cards. Both belong to Full Week. */}
     {!showToday && (toolbarSlot ? createPortal(toolbar, toolbarSlot) : toolbar)}
-    {filterSlot && createPortal(filterFields(false), filterSlot)}
+    {!showToday && <div className={styles.ownedFilter} role="group" aria-label="Owned">
+      <span>Owned</span>{([[null, "Any"], [50, "Under 50%"], [25, "Under 25%"]] as const).map(([share, label]) => <button key={label} type="button" aria-pressed={owned === share} onClick={() => { setOwned(share); resetExpansion(); }}>{label}</button>)}
+      {shareUnknown > 0 && <small role="status">{shareUnknown} {shareUnknown === 1 ? "player" : "players"} left out: how many leagues own them isn&apos;t known.</small>}</div>}
+    {!showToday && filtersInSight && <div className={styles.filtersInSight}>{filterFields(false)}<details className={styles.moreFilters}><summary>More</summary>{viewSwitch}{showCount}</details></div>}
     {detailSlot && detailFacts.length > 0 && createPortal(<p className={styles.detailMetrics}>{detailFacts.join(" · ")}</p>, detailSlot)}
     {showToday ? <TodayMoves window={todayState!} rankings={today} loading={todayLoading} now={todayNow} endDate={snapshot!.context.endDate} categories={categories} players={new Map(players.map(player => [player.id, player]))}
       askStarts={askStarts} weekPlan={weekPlan && weekGain ? { steps: weekPlan, gain: weekGain } : undefined} outOfDate={Boolean(actionsExpired)} canUse={Boolean(canSelectPlan) && !actionsExpired && !readOnly} reasonId={expiredReasonId}

@@ -172,3 +172,13 @@ it("renders actual no-proposal timing diagnostics through the real solver instea
   expect(JSON.stringify({ snapshot: props.snapshot, intent: props.intent })).toBe(before);
   expectNoExternalInteractions();
 });
+
+it("Owned: only free agents under the chosen share, an unknown share left out and counted, the order as before and nothing compared anew (TJ 2026-12-28)", async () => {
+  const props = fixture(), share: Record<string, number | null> = { c: 50, d: 49.9, e: 25, f: 24.9, g: null, h: 0 }, extra = ["e", "f", "g", "h"].map((id, index) => ({ ...props.snapshot.players[3], id, nhlId: 10 + index, name: `Extra ${id}`, teamAbbreviation: id.toUpperCase() }));
+  props.snapshot.players.push(...extra); for (const player of props.snapshot.players) if (player.id in share) player.ownership = share[player.id];
+  render(<CandidateBrowser {...props} />); const cards = () => screen.queryAllByRole("article").map(card => card.getAttribute("aria-label")!.replace(" compared acquisition", "")); await waitFor(() => expect(cards().length).toBeGreaterThan(4));
+  const all = cards(), asked = LocalCandidateWorker.instances.length, group = within(screen.getByRole("group", { name: "Owned" })), press = (name: string) => fireEvent.click(group.getByRole("button", { name })); expect(group.getByRole("button", { name: "Any" }).getAttribute("aria-pressed")).toBe("true"); expect(group.queryByRole("status")).toBeNull();
+  const names = (ids: string[]) => all.filter(name => ids.some(id => props.snapshot.players.find(player => player.id === id)!.name === name));
+  press("Under 50%"); expect(cards()).toEqual(names(["d", "e", "f", "h"])); expect(group.getByRole("status").textContent).toBe("1 player left out: how many leagues own them isn't known.");
+  press("Under 25%"); expect(cards()).toEqual(names(["f", "h"])); press("Any"); expect(cards()).toEqual(all); expect(group.queryByRole("status")).toBeNull(); expect(LocalCandidateWorker.instances.length).toBe(asked); expectNoExternalInteractions();
+});

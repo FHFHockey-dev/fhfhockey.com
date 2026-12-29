@@ -1875,3 +1875,22 @@ details.alternative .candidateRow button { width: auto; }
 .barWeek .navStepper .nowDot { position: absolute; bottom: 2px; left: 50%; width: 4px; height: 4px; border-radius: 50%; background: s.$accent; transform: translateX(-50%); pointer-events: none; }
 // Narrower, the status messages need this room, and the week control stays in Planner Setup.
 @media (max-width: 1439px) { .navBar > .barWeek { display: none; } }
+
+// Best Fit's filters, in sight (TJ, December 28, 2026, layout A).
+.ownedFilter { display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xs; margin-block: v.$space-xs; }
+.ownedFilter > span { margin-right: v.$space-xs; color: s.$ink-muted; }
+.ownedFilter button { min-height: 32px; padding: v.$space-xxs 10px; }
+.ownedFilter button[aria-pressed="true"] { @include s.toggle-on; }
+.ownedFilter small { flex-basis: 100%; color: s.$ink-muted; }
+.filtersInSight { display: grid; gap: v.$space-xs; margin-bottom: v.$space-sm; }
+.filtersInSight .candidateFilters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: v.$space-xs v.$space-sm; }
+.filtersInSight .candidateFilters .field { display: grid; gap: v.$space-xxs; margin: 0; color: s.$ink-muted; }
+.filtersInSight .candidateFilters .field:first-child { grid-column: 1 / -1; }
+.filtersInSight :is(input, select) { width: 100%; min-height: 32px; }
+.moreFilters summary { cursor: pointer; color: s.$ink-muted; }
+.moreFilters[open] { display: grid; gap: v.$space-xs; }
+.moreFilters label { display: flex; align-items: center; gap: v.$space-sm; }
+.moreFilters select { width: auto; }
+// The way into all settings stands out like the other actions of the bar.
+.workspace .navBar .commandActions .settingsButton { @include s.house-button; display: inline-flex; align-items: center; gap: v.$space-xs; font-weight: s.$weight-bold; }
+@media (max-width: 1100px) { .ownedFilter button { min-height: v.$touch-target-min; } }

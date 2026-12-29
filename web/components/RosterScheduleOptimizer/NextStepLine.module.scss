@@ -8,6 +8,13 @@
 .always { padding: 10px 14px; border: 2px solid s.$warn; border-radius: s.$radius-card; background: v.$surface-1; overflow-wrap: anywhere; }
 .line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: v.$space-sm 14px; padding: v.$space-sm 14px; border: 2px solid v.$primary-color; border-radius: s.$radius-card; background: v.$surface-1; }
 .step { display: flex; flex: 1 1 300px; flex-wrap: wrap; align-items: center; gap: v.$space-xs 12px; min-width: 0; font-size: 18px; }
+// A sentence stays a sentence; its fields and buttons follow in it.
+.words { flex: 1 1 260px; min-width: 0; }
+.words :is(button, label, div), .rest li :is(button, label) { margin-inline-start: v.$space-xs; }
+.words > div, .words div > div { display: inline-flex; flex-wrap: wrap; align-items: center; gap: v.$space-xs; }
+.steps :is(label, input, select, button, span) { font-size: inherit; }
+.steps label { display: inline-flex; flex-direction: row; align-items: center; gap: v.$space-sm; color: s.$ink; }
+.steps .more { border: 1px solid v.$draft-border; background: v.$draft-input; color: s.$ink; font-weight: s.$weight-regular; }
 .rest { padding: 10px 14px; border: v.$border-subtle; border-radius: s.$radius-card; background: v.$surface-1; }
 .rest h3 { margin: v.$space-xs 0; color: s.$ink-strong; font-size: s.$text-lg; }
 .rest ul { margin: 0; padding: 0; list-style: none; }
