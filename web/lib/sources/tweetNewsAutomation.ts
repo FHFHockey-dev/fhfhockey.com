@@ -38,6 +38,9 @@ import {
 
 export type TweetNewsAutomationReviewRow = {
   id: string;
+  source_table?: string | null;
+  source_row_key?: string | null;
+  snapshot_date?: string | null;
   source_account: string | null;
   source_label: string | null;
   source_handle: string | null;
