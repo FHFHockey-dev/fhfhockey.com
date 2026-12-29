@@ -193,6 +193,51 @@ it("holds the club line until the original author, capture, post and day indepen
   } finally { vi.useRealTimers(); }
 });
 
+it("keeps the goalie review and card intact when a separate verified power play needs the directory", async () => {
+  vi.useFakeTimers().setSystemTime(new Date(now));
+  try {
+    const goalie = { ...report("Max Brook is expected to start.", [directory[5]!], "goalie_start"), id: "goalie" };
+    const unit = report(pp, five, "power_play", "2027-01-01T12:00:00.000Z");
+    const alone = reviews([goalie]);
+    await runJob(alone);
+    const original = alone.tables.tweet_pattern_review_items![0]!;
+    expect(original.review_assignments).toMatchObject([
+      { category: "GOALIE START", subcategory: "EXPECTED STARTER", playerIds: [directory[5]!.id] },
+    ]);
+    expect(alone.tables.news_feed_items![0]).toMatchObject({ card_status: "draft", source_review_item_id: goalie.id });
+
+    const together = reviews([goalie, unit]);
+    // The added directory deliberately lacks the goalie. His dated receipt must still decide.
+    together.tables.players = five;
+    const fromTable = together.from;
+    const keys: string[][] = [];
+    const from = vi.spyOn(together, "from").mockImplementation(table => {
+      const query = fromTable(table);
+      if (table === "lines_ccc") {
+        const filter = query.in;
+        query.in = (column: string, values: string[]) => {
+          if (column === "capture_key") keys.push(values);
+          return filter(column, values);
+        };
+      }
+      return query;
+    });
+    const summary = await runJob(together);
+    expect(summary).toMatchObject({ rowsLoaded: 2, publishedCount: 1, draftCount: 1 });
+    expect(together.tables.tweet_pattern_review_items![0]).toEqual(original);
+    expect(together.tables.news_feed_items![0]).toEqual(alone.tables.news_feed_items![0]);
+    expect(together.tables.news_feed_items![1]).toMatchObject({
+      card_status: "published", original_tweet_id: unit.tweet_id, source_review_item_id: unit.id,
+      metadata: { skaterAvailabilityV1: expect.arrayContaining([expect.objectContaining({ cue: "power_play" })]) },
+    });
+    expect(keys).toEqual([[unit.source_row_key]]);
+    expect(from.mock.calls.filter(([table]) => table === "lines_ccc")).toHaveLength(1);
+    expect(from.mock.calls.filter(([table]) => table === "players")).toHaveLength(1);
+    expect(from.mock.calls.filter(([table]) => table === "line_source_snapshots")).toHaveLength(0);
+    expect(together.tables).not.toHaveProperty("forge_roster_events");
+  } finally { vi.useRealTimers(); }
+});
+
 it("requests the directory for a viable club unit or the original missing-receipt fallback only", async () => {
   vi.useFakeTimers().setSystemTime(new Date(now));
   try {
