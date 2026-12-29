@@ -1143,7 +1143,8 @@
   }
 
   // Desktop Score digits use the same rank ramp (the top / bottom 10 keep their tint and outline).
-  .masterSummaryScore[data-rank="#{$i}"] {
+  .masterSummaryScore[data-rank="#{$i}"],
+  .transposedScore[data-rank="#{$i}"] {
     color: $rank-text !important;
   }
 }

@@ -148,3 +148,15 @@ describe("opened from a link between midnight and 3:00 a.m.", () => {
     expect(open()).toEqual([start, 7, []]);
   });
 });
+
+it("names the ten-day score window beside Week Score and preserves the seven-day navigator", async () => {
+  vi.setSystemTime(new Date("2026-12-28T17:00:00Z"));
+  router.query = { startDate: "2026-12-28", endDate: "2027-01-03" };
+  const { default: GameGrid } = await import("./GameGrid");
+  const page = render(<GameGrid mode="10-Day-Forecast" setMode={vi.fn()} />);
+  const windowLabel = await page.findByText("Score window Dec 28 – Jan 6");
+  expect(windowLabel.parentElement!.textContent).toContain("Week Score v5 · Schedule guide");
+  expect(page.getByLabelText("Selected week range").textContent).toMatch(/Dec 28\s*–\s*Jan 3/);
+  page.rerender(<GameGrid mode="7-Day-Forecast" setMode={vi.fn()} />);
+  expect(page.queryByText(/Score window/)).toBeNull();
+});

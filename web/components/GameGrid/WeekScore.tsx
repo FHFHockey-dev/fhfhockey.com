@@ -35,6 +35,8 @@ export function ScoreBreakdown({ score, team, rank }: { score: GridScore; team: 
   </div>;
 }
 
+const scoreOpened = "game-grid:week-score-open";
+
 type ScoreProps = { score: GridScore; team: string; rank?: number;
   inline?: { open: boolean; id: string; toggle: () => void } };
 
@@ -43,13 +45,35 @@ export function ScoreButton({ score, team, rank, inline }: ScoreProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [show, setShow] = useState(false);
+  const [clipped, setClipped] = useState(false);
+  const visible = show && !clipped;
   const open = inline?.open ?? show;
 
+  // The last pointer or keyboard action owns the desktop tooltip. Never move focus to follow a hover.
   useLayoutEffect(() => {
-    if (!show || !trigger.current || !panel.current) return;
-    const button = trigger.current, box = panel.current;
+    if (!show) return;
+    const close = () => setShow(false);
+    document.dispatchEvent(new Event(scoreOpened));
+    document.addEventListener(scoreOpened, close);
+    return () => document.removeEventListener(scoreOpened, close);
+  }, [show]);
+
+  useLayoutEffect(() => {
+    if (!show) return;
+    const button = trigger.current;
+    if (!button) { setShow(false); return; }
+    const scroller = button.closest("table")?.parentElement;
     const place = () => {
       const anchor = button.getBoundingClientRect();
+      const bounds = scroller?.getBoundingClientRect();
+      // A transposed score can scroll out of its own table while still inside the page viewport.
+      const outside = (anchor.height > 0 && anchor.bottom <= 0) || (anchor.width > 0 && anchor.right <= 0) ||
+        anchor.top >= window.innerHeight || anchor.left >= window.innerWidth ||
+        !!(bounds?.width && (anchor.right <= bounds.left || anchor.left >= bounds.right)) ||
+        !!(bounds?.height && (anchor.bottom <= bounds.top || anchor.top >= bounds.bottom));
+      setClipped(outside);
+      const box = panel.current;
+      if (outside || !box) return;
       const { width, height } = box.getBoundingClientRect();
       const top = anchor.bottom + height <= window.innerHeight - 8 ? anchor.bottom : anchor.top - height;
       box.style.top = Math.max(8, top) + "px";
@@ -62,7 +86,7 @@ export function ScoreButton({ score, team, rank, inline }: ScoreProps) {
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
     };
-  }, [show, score]);
+  }, [show, score, clipped]);
 
   useEffect(() => {
     if (!open) return;
@@ -86,13 +110,13 @@ export function ScoreButton({ score, team, rank, inline }: ScoreProps) {
     <button type="button" className={styles.trigger} ref={trigger}
       aria-label={`${team} Week Score v5 ${score.display}, rank ${rank}, scoring breakdown`}
       aria-expanded={inline?.open} aria-controls={inline?.open ? inline.id : undefined}
-      aria-describedby={!inline && show ? id : undefined}
+      aria-describedby={!inline && visible ? id : undefined}
       onFocus={() => { if (!inline) setShow(true); }}
       onBlur={() => setShow(false)}
       onClick={() => inline ? inline.toggle() : setShow(true)}>
       {score.display}
     </button>
-    {show && !inline && createPortal(<div ref={panel} id={id} className={styles.popover} role="tooltip">
+    {visible && !inline && createPortal(<div ref={panel} id={id} className={styles.popover} role="tooltip">
       <ScoreBreakdown team={team} score={score} rank={rank} />
     </div>, document.body)}
   </span>;

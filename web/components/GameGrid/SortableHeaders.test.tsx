@@ -648,3 +648,66 @@ it("keeps a single sortable Week Score with exact ties, keyboard details and idl
   expect(rankOrder()).toEqual(["3", "3", "2", "1"]);
   expect(screen.getAllByRole("link", { name: "Open Team HQ" }).at(-1)?.getAttribute("href")).toEqual("/stats/team/5");
 });
+
+describe("Week Score desktop controls", () => {
+  function renderScores() {
+    const days = [2, 1, 0, 0, 0, 0, 0];
+    const rows = [[0, 1], [0, 1], [0], []].map((slots, i) => {
+      const row = { teamId: i + 1, ...Object.fromEntries(slots.map(j =>
+        [DAYS[j], { id: j + 1, gameType: 2, homeTeam: { id: i + 1 }, awayTeam: { id: 9 } }])) };
+      return { teamId: i + 1, ...getGridScheduleSummary(row, days, [], DAYS, DAYS.map(() => true)) };
+    });
+    render(<TransposedGrid start="2026-10-05" mode="7-Day" extended={false} sortedTeams={rows}
+      games={days} excludedDays={[]} setExcludedDays={vi.fn()} />);
+    return screen.getAllByRole("button", { name: /Week Score v5/ });
+  }
+
+  it.each(["focus", "hover"])("keeps only the most recent breakdown when %s comes first", first => {
+    const [a, b] = renderScores();
+    const focus = () => act(() => b.focus());
+    if (first === "focus") focus();
+    fireEvent.mouseEnter(a);
+    if (first === "hover") focus();
+    const active = first === "focus" ? a : b;
+    const inactive = active === a ? b : a;
+    expect(screen.queryAllByRole("tooltip")).toHaveLength(1);
+    expect(active.getAttribute("aria-describedby")).toBe(screen.getByRole("tooltip").id);
+    expect(inactive.hasAttribute("aria-describedby")).toBe(false);
+    expect(document.activeElement).toBe(b);
+    fireEvent.keyDown(b, { key: "Escape" });
+    fireEvent.mouseLeave(a);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(document.activeElement).toBe(b);
+  });
+
+  it("hides a clipped breakdown, restores it on return and honors Escape while offscreen", () => {
+    const [button] = renderScores();
+    const move = (y: number) => {
+      button.getBoundingClientRect = () => ({ x: 200, y, left: 200, right: 260,
+        top: y, bottom: y + 28, width: 60, height: 28, toJSON: () => ({}) });
+      fireEvent.scroll(window);
+    };
+    move(160);
+    act(() => button.focus());
+    expect(screen.getByRole("tooltip").id).toBe(button.getAttribute("aria-describedby"));
+    move(-80);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(button.hasAttribute("aria-describedby")).toBe(false);
+    expect(document.activeElement).toBe(button);
+    move(160);
+    expect(screen.getByRole("tooltip").id).toBe(button.getAttribute("aria-describedby"));
+    move(window.innerHeight + 20);
+    fireEvent.keyDown(button, { key: "Escape" });
+    move(160);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("marks the transposed digits with shared ranks and leaves idle cells unranked", () => {
+    const buttons = renderScores();
+    expect(buttons.map(el => el.closest("td")?.dataset.rank)).toEqual(["1", "1", "3"]);
+    const idle = screen.getByLabelText("No games").closest("td")!;
+    expect(idle.hasAttribute("data-rank")).toBe(false);
+    expect(idle.querySelector("button")).toBeNull();
+  });
+});

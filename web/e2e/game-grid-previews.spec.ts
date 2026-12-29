@@ -1534,6 +1534,10 @@ for (const width of [1440, 390]) test(`Week Score v5 in the selected schedule at
     await expect(score).not.toHaveAccessibleName(/rank 1,/);
     await expect(score).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    if (width === 1440) {
+      await expect(page.getByLabel("Selected week range")).toHaveText(/Oct 5\s*–\s*Oct 11/);
+      await expect(page.getByText("Score window Oct 5 – 14", { exact: true })).toBeVisible();
+    }
     await shot("ten");
     const intact = await score.evaluate(node => {
       const button = node.getBoundingClientRect(), cell = node.closest("td")!.getBoundingClientRect();
@@ -1554,6 +1558,7 @@ for (const width of [1440, 390]) test(`Week Score v5 in the selected schedule at
     } else {
       await page.getByRole("button", { name: "Open grid controls" }).click();
       await page.getByRole("button", { name: "Toggle orientation" }).click();
+      await expect(page.getByText("Score window Oct 5 – 14", { exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Sort by week score descending" }).click();
       await expect(score).toHaveAccessibleName(/rank 1,/);
       await page.getByRole("button", { name: "Sort by week score ascending" }).click();
@@ -1569,5 +1574,99 @@ for (const width of [1440, 390]) test(`Week Score v5 in the selected schedule at
     await expect(page.getByText(/Totals and rankings are unavailable/)).toBeVisible();
   } finally {
     await page.close();
+  }
+});
+
+test("Week Score v5 keeps one visible desktop breakdown and the same rank digits when transposed", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await fixture(page);
+  await page.goto("/?complete-schedule=1");
+  const scores = page.getByRole("button", { name: /Week Score v5.*rank/i });
+  const [a, b] = [scores.first(), scores.nth(1)];
+  const tip = page.locator('[role="tooltip"]:has([data-testid="week-score-breakdown"])');
+  const single = async (owner: Locator, other: Locator) => {
+    await expect(tip).toHaveCount(1);
+    await expect(tip).toBeInViewport();
+    await expect(owner).toHaveAttribute("aria-describedby", (await tip.getAttribute("id"))!);
+    await expect(other).not.toHaveAttribute("aria-describedby", /.+/);
+    await expect(b).toBeFocused();
+  };
+  const escape = async () => {
+    await page.keyboard.press("Escape");
+    await expect(tip).toHaveCount(0);
+    await expect(b).toBeFocused();
+  };
+  const focusOutline = async (control: Locator) => {
+    await control.focus();
+    await expect(control).toBeFocused();
+    await expect(control).toBeInViewport();
+    await expect(control).toHaveCSS("outline-style", "solid");
+    await expect(control).toHaveCSS("outline-width", "2px");
+    await expect(control).toHaveCSS("outline-color", await control.evaluate(el => getComputedStyle(el).color));
+  };
+  const switchDay = (day: string) => page.getByRole("switch", { name: "Include " + day + " games", exact: true }).first().click();
+  let master: string[] = [];
+  for (const layout of ["master", "transposed"]) {
+    if (layout === "transposed") {
+      await page.getByRole("button", { name: "Open grid controls" }).click();
+      await page.getByRole("button", { name: "Toggle orientation" }).click();
+    }
+    await expect(scores).toHaveCount(24);
+    const colors = await scores.evaluateAll(buttons => buttons.map(el => getComputedStyle(el).color));
+    expect(new Set(colors).size).toBe(2);
+    expect(colors.slice(0, 12).every(c => c === colors[0])).toBe(true);
+    expect(colors.slice(12).every(c => c === colors[12])).toBe(true);
+    await expect(a).toHaveAccessibleName(/rank 13,/);
+    await expect(scores.nth(12)).toHaveAccessibleName(/rank 1,/);
+    if (layout === "master") master = colors;
+    else expect(colors).toEqual(master);
+
+    await page.mouse.move(0, 0);
+    await a.evaluate(el => el.scrollIntoView({ block: "center", inline: "center" }));
+    await b.focus();
+    await a.hover();
+    await single(a, b);
+    await escape();
+    await page.mouse.move(0, 0);
+    await b.evaluate(el => (el as HTMLElement).blur());
+    await a.hover();
+    await b.focus();
+    await single(b, a);
+    await escape();
+
+    await page.mouse.move(0, 0);
+    await focusOutline(scores.nth(12));
+    await focusOutline(b);
+    await single(b, a);
+    await page.screenshot({ path: testInfo.outputPath("week-score-1440-" + layout + "-focus.png") });
+    const y = await page.evaluate(() => window.scrollY);
+    if (layout === "master") {
+      await b.evaluate(el => window.scrollBy(0, el.getBoundingClientRect().bottom + 60));
+    } else {
+      await b.evaluate(el => {
+        const scroller = el.closest("table")!.parentElement!;
+        scroller.scrollLeft = scroller.scrollWidth;
+      });
+    }
+    await expect(b).not.toBeInViewport();
+    await expect(b).toBeFocused();
+    await expect(tip).toHaveCount(0);
+    await expect(b).not.toHaveAttribute("aria-describedby", /.+/);
+    if (layout === "master") await page.evaluate(top => window.scrollTo(0, top), y);
+    else await b.evaluate(el => { el.closest("table")!.parentElement!.scrollLeft = 0; });
+    await expect(b).toBeInViewport();
+    await single(b, a);
+    await escape();
+
+    await switchDay("THU");
+    await switchDay("SUN");
+    const idle = page.locator('span[aria-label="No games"]');
+    await expect(idle).toHaveCount(12);
+    const idleCells = await idle.evaluateAll(nodes => nodes.map(el => ({
+      ranked: el.closest("td")!.hasAttribute("data-rank"), color: getComputedStyle(el).color
+    })));
+    expect(idleCells.every(cell => !cell.ranked && !colors.includes(cell.color))).toBe(true);
+    await switchDay("THU");
+    await switchDay("SUN");
   }
 });

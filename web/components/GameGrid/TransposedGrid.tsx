@@ -3,6 +3,7 @@ import { addDays, format, parseISO } from "date-fns";
 import Image from "next/legacy/image";
 import Link from "next/link";
 import styles from "./TransposedGrid.module.scss";
+import gridStyles from "./GameGrid.module.scss";
 import detailStyles from "./TeamDetails.module.scss";
 import { DAYS, EXTENDED_DAY_ABBREVIATION, EXTENDED_DAYS } from "lib/NHL/types";
 import { useTeamsMap } from "hooks/useTeams";
@@ -338,9 +339,10 @@ export default function TransposedGrid({
             {sortedTeamColumns.map((team) => (
               <td
                 key={team.teamId}
+                data-rank={scoreRankings.get(team.teamId)}
                 className={
                   team.weekScore !== -100
-                    ? styles[`rank-color-${scoreRankings.get(team.teamId)}`]
+                    ? `${gridStyles.transposedScore} ${styles[`rank-color-${scoreRankings.get(team.teamId)}`]}`
                     : ""
                 }
               >

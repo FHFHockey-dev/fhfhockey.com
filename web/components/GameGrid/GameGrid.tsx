@@ -905,7 +905,7 @@ function GameGridInternal({
   // e.g. "Nov 2 – 8", or "Oct 27 – Nov 2" across months
   const rangeStart = new Date(dates[0]);
   const rangeEnd = addDays(rangeStart, scheduleDays.length - 1);
-  const mobileRangeLabel = `${format(rangeStart, "MMM d")} – ${format(rangeEnd, rangeStart.getMonth() === rangeEnd.getMonth() ? "d" : "MMM d")}`;
+  const scheduleRangeLabel = `${format(rangeStart, "MMM d")} – ${format(rangeEnd, rangeStart.getMonth() === rangeEnd.getMonth() ? "d" : "MMM d")}`;
 
   const goalieContext = { ...goaliePresentation, requested: goalieView,
     workload: { snapshot: goalieWorkload ?? null, reader: goalieWorkloadReader, seasonId: currentSeasonId,
@@ -929,7 +929,7 @@ function GameGridInternal({
                 <h1 className={styles.gameGridTitle}>
                   Game <span className={styles.spanColorBlue}>Grid</span>
                 </h1>
-                <p className={styles.titleRange}>{mobileRangeLabel}</p>
+                <p className={styles.titleRange}>{scheduleRangeLabel}</p>
               </div>
               <button
                 className={styles.helperToggle}
@@ -1393,7 +1393,10 @@ function GameGridInternal({
                 )}
               </div>
             </div>
-            <p className={scoreStyles.version}>{SCORE_TITLE}</p>
+            <p className={scoreStyles.version}>
+              <span>{SCORE_TITLE}</span>
+              {mode === "10-Day-Forecast" && <> · <span>Score window {scheduleRangeLabel}</span></>}
+            </p>
             {gridLayout === "stacked" && orientation === "horizontal" && compactSort}
           </div>
 
