@@ -71,6 +71,39 @@ Fowler`
     expect(lineup.notice).toMatch(/^Partial snapshot/);
   });
 
+  it("keeps complete lines beside a listed extra pair, and marks the card partial", () => {
+    const at = (start: number) => ({ evidence: [{ start, end: start + 5, text: "" }] });
+    const lines = [unit("es_forward", 1, ["A", "B", "C"], at(0)), unit("es_forward", 2, ["D", "E", "F"], at(20)), unit("es_defense", 3, ["G", "H"], at(40))];
+    const extras = [{ playerId: 91, name: "X" }, { playerId: 92, name: "Y" }];
+    const card = (issue: Record<string, unknown> = {}, units: Array<Record<string, unknown>> = lines) => {
+      const metadata = snapshot(units, { unresolved: [{ start: 60, end: 63, text: "X-Y", situation: "es_forward", number: null,
+        reason: "invalid_extraction", candidates: [91, 92], ...issue }] });
+      const interpretation = metadata.newsLineup.interpretation as Record<string, unknown>;
+      interpretation.rosterRevision += "|" + extras.map((player) => `${player.playerId}:${player.name}:${player.name}:7:C`).join("|");
+      return readNewsLineupPresentation({ subcategory: "PRACTICE LINES", teamId: 7, metadata });
+    };
+    const kinds = (result: ReturnType<typeof card>) => result.rows.map((row) => row.label);
+    expect(kinds(card())).toEqual(["F1", "F2", "D3"]);
+    expect(card().notice).toMatch(/^Partial snapshot/);
+    // A pair of defensemen too many hides no pair either.
+    expect(kinds(card({ situation: "es_defense", candidates: [91] }))).toEqual(["F1", "F2", "D3"]);
+    // Still in doubt: a name nobody could read, a player who also stands in a line, one who isn't on the club, an unread row.
+    for (const doubt of [{ reason: "missing_player", candidates: [] }, { reason: "ambiguous" }, { candidates: [91, 11] }, { candidates: [91, 999] },
+      { candidates: [] }, { candidates: undefined }, { start: undefined }]) {
+      expect(kinds(card(doubt))).toEqual(["D3"]);
+    }
+    // Printed before or between the lines it may be a line that lost a name, and the lines after it carry a number too low.
+    for (const start of [10, 20]) expect(kinds(card({ start }))).toEqual(["D3"]);
+    // Numbers the post itself prints can't shift.
+    const printed = lines.map((line) => ({ ...line, explicitNumber: true }));
+    expect(kinds(card({ start: 10 }, printed))).toEqual(["F1", "F2", "D3"]);
+    // Older cards may not say where a line stood.
+    expect(kinds(card({}, lines.map(({ evidence: _evidence, ...line }) => line)))).toEqual(["D3"]);
+    // A note without a number on power plays keeps its old meaning.
+    const pp = [unit("pp", 1, ["A", "B", "C", "D", "E"])];
+    expect(card({ situation: "pp" }, pp).rows).toEqual([]);
+  });
+
   it("requires the card's team, roster membership and, for game posts, the snapshot's NHL game", () => {
     const forwards = [unit("es_forward", 1, ["A", "B", "C"])];
     expect(readNewsLineupPresentation({ teamId: 7, metadata: snapshot(forwards) }).rows).toHaveLength(1);

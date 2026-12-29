@@ -100,6 +100,23 @@ function defenseListedAtForward(unit: Record<string, unknown>, units: Record<str
 }
 
 /**
+ * An extra pair printed after the lines ("Othmann-Tsyplakov"): a row without a number whose players the interpreter all
+ * identified. It says nothing against the numbered lines above it. Before or between them the same row may be a line that
+ * lost a name, and then the lines after it are counted one too low, unless the post prints their numbers itself. A player
+ * of it who also stands in a line, or isn't on the club, leaves the reading in doubt.
+ */
+function listedExtras(issue: Record<string, unknown>, units: Record<string, unknown>[], positions: Map<number, string>): boolean {
+  if (issue.situation !== "es_forward" && issue.situation !== "es_defense" || issue.number != null || issue.reason !== "invalid_extraction") return false;
+  const ids = Array.isArray(issue.candidates) ? issue.candidates : [], lines = units.filter((unit) => unit.situation === issue.situation);
+  const above = (unit: Record<string, unknown>) => {
+    const start = Array.isArray(unit.evidence) ? record(unit.evidence[0])?.start : undefined;
+    return unit.explicitNumber === true || typeof start === "number" && typeof issue.start === "number" && start < issue.start;
+  };
+  const lined = new Set(lines.flatMap(playerIdsOf));
+  return ids.length > 0 && ids.every((id) => positions.has(id) && !lined.has(id)) && lines.every(above);
+}
+
+/**
  * Validate a stored snapshot against the card. Units pass only when the binding names the card's team, a game post is
  * bound to an NHL game, and every player is a resolved member of that team's roster in a complete, unflagged unit.
  *
@@ -135,7 +152,7 @@ export function validatedNewsLineupRows(snapshot: unknown, teamId: number | null
       && positions.has(player.playerId as number) && name(player.name));
     const listedAtForward = resolved ? defenseListedAtForward(unit, units, unresolved, positions) : null;
     const valid = resolved && (listedAtForward || (unit.complete === true
-      && !unresolved.some((issue) => issue.situation === unit.situation && (issue.number == null || issue.number === unit.number))));
+      && !unresolved.some((issue) => issue.situation === unit.situation && (issue.number == null ? !listedExtras(issue, units, positions) : issue.number === unit.number))));
     if (!valid) { rejected = true; continue; }
     // Only an ordinary forward line or defence pair that the snapshot's builder checked, slot by slot, against the
     // credited text. A unit carried in from another report has no such mark and is never shown here.
