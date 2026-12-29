@@ -31,7 +31,13 @@ it("shows the swap in the week against holding and chooses nothing by itself", a
   fireEvent.click(screen.getByRole("button", { name: "Go back" })); expect(props.onStop).toHaveBeenCalledOnce(); expect(props.onUse).not.toHaveBeenCalled();
   fireEvent.click(use()!); expect(props.onUse).toHaveBeenCalledOnce();
 });
-it("says that using it replaces the moves already chosen", async () => { show({ chosen: 2 }); await settle(); expect(screen.getByText(/replaces the 2 moves you chose earlier\. Undo brings them back/)).toBeTruthy(); });
+it("says that using it replaces the moves already chosen", async () => {
+  show({ chosen: 1 }); await settle();
+  expect(screen.getByText("Choosing it replaces the move you chose earlier. Undo brings it back.")).toBeTruthy();
+  cleanup();
+  show({ chosen: 2 }); await settle();
+  expect(screen.getByText("Choosing it replaces the 2 moves you chose earlier. Undo brings them back.")).toBeTruthy();
+});
 it("shows a swap its card won't let you choose, with the button off and a reason", async () => {
   show({ trial: { ...swap, canUse: false } }); await settle(); expect(screen.getByText("week grid")).toBeTruthy(); expect(use()!.disabled).toBe(true); expect(screen.getByText(/Its card in Best Fit says why/)).toBeTruthy();
   cleanup(); show({ unavailable: "Adds left are unknown." }); await settle(); expect(use()!.disabled).toBe(true); expect(screen.getByText("Adds left are unknown.")).toBeTruthy();

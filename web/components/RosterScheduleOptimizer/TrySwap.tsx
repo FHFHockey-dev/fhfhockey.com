@@ -63,7 +63,7 @@ export default function TrySwap({ trial, objective, check, ask, nameOf, chosen, 
     : <><b>{nameOf(step.playerId)}</b> in {from(step)}, {step.dropPlayerId ? <><b>{nameOf(step.dropPlayerId)}</b> out</> : "nobody out"}</>}</span>);
   const partial = facts ? week.partialText(week.pointsLeague && result!.netPoints !== null ? facts.partial : null, result!.starts?.unknownPlayerIds) : null, points = result?.netPoints ?? null;
   const blocked = !facts ? null : unavailable ?? (result!.budgetUnknown ? "Adds left for these dates are unknown. Set them in League rules to use this swap." : !trial.canUse ? "This swap can't be used. Its card in Best Fit says why." : null);
-  const note = !facts ? null : trial.later ? "To choose it, press Full Week in Best Fit." : blocked ?? (chosen > 0 ? `Using it replaces the ${chosen === 1 ? "move" : `${chosen} moves`} you chose earlier. Undo brings ${chosen === 1 ? "it" : "them"} back.` : null);
+  const note = !facts ? null : trial.later ? "To choose it, press Full Week in Best Fit." : blocked ?? (chosen > 0 ? `Choosing it replaces the ${chosen === 1 ? "move" : `${chosen} moves`} you chose earlier. Undo brings ${chosen === 1 ? "it" : "them"} back.` : null);
   const bar = <section ref={box} tabIndex={-1} className={styles.bar} aria-label="Preview">
     <strong className={styles.tag}>PREVIEW, not saved</strong>
     <p role="status">{moves.flatMap((move, index) => index ? ["; ", move] : [move])}. {facts && "The other days are worked out again. "}Your plan hasn&apos;t changed.</p>
