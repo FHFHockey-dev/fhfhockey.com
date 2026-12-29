@@ -50,6 +50,28 @@ describe("FHFH article library", () => {
     expect(screen.queryByRole("combobox", { name: "Topic" })).toBeNull();
   });
 
+  it("keeps a lone featured story without suggesting a filter reset", () => {
+    render(<Blog posts={[posts[0]]} />);
+    expect(screen.getByRole("link", { name: posts[0].title })).toBeTruthy();
+    expect(screen.getByRole("searchbox").hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByText(/No articles match/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Reset/ })).toBeNull();
+  });
+
+  it("returns focus to search when either reset is activated by keyboard", () => {
+    render(<Blog posts={posts} />);
+    const search = screen.getByRole("searchbox");
+    for (const [name, query] of [["Reset", "analysis"], ["Reset filters", "missing"]]) {
+      fireEvent.change(search, { target: { value: query } });
+      fireEvent.change(screen.getByRole("combobox"), { target: { value: "Strategy" } });
+      const button = screen.getByRole("button", { name });
+      button.focus();
+      fireEvent.click(button, { detail: 0 });
+      expect(document.activeElement).toBe(search);
+      expect(screen.getAllByRole("heading", { level: 3 })).toHaveLength(2);
+    }
+  });
+
   it("handles an empty publication without placeholder stories or unavailable topic controls", () => {
     render(<Blog posts={[]} />);
     expect(screen.getByText("No articles published yet.")).toBeTruthy();

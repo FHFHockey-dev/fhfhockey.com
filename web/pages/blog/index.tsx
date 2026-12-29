@@ -5,7 +5,7 @@ import { GetStaticProps, NextPage } from "next";
 import { NextSeo } from "next-seo";
 import Image from "next/image";
 import Link from "next/link";
-import { ChangeEvent, useMemo, useState } from "react";
+import { ChangeEvent, MouseEvent, useMemo, useRef, useState } from "react";
 import { urlFor } from "lib/sanity/sanity";
 
 import Container from "components/Layout/Container";
@@ -152,7 +152,9 @@ const initials = (name: string) =>
 const Blog: NextPage<{ posts: PostPreviewData[]; sanity?: SourceStatus; substack?: SourceStatus }> = ({ posts, sanity, substack }) => {
   const [query, setQuery] = useState("");
   const [topic, setTopic] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
   const featured = posts[0];
+  const hasArchive = posts.length > 1;
   const topics = useMemo(
     () =>
       Array.from(new Set(posts.slice(1).flatMap((post) => post.topics || []))).sort(),
@@ -169,9 +171,11 @@ const Blog: NextPage<{ posts: PostPreviewData[]; sanity?: SourceStatus; substack
       return matchesQuery && (!topic || post.topics?.includes(topic));
     });
   }, [posts, query, topic]);
-  const resetFilters = () => {
+  const resetFilters = (event: MouseEvent<HTMLButtonElement>) => {
     setQuery("");
     setTopic("");
+    // Keep keyboard focus in the archive without opening a touch keyboard.
+    if (event.detail === 0) searchInput.current?.focus();
   };
 
   return (
@@ -263,6 +267,8 @@ const Blog: NextPage<{ posts: PostPreviewData[]; sanity?: SourceStatus; substack
               <label className={styles.searchLabel}>
                 <span>Search archive</span>
                 <input
+                  ref={searchInput}
+                  disabled={!hasArchive}
                   value={query}
                   onChange={(event: ChangeEvent<HTMLInputElement>) =>
                     setQuery(event.target.value)
@@ -325,7 +331,10 @@ const Blog: NextPage<{ posts: PostPreviewData[]; sanity?: SourceStatus; substack
                   </Link>
                 </article>
               ))}
-              {featured && archive.length === 0 && (
+              {featured && !hasArchive && (
+                <p className={styles.noResults}>No other articles are available right now.</p>
+              )}
+              {hasArchive && archive.length === 0 && (
                 <p className={styles.noResults}>
                   No articles match those filters.{" "}
                   <button type="button" onClick={resetFilters}>
