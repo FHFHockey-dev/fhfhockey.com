@@ -1,4 +1,5 @@
-import { readTweetNewsRosterEvidence } from "lib/sources/tweetNewsRosterEvidence";
+import { verifiedSkaterAuthors } from "lib/skaterNews/author.server";
+import { needsPlayerDirectory } from "lib/skaterNews/original";
 import { fetchPlayerIdentityDirectory } from "lib/sources/playerIdentity";
 import { verifiedOriginalTweetUrl } from "lib/sources/projectedLineups";
 import { tweetPipelineFlags } from "lib/sources/tweetInterpretation";
@@ -159,6 +160,9 @@ async function fetchReviewRows(args: {
     .select(
       [
         "id",
+        "snapshot_date",
+        "source_table",
+        "source_row_key",
         "source_account",
         "source_label",
         "source_handle",
@@ -604,7 +608,7 @@ export default withCronJobAudit(
       daysBack: Number.isFinite(daysBack) ? daysBack : null,
     });
     const [players, teams] = await Promise.all([
-      rows.some(row => readTweetNewsRosterEvidence(row) === null) ? fetchPlayers({ supabase: req.supabase }) : [],
+      rows.some(needsPlayerDirectory) ? fetchPlayers({ supabase: req.supabase }) : [],
       fetchTeams({ supabase: req.supabase }),
     ]);
     const validTeamIds = new Set(teams.map((team) => team.id));
@@ -613,33 +617,22 @@ export default withCronJobAudit(
       reviewItemIds: rows.map((row) => row.id),
     });
 
-    let candidates = rows
-      .map((row) => ({
-        row,
-        candidate:
-          buildTweetNewsAutomationCandidate({
-            row,
-            players,
-            nowIso,
-          }) ??
-          (includeAmbiguous
-            ? buildTweetNewsAmbiguousCandidate({
-                row,
-                players,
-                nowIso,
-              })
-            : null),
-      }))
-      .filter(
-        (
-          entry,
-        ): entry is {
-          row: TweetNewsAutomationReviewRow;
-          candidate: NonNullable<
-            ReturnType<typeof buildTweetNewsAutomationCandidate>
-          >;
-        } => Boolean(entry.candidate),
-      );
+    const proposed = new Set<TweetNewsAutomationReviewRow>();
+    const prepare = (row: TweetNewsAutomationReviewRow, skaterProposals?: typeof proposed) =>
+      buildTweetNewsAutomationCandidate({ row, players, nowIso, skaterProposals }) ??
+      (includeAmbiguous ? buildTweetNewsAmbiguousCandidate({ row, players, nowIso }) : null);
+    const pending = rows.map(row => ({ row, candidate: prepare(row, proposed) }));
+    // Existing cards are never a source of new skater publications. Keep the normal rules on their own path.
+    const verified = await verifiedSkaterAuthors(req.supabase, dryRun || reprocess ? [] :
+      [...proposed].filter(row => !existingByReviewItemId.has(row.id)));
+    let candidates = pending.flatMap(({ row, candidate }) => {
+      if (proposed.has(row) && !verified.has(row)) {
+        const existing = existingByReviewItemId.get(row.id);
+        if (existing && existing.card_status !== "draft") return [];
+        candidate = prepare(row);
+      }
+      return candidate ? [{ row, candidate }] : [];
+    });
     const inferenceEnabled = isTweetNewsInferenceEnabled();
     const inferenceLimit = Math.min(parseLimit(req.query.inferenceLimit, 8), 12);
     const inferenceModel =

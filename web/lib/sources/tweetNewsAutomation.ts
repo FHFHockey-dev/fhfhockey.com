@@ -7,6 +7,7 @@ import { timestampMicros } from "lib/projections/evidenceTime";
 import { reportedPracticeDepth } from "./reportedPracticeDepth";
 import type { TweetInterpretation } from "./tweetInterpretation";
 import { suggestTweetNewsDraft } from "./tweetNewsDraftRules";
+import { clubConfirmedByReporter } from "lib/skaterNews/original";
 import { REMAINS_OUT_SINCE } from "./remainsOutStart";
 import { readBilingualGameReport } from "./bilingualGameReport";
 import { normalizeIdentityName, resolvePlayerIdentity } from "./playerIdentity";
@@ -910,6 +911,8 @@ function pendingGoalieReviewRequiresHuman(row: TweetNewsAutomationReviewRow): bo
 }
 
 export function buildTweetNewsAutomationCandidate(args: {
+  // Only the News job collects proposals. Without this set the pre-existing rules apply.
+  skaterProposals?: Set<TweetNewsAutomationReviewRow>;
   row: TweetNewsAutomationReviewRow;
   players: TweetNewsAutomationPlayer[];
   nowIso?: string;
@@ -956,8 +959,11 @@ export function buildTweetNewsAutomationCandidate(args: {
   const claimInterpretation = publicClaimInterpretation(args.row.metadata);
   const timedAbsence = Array.isArray(claimInterpretation?.events)
     && claimInterpretation.events.some(event => event?.kind === "injury" && event.timeline?.purpose === "absence" && event.timeline.unit);
+  const nowIso = args.nowIso ?? new Date().toISOString();
   const shouldPublish =
-    !(context.roster?.clubFromFullNames && !context.manualAssignments.length) &&
+    (!context.roster?.clubFromFullNames || context.manualAssignments.length > 0 ||
+      (args.skaterProposals !== undefined && isLineCombinationCategory(primaryAssignment.category) && clubConfirmedByReporter(args.row, context.roster, source.sourceUrl,
+        args.players, primaryAssignment.subcategory, sourceVerifiedUnitIndexes(args.row, context.roster), nowIso))) &&
     !(context.roster?.proseNamesakeInitials?.length && !context.manualAssignments.length) &&
     (!(timedAbsence || context.mixed) || Boolean(source.sourceUrl) || context.manualAssignments.length > 0) &&
     (!tweetPipelineFlags().interpretation || tweetPipelineFlags().publishing) &&
@@ -966,7 +972,6 @@ export function buildTweetNewsAutomationCandidate(args: {
     primaryAssignment.autoPublish &&
     primaryAssignment.confidence === "auto" &&
     hasRequiredEvidence(primaryAssignment.requiredEvidence, context.evidence);
-  const nowIso = args.nowIso ?? new Date().toISOString();
   const playerAssignments =
     primaryAssignment.playerNames.length > 0
       ? primaryAssignment.playerNames.map((playerName, index) => ({
@@ -1036,6 +1041,7 @@ export function buildTweetNewsAutomationCandidate(args: {
       autoPublish: shouldPublish,
     },
   };
+  if (shouldPublish && context.roster?.clubFromFullNames && !context.manualAssignments.length) args.skaterProposals?.add(args.row);
   if (claimInterpretation) metadata.interpretation = claimInterpretation;
   const newsLineup = newsLineupFromReviewRow(args.row, context.roster, source.sourceUrl);
   if (newsLineup) metadata.newsLineup = newsLineup;
