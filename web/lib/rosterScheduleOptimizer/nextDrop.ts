@@ -55,7 +55,7 @@ export function nextDrop({ snapshot, intent, evaluation, weekPlan, chosen = [], 
   /** Where a pickup stands: protected while a playable game is left, until his first game for you. A game that is postponed,
    * cancelled or that he is confirmed out of isn't playable, and one he sat on your bench for wasn't one for you. Once his
    * first game has started he counts like everybody else. Undefined: no pickup, or no longer protected as one. */
-  const pickup = (playerId: string): { until: FirstGame } | { out: boolean } | undefined => {
+  const pickup = (playerId: string): { until: FirstGame } | { out: boolean; /** One of the missed games is still to come. */ ahead: boolean } | undefined => {
     const from = since(playerId), team = snapshot.players.find(row => row.id === playerId)?.teamAbbreviation;
     if (from === undefined) return undefined;
     const started = (game: PlanningGame) => game.startsAt ? Date.parse(game.startsAt) <= now : game.date < undatedGameCutoff(asOf, timeZone);
@@ -63,14 +63,16 @@ export function nextDrop({ snapshot, intent, evaluation, weekPlan, chosen = [], 
       && Date.parse(game.startsAt ?? `${game.date}T23:59:59Z`) >= Date.parse(from)).sort((a, b) => a.date.localeCompare(b.date)), playable = games.filter(game => !misses(playerId, game.id));
     if (playable.some(game => started(game) && inLineup(playerId, game.date)?.slotId !== null)) return undefined;
     const open = playable.filter(game => !started(game)), first = open.find(game => evaluation.assignments.some(row => row.playerId === playerId && row.gameId === game.id));
-    return open.length ? { until: first ? { gameId: first.id, date: first.date } : null } : { out: games.some(game => misses(playerId, game.id)) };
+    return open.length ? { until: first ? { gameId: first.id, date: first.date } : null } : { out: games.some(game => misses(playerId, game.id)), ahead: games.some(game => misses(playerId, game.id) && !started(game)) };
   };
   const guarded = (playerId: string) => { const state = pickup(playerId); return state && "until" in state ? state : undefined; };
   const because = (playerId: string) => { const state = pickup(playerId); return state && "out" in state && state.out ? { because: "out_of_every_game" as const } : {}; };
 
-  /** Today's rule of who may be dropped. Yahoo doesn't say of a free agent whether he may be dropped later; only its plain "no" counts. */
-  const reserved = reservedPlayerIds(snapshot.roster), allowed = (id: string) => { const row = snapshot.players.find(player => player.id === id);
-    return !!row && dropEligible(added.has(id) && row.canDrop === null ? { ...row, canDrop: true } : row, intent, reserved); };
+  /** Today's rule of who may be dropped. Yahoo doesn't say of a free agent whether he may be dropped later; only its plain "no" counts.
+   * One exception (TJ, Dec 28, 2026): whom Yahoo lists as out may be named if he is a pickup confirmed out of every game he has left.
+   * Yahoo's word alone never says that, and Keep, the ownership limit and the league's own limits still hold. */
+  const reserved = reservedPlayerIds(snapshot.roster), allowed = (id: string) => { const row = snapshot.players.find(player => player.id === id), state = pickup(id), absent = !!state && "ahead" in state && state.ahead;
+    return !!row && dropEligible({ ...row, canDrop: added.has(id) && row.canDrop === null ? true : row.canDrop, injury: absent ? null : row.injury }, intent, reserved); };
 
   // The week plan can be older than the last Keep or Drop tick, or than Yahoo's newest shares, so the rule holds here too.
   if (weekPlan && moves.every(move => weekPlan.some(step => same(step, move)))) {

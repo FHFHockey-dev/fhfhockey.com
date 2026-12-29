@@ -19,6 +19,7 @@ const rows: Row[] = [{ id: "low", own: true, on: [2, 4], value: 1 }, { id: "mid"
 const league = (change?: (snapshot: PlanningSnapshot) => void, list = rows, adds = 3) => { const snapshot = week(list, { C: 4, G: 0 }, 1, adds); change?.(snapshot); return snapshot; };
 const after = (snapshot: PlanningSnapshot, steps: PlanStep[], wishes = intent) => evaluatePlan(snapshot, wishes, "outcome", steps, false);
 const ask = (snapshot: PlanningSnapshot, steps: PlanStep[], more: Partial<Parameters<typeof nextDrop>[0]> = {}) => nextDrop({ snapshot, intent, evaluation: after(snapshot, steps), addsLeft: 2, ...more });
+const withKept = (id: string): PlanIntent => ({ ...intent, protectedPlayerIds: [id] });
 const player = (snapshot: PlanningSnapshot, id: string) => snapshot.players.find(row => row.id === id)!;
 
 describe("who is named", () => {
@@ -44,7 +45,7 @@ describe("who is named", () => {
     it("kept, 50% owned or more, unknown share, undroppable, listed as out: the plan's next one after him is named", () => {
       expect(named(() => {})).toMatchObject({ playerId: "high", source: "plan" });
       expect(named(() => {}, { ...intent, protectedPlayerIds: ["high"] })).toMatchObject({ playerId: "mid", source: "plan" });
-      for (const change of [{ ownership: 50 }, { ownership: null }, { canDrop: false }, { injury: { status: "O", label: "Out" } }]) expect(named(snapshot => Object.assign(player(snapshot, "high"), change)), JSON.stringify(change)).toMatchObject({ playerId: "mid", source: "plan" });
+      for (const change of [{ ownership: 50 }, { ownership: null }, { canDrop: false }, { injury: { status: "O", label: "Out", note: null } }]) expect(named(snapshot => Object.assign(player(snapshot, "high"), change)), JSON.stringify(change)).toMatchObject({ playerId: "mid", source: "plan" });
     });
     it("with no other drop in the plan the fewest points decide", () => {
       expect(named(() => {}, { ...intent, protectedPlayerIds: ["high"] }, weekPlan.slice(0, 2))).toEqual({ playerId: "mid", pointsLeft: 4, source: "fewest" });
@@ -181,6 +182,58 @@ describe("a pickup who is confirmed out", () => {
   it("the reason stands only with him, and somebody widely owned still isn't suggested", () => {
     expect(ask(league(undefined, [...list.slice(0, 4), { id: "new", on: [3, 5], value: 5 }]), [step("new", "low")], out("mid-2", "mid-4"))).toEqual({ playerId: "mid", pointsLeft: 4, source: "fewest" });
     expect(ask(league(snapshot => { player(snapshot, "weak").ownership = 70; }, list), early, out("weak-1", "weak-3"))).toMatchObject(guarded);
+  });
+});
+
+/** TJ, Dec 28, 2026: "Allow the exception only for a just-added player with a confirmed absence covering every remaining game in the
+ * planning week. Never infer that from one scratch or a generic Yahoo injury designation alone. Explicit Keep protection and
+ * league/roster restrictions still win. Suggest the drop; never execute it automatically." */
+describe("a pickup whom Yahoo lists as out", () => {
+  const list: Row[] = [...rows.slice(0, 5), { id: "weak", on: [1, 3], value: 5 }], early = [step("weak", "low", `${WEEK[0]}T15:00:00Z`)], both = (_: string, gameId: string) => ["weak-1", "weak-3"].includes(gameId);
+  const listed = (status: string, change?: (snapshot: PlanningSnapshot) => void) => league(snapshot => { player(snapshot, "weak").injury = { status, label: status, note: null }; change?.(snapshot); }, list);
+  const other = { playerId: "mid", source: "fewest" }, him = { playerId: "weak", pointsLeft: 0, source: "fewest", because: "out_of_every_game" };
+  it.each(["O", "IR", "IR-LT", "IR-NR"])("1: listed %s and confirmed out of every game left: named, with the reason", status => { expect(ask(listed(status), early, { misses: both })).toEqual(him); });
+  it("2: the label alone names nobody", () => { for (const status of ["O", "IR"]) expect(ask(listed(status), early)).toMatchObject(other); });
+  it("2, 3: not even when nobody else can go", () => {
+    const alone = listed("O", row => { for (const own of ["mid", "high", "star"]) player(row, own).ownership = 90; }), nobody = { playerId: null, reason: "nobody" };
+    expect(ask(alone, early)).toEqual(nobody); expect(ask(alone, early, { misses: (_, id) => id === "weak-1" })).toEqual(nobody); expect(ask(alone, early, { misses: both })).toEqual(him);
+  });
+  it("3: one scratch with a game left: protected", () => { for (const game of ["weak-1", "weak-3"]) expect(ask(listed("O"), early, { misses: (_, id) => id === game })).toMatchObject(other); });
+  it("4: Keep wins", () => {
+    const wishes = withKept("weak"), snapshot = listed("O"); expect(nextDrop({ snapshot, intent: wishes, evaluation: after(snapshot, early, wishes), addsLeft: 2, misses: both })).toMatchObject(other);
+  });
+  it("5: so do the league's limits: undroppable, 50% owned or more, unknown share", () => {
+    for (const change of [{ canDrop: false }, { ownership: 50 }, { ownership: null }]) expect(ask(listed("O", snapshot => Object.assign(player(snapshot, "weak"), change)), early, { misses: both }), JSON.stringify(change)).toMatchObject(other);
+  });
+  it("5: and a place in IR, where a drop frees no spot", () => {
+    const mine = league(snapshot => { snapshot.rules.rosterSlots.IR = 1; Object.assign(player(snapshot, "weak"), { injury: { status: "IR", label: "IR", note: null }, reserveEligibility: ["IR"] }); snapshot.roster.find(row => row.playerId === "weak")!.position = "IR"; }, [...rows.slice(1, 5), { id: "weak", own: true, on: [1, 3], value: 5 }]);
+    expect(nextDrop({ snapshot: mine, intent, evaluation: after(mine, []), addsLeft: 2, chosen: early, misses: both })).toMatchObject(other);
+  });
+  it("6: anybody else whom Yahoo lists as out is never named, whatever is confirmed", () => {
+    const snapshot = listed("O", row => { player(row, "mid").injury = { status: "O", label: "Out", note: null }; }); expect(ask(snapshot, [step("new", "low")], { misses: (id, game) => id === "mid" || both(id, game) })).toMatchObject({ playerId: "high", source: "fewest" });
+  });
+  it("AC's Y7 and Y8: a confirmation taken back, or a game added this week, and he isn't named any more", () => {
+    expect(ask(listed("O"), early, { misses: both })).toEqual(him); expect(ask(listed("O"), early, { misses: (_, id) => id === "weak-1" })).toMatchObject(other);
+    const added = listed("O", snapshot => { snapshot.games.push({ ...snapshot.games.find(game => game.id === "weak-3")!, id: "weak-6", date: WEEK[6], startsAt: `${WEEK[6]}T23:00:00Z` }); }); expect(ask(added, early, { misses: both })).toMatchObject(other); expect(ask(added, early, { misses: (_, id) => id.startsWith("weak-") })).toEqual(him);
+  });
+  it("AC's Y9: with no game left this week there is no absence to confirm, so the exception ends", () => {
+    const friday = (change?: (snapshot: PlanningSnapshot) => void, status: string | null = "O") => { const snapshot = league(row => { row.context.asOf = `${WEEK[4]}T12:00:00Z`; row.evidence.schedule.asOf = row.context.asOf; if (status) player(row, "weak").injury = { status, label: status, note: null }; change?.(row); }, [{ id: "mid", own: true, on: [2, 6], value: 2 }, { id: "weak", own: true, on: [1, 3], value: 5 }]);
+      return nextDrop({ snapshot, intent, evaluation: after(snapshot, []), addsLeft: 2, chosen: early, misses: both }); };
+    expect(friday()).toEqual({ playerId: "mid", pointsLeft: 2, source: "fewest" }); expect(friday(undefined, null)).toMatchObject({ playerId: "weak", because: "out_of_every_game" });
+    const off = listed("O", snapshot => { for (const game of snapshot.games) if (game.id === "weak-3") game.status = "postponed"; }); expect(ask(off, early, { misses: (_, id) => id === "weak-1" })).toEqual(him);
+    const allOff = listed("O", snapshot => { for (const game of snapshot.games) if (game.id.startsWith("weak-")) game.status = "cancelled"; }); expect(ask(allOff, early, { misses: both })).toMatchObject(other);
+  });
+  it("the week plan may name him then, too", () => {
+    const weekPlan = [...early, step("other", "weak", `${WEEK[2]}T10:00:00Z`)], snapshot = league(row => { player(row, "weak").injury = { status: "O", label: "Out", note: null }; }, [...list, { id: "other", on: [3], value: 4 }]);
+    expect(ask(snapshot, early, { weekPlan })).toMatchObject(other); expect(ask(snapshot, early, { weekPlan, misses: both })).toEqual({ ...him, source: "plan" });
+  });
+  it("an older week plan is no reason to name him while one game is open: the plan's next one, else nobody", () => {
+    const weekPlan = [...early, step("other", "weak", `${WEEK[2]}T10:00:00Z`), step("new", "high", `${WEEK[3]}T10:00:00Z`)], made = (owned?: number) => league(row => { player(row, "weak").injury = { status: "O", label: "Out", note: null }; if (owned) for (const id of ["mid", "high", "star"]) player(row, id).ownership = owned; }, [...list, { id: "other", on: [3], value: 4 }]);
+    for (const open of ["weak-1", "weak-3"]) { const misses = (_: string, id: string) => both(_, id) && id !== open; expect(ask(made(), early, { weekPlan, misses })).toMatchObject({ playerId: "high", source: "plan" }); expect(ask(made(90), early, { weekPlan, misses })).toEqual({ playerId: null, reason: "nobody" }); }
+    expect(ask(made(), early, { weekPlan, misses: both })).toEqual({ ...him, source: "plan" });
+  });
+  it("7: it is a suggestion only: nothing it is given changes", () => {
+    const snapshot = listed("O"), evaluation = after(snapshot, early), before = JSON.stringify([snapshot, intent, evaluation]); nextDrop({ snapshot, intent, evaluation, addsLeft: 2, misses: both }); expect(JSON.stringify([snapshot, intent, evaluation])).toBe(before);
   });
 });
 
