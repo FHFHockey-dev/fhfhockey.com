@@ -146,6 +146,63 @@ describe("persistAutomatedNewsItem", () => {
     expect(writes).toEqual([]);
   });
 
+  const verifiedSkater = (db: unknown, sourceUrl: string | null = `https://x.com/FixtureBeat/status/${ORIGINAL}`) =>
+    persistAutomatedNewsItem({
+      supabase: db, existing: null, validTeamIds: new Set([12]), nowIso: "2027-01-01T09:00:00Z",
+      requireNewSkaterOriginal: true,
+      candidate: candidate({
+        sourceTweetId: ORIGINAL, sourceUrl, tweetUrl: sourceUrl, sourceAccount: "FixtureBeat",
+        headline: "News update", blurb: "Case Birch is questionable.", category: "NEWS UPDATE", subcategory: null,
+        cardStatus: "published", publishedAt: "2027-01-01T09:00:00Z",
+        playerAssignments: [{ playerId: 9100001, playerName: "Case Birch", teamId: 12 }],
+      }),
+    });
+
+  it.each([
+    ["rule draft", "draft", metadata("2027-01-01T08:00:00Z")],
+    ["model draft", "draft", { automation: { source: "tweet_news_model_inference" } }],
+    ["manual draft", "draft", null],
+    ["published card", "published", metadata("2027-01-01T08:00:00Z")],
+    ["archived card", "archived", null],
+  ])("a verified skater proposal leaves an existing %s and its players alone", async (_, status, storedMetadata) => {
+    const holder = holderCard({ card_status: status, metadata: storedMetadata });
+    const { db, tables, writes } = fakeDb([holder], [{ news_item_id: holder.id, player_id: 9100002 }]);
+    const before = structuredClone(tables);
+    await expect(verifiedSkater(db)).resolves.toEqual({ itemId: holder.id, action: "duplicate_original" });
+    expect(writes).toEqual([]);
+    expect(tables).toEqual(before);
+  });
+
+  it.each([
+    { reason: "publishing off", flag: "false", link: `https://x.com/FixtureBeat/status/${ORIGINAL}` },
+    { reason: "anonymous permalink", flag: "true", link: `https://twitter.com/i/web/status/${ORIGINAL}` },
+    { reason: "missing link", flag: "true", link: null },
+  ])("saves the skater proposal as a draft without a verified original ($reason)", async ({ flag, link }) => {
+    vi.stubEnv("TWEET_PIPELINE_PUBLISHING_ENABLED", flag);
+    const { db, tables } = fakeDb([]);
+    await verifiedSkater(db, link);
+    expect(tables.news_feed_items![0]).toMatchObject({ card_status: "draft", published_at: null });
+    expect(tables.news_feed_items![0]!.original_tweet_id ?? null).toBeNull();
+  });
+
+  it("keeps the winner and its players when the skater insert loses a race", async () => {
+    const { db, writes, tables } = fakeDb([]);
+    const from = db.from;
+    const winner = holderCard({ card_status: "draft" });
+    db.from = (table) => {
+      const builder = from(table);
+      const insert = builder.insert;
+      builder.insert = (value: Row) => {
+        if (table === "news_feed_items") tables.news_feed_items!.push(winner);
+        return insert(value);
+      };
+      return builder;
+    };
+    await expect(verifiedSkater(db)).resolves.toEqual({ itemId: winner.id, action: "duplicate_original" });
+    expect(tables.news_feed_items).toEqual([winner]);
+    expect(writes).toEqual(["news_feed_items.insert"]);
+  });
+
   it("leaves a relay's own older card alone when another card holds its original (11-09 duplicate key)", async () => {
     const own = storedCard();
     const { db, writes } = fakeDb([own, holderCard()]);

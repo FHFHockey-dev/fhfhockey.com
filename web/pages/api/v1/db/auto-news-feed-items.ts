@@ -457,11 +457,14 @@ export async function persistAutomatedNewsItem(args: {
   candidate: NonNullable<ReturnType<typeof buildTweetNewsAutomationCandidate>>;
   validTeamIds: ReadonlySet<number>;
   nowIso: string;
+  /** Verified skater proposals may publish only a new original, never take over a draft. */
+  requireNewSkaterOriginal?: boolean;
 }): Promise<{ itemId: string; action: PersistNewsItemAction }> {
-  const publishes = publishesByRule(args.candidate);
+  if (args.requireNewSkaterOriginal && args.existing) return { itemId: args.existing.id, action: "duplicate_original" };
   const fromRules = getAutomationSource(args.candidate.metadata) === RULE_SOURCE;
   if (!fromRules && args.existing && args.existing.card_status !== "draft") return { itemId: args.existing.id, action: "unchanged" };
   const originalId = tweetPipelineFlags().publishing ? verifiedOriginalTweetUrl(args.candidate.sourceUrl)?.match(/\/status\/(\d+)/)?.[1] ?? null : null;
+  const publishes = publishesByRule(args.candidate) && (!args.requireNewSkaterOriginal || !!originalId);
   const findOriginalHolder = async (): Promise<ExistingNewsItemRow | null> => {
     const holder = await args.supabase.from("news_feed_items" as any).select(EXISTING_NEWS_ITEM_COLUMNS).eq("original_tweet_id", originalId).maybeSingle();
     if (holder.error) throw holder.error;
@@ -470,7 +473,7 @@ export async function persistAutomatedNewsItem(args: {
   if (originalId && args.existing?.original_tweet_id !== originalId) {
     const holder = await findOriginalHolder();
     if (holder && holder.id !== args.existing?.id) {
-      const takeOver = !args.existing && holder.card_status === "draft" && publishes
+      const takeOver = !args.requireNewSkaterOriginal && !args.existing && holder.card_status === "draft" && publishes
         && [RULE_SOURCE, MODEL_SOURCE].includes(getAutomationSource(holder.metadata) ?? "");
       if (!takeOver) return { itemId: holder.id, action: "duplicate_original" };
       args.existing = holder;
@@ -617,10 +620,30 @@ export default withCronJobAudit(
       reviewItemIds: rows.map((row) => row.id),
     });
 
+    // A skater proposal always uses its own tweet_id. Other reviews can carry that
+    // original directly or by attribution. Count each ID once per selected review.
+    const seen = new Set<string>();
+    const blocked = new Set<string>();
+    for (const row of rows) {
+      const urls = [row.source_url, row.tweet_url, row.quoted_tweet_url, row.metadata?.quotedTweetUrl];
+      const ids = new Set([row.tweet_id, row.metadata?.quotedTweetId,
+        ...urls.map(url => typeof url === "string" ? verifiedOriginalTweetUrl(url)?.split("/")[5] : null)]);
+      for (const id of ids) {
+        if (typeof id !== "string" || !id) continue;
+        if (seen.has(id)) blocked.add(id);
+        seen.add(id);
+      }
+    }
+    for (const card of existingByReviewItemId.values()) {
+      if (card.original_tweet_id) blocked.add(card.original_tweet_id);
+    }
+    const newOriginal = (row: TweetNewsAutomationReviewRow) =>
+      !!row.tweet_id && !blocked.has(row.tweet_id) && !existingByReviewItemId.has(row.id);
+
     // Check the whole club rule against the dated receipt before requesting the directory.
     // This probe cannot publish. A viable unit still needs the real directory's conflict check below.
     const needsDirectory = (row: TweetNewsAutomationReviewRow) => {
-      if (existingByReviewItemId.has(row.id) || !["lineup", "power_play"].includes(row.parser_classification ?? "")) return false;
+      if (!newOriginal(row) || !["lineup", "power_play"].includes(row.parser_classification ?? "")) return false;
       const roster = readTweetNewsRosterEvidence(row);
       if (!roster?.clubFromFullNames) return false;
       const probe = new Set<TweetNewsAutomationReviewRow>();
@@ -637,10 +660,14 @@ export default withCronJobAudit(
     const pending = rows.map(row => ({ row, candidate: prepare(row, proposed) }));
     // Existing cards are never a source of new skater publications. Keep the normal rules on their own path.
     const verified = await verifiedSkaterAuthors(req.supabase, dryRun || reprocess ? [] :
-      [...proposed].filter(row => !existingByReviewItemId.has(row.id)));
+      [...proposed].filter(newOriginal));
     let candidates = pending.flatMap(({ row, candidate }) => {
+      const existing = existingByReviewItemId.get(row.id);
+      // On a repeat run the ordinary fallback would strip the verified skater notes.
+      if (!reprocess && row.review_status === "pending" && existing?.card_status === "published"
+        && row.tweet_id && existing.original_tweet_id === row.tweet_id && getAutomationSource(existing.metadata) === RULE_SOURCE
+        && Array.isArray(existing.metadata?.skaterAvailabilityV1)) return [];
       if (proposed.has(row) && !verified.has(row)) {
-        const existing = existingByReviewItemId.get(row.id);
         if (existing && existing.card_status !== "draft") return [];
         candidate = prepare(row);
       }
@@ -767,7 +794,9 @@ export default withCronJobAudit(
     if (!dryRun) {
       for (const { row, candidate } of writableCandidates) {
         const existing = existingByReviewItemId.get(row.id) ?? null;
+        const verifiedSkater = verified.has(row) && publishesByRule(candidate);
         const result = await persistAutomatedNewsItem({
+          ...(verifiedSkater && { requireNewSkaterOriginal: true }),
           supabase: req.supabase,
           existing,
           candidate,
@@ -777,7 +806,10 @@ export default withCronJobAudit(
         if (result.action === "inserted") insertedCount += 1;
         if (result.action === "updated") updatedCount += 1;
         if (result.action === "unchanged") unchangedCount += 1;
-        if (result.action === "duplicate_original") duplicateOriginalCount += 1;
+        if (result.action === "duplicate_original") {
+          duplicateOriginalCount += 1;
+          if (verifiedSkater) continue;
+        }
         if (candidate.cardStatus === "published") publishedCount += 1;
         if (candidate.cardStatus === "draft") draftCount += 1;
 

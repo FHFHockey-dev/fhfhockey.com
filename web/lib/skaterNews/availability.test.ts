@@ -309,6 +309,36 @@ describe("skater updates", () => {
       }
     } finally { vi.useRealTimers(); }
   });
+  it.each([report(pp), update("Sam Birch is questionable tonight.")])(
+    "holds a repeated $parser_classification original across review IDs and preserves a prior publication", async row => {
+      vi.useFakeTimers().setSystemTime(new Date(now));
+      try {
+        const other = { ...row, id: "other", source_table: "line_source_snapshots", source_row_key: "fixture:" + row.source_row_key };
+        for (const selected of [[row, other], [other, row]]) {
+          const db = reviews(selected);
+          db.tables.lines_ccc = [capture(row)];
+          db.tables.line_source_snapshots = [capture(other)];
+          const spy = vi.spyOn(db, "from");
+          await runJob(db);
+          expect(db.tables.news_feed_items!.some(item => item.card_status === "published")).toBe(false);
+          expect(spy.mock.calls.filter(([table]) => ["players", "lines_ccc", "line_source_snapshots"].includes(table))).toEqual([]);
+        }
+
+        const db = reviews([row]);
+        expect((await runJob(db)).publishedCount).toBe(1);
+        const before = structuredClone(db.tables);
+        vi.advanceTimersByTime(60_000);
+        expect(await runJob(db)).toMatchObject({ insertedCount: 0, updatedCount: 0, assignmentsSynced: 0 });
+        expect(db.tables).toEqual(before);
+
+        db.tables.tweet_pattern_review_items = [other];
+        db.tables.line_source_snapshots = [capture(other)];
+        const prior = structuredClone(db.tables);
+        expect(await runJob(db)).toMatchObject({ duplicateOriginalCount: 1, publishedCount: 0, assignmentsSynced: 0 });
+        expect(db.tables).toEqual(prior);
+      } finally { vi.useRealTimers(); }
+    },
+  );
   it("keeps provisional skater updates out of ordinary builds and prior drafts out of the author lookup", async () => {
     vi.useFakeTimers().setSystemTime(new Date(now));
     try {
