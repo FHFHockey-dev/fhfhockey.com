@@ -66,7 +66,7 @@ function stripCdata(value: string): string {
 function extractTag(block: string, tagName: string): string | null {
   const escapedTagName = tagName.replace(":", "\\:");
   const match = block.match(
-    new RegExp(`<${escapedTagName}[^>]*>([\\s\\S]*?)<\\/${escapedTagName}>`)
+    new RegExp(`<${escapedTagName}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${escapedTagName}>`)
   );
 
   return match ? decodeXml(stripCdata(match[1].trim())) : null;

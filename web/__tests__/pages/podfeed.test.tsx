@@ -50,6 +50,29 @@ describe("/podfeed", () => {
     expect(screen.queryByText("Trade deadline special")).toBeNull();
   });
 
+  const episode = "<itunes:episode>301</itunes:episode>";
+  const type = "<itunes:episodeType>full</itunes:episodeType>";
+  const alternate = "<itunes:episode-alt>999</itunes:episode-alt>";
+  const withTags = (tags: string) => PODCAST.replace("FHFH 301 Fixture show", "Fixture show").replace(episode, tags);
+
+  it.each([
+    ["type first", type + episode],
+    ["number first", episode + type],
+    ["attributes and CDATA", type + '<itunes:episode source="rss"><![CDATA[301]]></itunes:episode>'],
+    ["a hyphenated tag first", alternate + episode],
+  ])("keeps the episode label and watch link with %s", async (_, tags) => {
+    await load(ok(withTags(tags)), ok(YOUTUBE));
+    const card = within(screen.getAllByRole("article")[0]);
+    expect(card.getByText("Episode 301")).toBeTruthy();
+    expect(card.getByRole("link", { name: "Watch on YouTube" }).getAttribute("href")).toBe("https://www.youtube.com/watch?v=v301");
+  });
+
+  it("does not use an episode type or an alternate tag as a number", async () => {
+    await load(ok(withTags(type + alternate)), ok(YOUTUBE));
+    expect(within(screen.getAllByRole("article")[0]).queryByText(/^Episode /)).toBeNull();
+    expect(watchLinks()).toEqual([]);
+  });
+
   it.each(failures)("keeps the videos, with no audio control, when the podcast feed %s", async (_, podcast) => {
     const { result, container } = await load(podcast, ok(YOUTUBE));
     expect(audioCount(container)).toBe(0);
@@ -82,9 +105,14 @@ describe("/podfeed", () => {
   });
 
   it("gives each feed a time limit, so one that hangs can't hold the other", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
     const { fetchMock } = await load(ok(PODCAST), ok(YOUTUBE));
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    for (const [, init] of fetchMock.mock.calls) expect(init?.signal).toBeInstanceOf(AbortSignal);
+    expect(timeout.mock.calls).toEqual([[10_000], [10_000]]);
+    fetchMock.mock.calls.forEach(([, init], index) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      expect(init?.signal).toBe(timeout.mock.results[index].value);
+    });
   });
 
   it("returns props Next.js can serialise in every state", async () => {
