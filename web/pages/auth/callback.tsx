@@ -8,7 +8,6 @@ import PageTitle from "components/PageTitle";
 import ClientOnly from "components/ClientOnly";
 import {
   consumeAuthCallbackLocation,
-  navigateToAuthFallback,
   sanitizeAuthReturnPath
 } from "lib/supabase/auth-callback-location";
 import supabase from "lib/supabase/client";
@@ -33,11 +32,12 @@ const SAFE_DOCUMENT_TITLE = "Sign in | FHFHockey";
 async function replaceAfterAuth(
   replaceRoute: (url: string) => unknown,
   nextPath: string,
-  currentWindow: Window = window
+  isOpen: () => boolean
 ) {
   const hardNavigate = () => {
+    if (!isOpen()) return;
     try {
-      currentWindow.location.replace(nextPath);
+      window.location.replace(nextPath);
     } catch {
       // The authenticated state is already established; retain the success UI
       // if the browser refuses a second navigation attempt.
@@ -57,6 +57,12 @@ async function replaceAfterAuth(
 export default function AuthCallbackPage() {
   const router = useRouter();
   const hasProcessedRef = useRef(false);
+  const mountedRef = useRef(false);
+  // Strict Mode reopens the same instance without consuming its link again.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const [state, setState] = useState<CallbackState>({
     heading: "Signing you in",
     message:
@@ -76,6 +82,7 @@ export default function AuthCallbackPage() {
       return;
     }
 
+    const isOpen = () => mountedRef.current;
     hasProcessedRef.current = true;
     document.title = SAFE_DOCUMENT_TITLE;
     let callback: ReturnType<typeof consumeAuthCallbackLocation>;
@@ -88,7 +95,7 @@ export default function AuthCallbackPage() {
           "We couldn't finish signing you in. Sign in again.",
         tone: "error"
       });
-      navigateToAuthFallback((url) => router.replace(url));
+      void replaceAfterAuth(router.replace, "/auth", isOpen);
       return;
     }
 
@@ -118,7 +125,8 @@ export default function AuthCallbackPage() {
       });
       await replaceAfterAuth(
         router.replace,
-        `/auth/reset-password?next=${encodeURIComponent(nextPath)}`
+        `/auth/reset-password?next=${encodeURIComponent(nextPath)}`,
+        isOpen
       );
     }
 
@@ -134,6 +142,7 @@ export default function AuthCallbackPage() {
       try {
         if (code) {
           const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+          if (!isOpen()) return;
           if (error) {
             throw error;
           }
@@ -149,7 +158,7 @@ export default function AuthCallbackPage() {
             message: "You're signed in with Google. Taking you back now.",
             tone: "success"
           });
-          await replaceAfterAuth(router.replace, nextPath);
+          await replaceAfterAuth(router.replace, nextPath, isOpen);
           return;
         }
 
@@ -159,6 +168,7 @@ export default function AuthCallbackPage() {
             type: verificationType as "email" | "recovery" | "invite" | "email_change"
           });
 
+          if (!isOpen()) return;
           if (error) {
             throw error;
           }
@@ -174,7 +184,7 @@ export default function AuthCallbackPage() {
               "Your email is verified. Taking you back now.",
             tone: "success"
           });
-          await replaceAfterAuth(router.replace, nextPath);
+          await replaceAfterAuth(router.replace, nextPath, isOpen);
           return;
         }
 
@@ -185,6 +195,7 @@ export default function AuthCallbackPage() {
             refresh_token: refreshToken
           });
 
+          if (!isOpen()) return;
           if (error) {
             throw error;
           }
@@ -194,7 +205,7 @@ export default function AuthCallbackPage() {
             message: "You're signed in. Taking you back now.",
             tone: "success"
           });
-          await replaceAfterAuth(router.replace, nextPath);
+          await replaceAfterAuth(router.replace, nextPath, isOpen);
           return;
         }
 
@@ -205,6 +216,7 @@ export default function AuthCallbackPage() {
           tone: "error"
         });
       } catch {
+        if (!isOpen()) return;
         setState({
           heading: "Let's try that again",
           message:

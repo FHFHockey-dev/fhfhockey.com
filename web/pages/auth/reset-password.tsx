@@ -344,7 +344,9 @@ export default function ResetPasswordPage() {
     setMessage("Updating your password now.");
 
     // Confirm the recovery again, then send with its own session.
-    if (!(await isRecoveryCurrent(recovery))) {
+    const current = await isRecoveryCurrent(recovery);
+    if (!mountedRef.current || recoveryRef.current !== recovery) return;
+    if (!current || Date.now() >= recovery.expiresAt) {
       isSubmittingRef.current = false;
       setIsSubmitting(false);
       closeForm(reasonEnded(recovery));
@@ -354,6 +356,7 @@ export default function ResetPasswordPage() {
     try {
       await updatePassword(recovery.accessToken, password);
     } catch (error) {
+      if (!mountedRef.current || recoveryRef.current !== recovery) return;
       isSubmittingRef.current = false;
       setFormError({
         message: error instanceof Error ? error.message : "Failed to update password."
@@ -363,6 +366,7 @@ export default function ResetPasswordPage() {
       return;
     }
 
+    if (!mountedRef.current || recoveryRef.current !== recovery) return;
     recoveryRef.current = null;
     isSubmittingRef.current = false;
     setPageState("success");

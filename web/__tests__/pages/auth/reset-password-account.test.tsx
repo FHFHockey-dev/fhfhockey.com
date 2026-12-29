@@ -41,6 +41,8 @@ vi.mock("lib/supabase/client", () => {
   } } };
 });
 
+import supabase from "lib/supabase/client";
+import { takeHandedOverRecovery } from "lib/supabase/password-recovery";
 import AuthCallbackPage from "pages/auth/callback";
 import ResetPasswordPage from "pages/auth/reset-password";
 
@@ -83,7 +85,7 @@ describe("Reset password account", () => {
       await formFor("ann"); type(); send(); await updated("ann"); expect(accounts()).toEqual(["ann"]);
     });
     it.each([["code", "?code=ann-link&type=recovery"], ["code without a type", LINK], ["token hash", "?token_hash=ann-link&type=recovery"]])("handed over by the callback page, once (%s)", async (_kind, address) => {
-      window.history.replaceState({}, "", `/auth/callback${address}`); render(<AuthCallbackPage />);
+      window.history.replaceState({}, "", `/auth/callback${address}`); render(<StrictMode><AuthCallbackPage /></StrictMode>);
       await waitFor(() => expect(state.replace).toHaveBeenCalledWith("/auth/reset-password?next=%2F")); cleanup();
       visit("?next=%2F"); await formFor("ann"); type(); send(); await updated("ann"); expect(accounts()).toEqual(["ann"]); cleanup();
       visit("?next=%2F"); await closed(NO_LINK);
@@ -143,6 +145,53 @@ describe("Reset password account", () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60_000 + 1000); });
       await closed(/^This reset has timed out/); expect(fetch).not.toHaveBeenCalled();
     });
+  });
+
+  describe("while the last session check waits", () => {
+    const pause = () => {
+      let release!: () => void;
+      const promise = new Promise<void>((resolve) => { release = resolve; });
+      return { promise, release };
+    };
+
+    it.each(["expired", "restored", "unmounted"])("does not send from a form that is %s", async (reason) => {
+      const start = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+      visit(LINK); await formFor("ann"); type();
+      const wait = pause();
+      const read = supabase.auth.getSession;
+      vi.spyOn(supabase.auth, "getSession").mockImplementationOnce(async () => { await wait.promise; return read(); });
+      send();
+      if (reason === "expired") clock.mockReturnValue(start + 600_000);
+      if (reason === "unmounted") cleanup();
+      if (reason === "restored") act(() => { window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+      await act(async () => wait.release()); await settle();
+      expect(fetch).not.toHaveBeenCalled();
+      if (reason !== "unmounted") await closed(reason === "expired" ? /^This reset has timed out/ : NO_LINK);
+    });
+
+    it("does not change the route or hand over a recovery from a callback that was left", async () => {
+      const wait = pause();
+      const exchange = supabase.auth.exchangeCodeForSession;
+      vi.spyOn(supabase.auth, "exchangeCodeForSession").mockImplementationOnce(async (code) => { await wait.promise; return exchange(code); });
+      window.history.replaceState({}, "", `/auth/callback${LINK}`);
+      render(<AuthCallbackPage />); cleanup();
+      await act(async () => wait.release()); await settle();
+      const recovery = takeHandedOverRecovery();
+      expect(state.replace).not.toHaveBeenCalled();
+      expect(recovery).toBeNull();
+    });
+  });
+
+  it.each([true, false])("keeps a restored form closed after a late answer (success %s)", async (ok) => {
+    const give = answer();
+    visit(LINK); await formFor("ann"); type(); send();
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    act(() => { window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+    await closed(NO_LINK);
+    await give({ ...good, ok }); await settle();
+    await closed(NO_LINK);
+    expect(accounts()).toEqual(["ann"]);
   });
 
   describe("while the change is on its way", () => {
