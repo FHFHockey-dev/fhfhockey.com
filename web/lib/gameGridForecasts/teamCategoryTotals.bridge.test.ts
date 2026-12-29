@@ -96,6 +96,22 @@ describe("team totals: availability, reruns and reserves through the planner's b
   const reserve = (toi: number) => ({ ...row(19), player_class: "skater", conditioning: "if_dressed", reserve_reason: "no_lineup_evidence",
     proj_toi_es_seconds: toi, proj_toi_pp_seconds: 0, availability_state: null, availability_game_id: null });
   const nineteenth: PlanningPlayer = { ...players[0], id: "p19", nhlId: 1019, name: "Skater 19", rosterRevision: "r19" };
+
+  it.each(["missing hits", "uncertain skater"])("marks 18 of 19 partial even with 294 counted minutes: %s", scenario => {
+    const skaters = [...ids, 19].map(i => ({ ...row(i), proj_toi_es_seconds: i === 19 ? 360 : 980,
+      proj_toi_pp_seconds: 0, proj_hits: i === 19 && scenario === "missing hits" ? null : 1,
+      availability_state: i === 19 && scenario === "uncertain skater" ? "uncertain" : "projected_lineup" }));
+    const { totals: first } = built({ skaters }, [nineteenth]);
+    expect(first.categories.HIT).toMatchObject({ value: 18, status: "partial", counted: 18, expected: 19, missing: 1 });
+    if (scenario === "missing hits") {
+      expect(first.categories.G).toMatchObject({ status: "total", counted: 19, expected: 19, missing: 0 });
+    } else {
+      for (const category of Object.values(first.categories)) {
+        expect(category).toMatchObject({ status: "partial", counted: 18, expected: 19, missing: 1 });
+      }
+    }
+  });
+
   const intoLineup = { assertions: [{ gameId: 1, teamId: 10, playerId: 1019, dimension: "ev" as const, value: "L4", confirmed: true,
     evidenceId: "e", sourceKey: "s", sourceUrl: null, publishedAt: "2026-12-29T12:00:00Z", receivedAt: "2026-12-29T12:00:00Z" }], conflicts: [] };
 

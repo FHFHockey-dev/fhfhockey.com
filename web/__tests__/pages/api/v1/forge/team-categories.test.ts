@@ -1,11 +1,13 @@
 // @vitest-environment node
 // Made-up data only: every goalie, start chance, news item and win chance below is invented.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { provenSnapshotRow } from "lib/projections/externalInputProof.fixtures";
+import * as boardFlags from "lib/projections/starterBoardFlags";
 import { abortableReads } from "lib/rosterScheduleData/planningInputs";
 import handler from "../../../../../pages/api/v1/forge/team-categories";
 
-const mocks = vi.hoisted(() => ({ load: vi.fn(), board: vi.fn(), from: vi.fn() }));
-vi.mock("lib/supabase/server", () => ({ default: { from: mocks.from } }));
+const mocks = vi.hoisted(() => ({ load: vi.fn(), board: vi.fn(), from: vi.fn(), rpc: vi.fn() }));
+vi.mock("lib/supabase/server", () => ({ default: { from: mocks.from, rpc: mocks.rpc } }));
 vi.mock("lib/rosterScheduleData/planning", async original => ({ ...await original<object>(), loadPlanningData: mocks.load }));
 // No separate board read. Exercise the bridge's optional board path with its actual reader below.
 vi.mock("lib/projections/dailyBoardEvidence", async original => ({ ...await original<object>(), loadDailyBoardEvidence: mocks.board }));
@@ -39,16 +41,18 @@ const rows = () => [...ids.map(i => ({ run_id: "run-own", game_id: 2026020500, p
   // The made-up goalie and the player without a position have rows too: only class and position keep them off the list.
   ...[GOALIE, 7766554].map(player_id => ({ run_id: "run-own", game_id: 2026020500, player_id, team_id: 10,
     availability_state: "confirmed_out", availability_game_id: "2026020500" }))];
-function database(result: { data: unknown[] | null; error: unknown }) {
+function database(result: { data: unknown[] | null; error: unknown }, tables: Record<string, unknown[]> = {}) {
   mocks.from.mockImplementation((table: string) => {
     const read = { table, columns: "", filters: {} as Record<string, unknown> };
     reads.push(read);
-    const answer = table === "forge_player_projections" ? result : { data: [], error: null };
+    const answer = table === "forge_player_projections" ? result : { data: tables[table] ?? [], error: null };
     let from = 0, to = Infinity;
     const query: any = new Proxy({}, { get: (_, method: string) => method === "then"
       ? (resolve: (value: unknown) => void) => resolve({ ...answer, data: answer.data?.slice(from, to + 1) ?? null, count: answer.data?.length ?? null })
       : (...args: any[]) => { if (method === "select") read.columns = String(args[0]); else if (method === "in" || method === "eq") read.filters[String(args[0])] = args[1];
-        else if (method === "range") { from = args[0]; to = args[1]; } return query; } });
+        else if (method === "range") { from = args[0]; to = args[1]; }
+        if (table === "forge_runs" && method === "eq" && args[0] === "status" && args[1] !== "succeeded") answer.data = [];
+        return query; } });
     return query;
   });
 }
@@ -69,6 +73,7 @@ beforeEach(() => {
   mocks.load.mockReset().mockImplementation(async () => planner());
   mocks.board.mockReset();
   mocks.from.mockReset();
+  mocks.rpc.mockReset();
   database({ data: rows(), error: null });
   for (const method of ["log", "info", "warn", "error"] as const)
     vi.spyOn(console, method).mockImplementation((...args: unknown[]) => { logged.push(args.map(String).join(" ")); });
@@ -138,12 +143,12 @@ describe("GET /api/v1/forge/team-categories", () => {
       expect(mocks.board).not.toHaveBeenCalled();
     });
 
-  it("asks the planner's loader with the planner's own settings and a server-set window", async () => {
+  it("requests daily bridge forecasts only, with a server-set window", async () => {
     await call();
     expect(mocks.load).toHaveBeenCalledTimes(1);
     const [, query, options] = mocks.load.mock.calls[0];
     expect(query).toEqual({ seasonId: 20262027, startDate: "2026-12-29", endDate: "2027-01-05" });
-    expect(options).toMatchObject({ forgeDailyBridge: true, consumer: "rso", retryBridgeReadFailure: true, skipOwnership: true, skipRecentForm: true });
+    expect(options).toMatchObject({ forecastsEnabled: false, forgeDailyBridge: true, consumer: "rso", retryBridgeReadFailure: true, skipOwnership: true, skipRecentForm: true });
     expect(options.source).toBeUndefined();
   });
 
@@ -187,10 +192,44 @@ describe("GET /api/v1/forge/team-categories", () => {
     expect(body.games[0].categories.G.value).toBe(2.9);
   });
 
-  it("blocks the two child report tables before any query and keeps normal proof reads", async () => {
+  it.each([false, true])("keeps the real planner and bridge free of news queries with a matching revision available: %s", async available => {
+    const { loadPlanningData } = await vi.importActual<typeof import("lib/rosterScheduleData/planning")>("lib/rosterScheduleData/planning");
+    const { loadDailyBoardEvidence } = await vi.importActual<typeof import("lib/projections/dailyBoardEvidence")>("lib/projections/dailyBoardEvidence");
+    mocks.load.mockImplementation(loadPlanningData);
+    mocks.board.mockImplementation(loadDailyBoardEvidence);
+    vi.spyOn(boardFlags, "starterBoardFlags").mockReturnValue(boardFlags.starterBoardFlags({ STARTER_BOARD_SERVING_ENABLED: "true" }));
+    const date = "2026-12-29", issued = "2026-12-29T10:00:00Z", gameId = 2026020500;
+    const revision = { id: "issued", game_id: gameId, decision_as_of: issued, published_at: issued, payload: { players: [], goalies: [], teams: [] } };
+    mocks.rpc.mockImplementation((method: string) => ({
+      abortSignal: async () => ({ data: method === "read_forge_game_revisions" && available ? [revision] : [], error: null }),
+    }));
+    database({ data: rows().slice(0, 18).map(row => ({ ...row, as_of_date: date, horizon_games: 1,
+      proj_goals_es: 0.12, proj_goals_pp: 0.04, proj_assists_es: 0.2, proj_assists_pp: 0.06, proj_shots_es: 1.3, proj_shots_pp: 0.3,
+      proj_toi_es_seconds: 880, proj_toi_pp_seconds: 120, proj_hits: 1, proj_blocks: 0.8, proj_pim: 0.5 })), error: null }, {
+      roster_optimizer_team_games: [{ id: 1, source_game_id: gameId, source_season_id: 20262027, game_date: date,
+        start_time: "2026-12-30T00:00:00Z", team_abbreviation: "TOR", opponent_abbreviation: "MTL", home_away: "home",
+        game_status: "FUT", schedule_status: "OK", is_countable: true, game_type: 2 }],
+      teams: [{ id: 10, abbreviation: "TOR" }],
+      fhfh_player_identities: ids.map(id => ({ id, nhl_player_id: 1000 + id, canonical_name: "Skater " + id, canonical_position: "C" })),
+      rosters: ids.map(id => ({ playerId: 1000 + id, teamId: 10, created_at: "2026-09-01T00:00:00Z" })),
+      forge_runs: [{ run_id: "run-own", as_of_date: date, created_at: issued, git_sha: "abc" }],
+      player_forecast_source_observations: [provenSnapshotRow("run-own")],
+    });
+    const { body } = await call();
+    const tables = reads.map(read => read.table);
+    expect(tables.filter(table => /news|lineup|goalie_start_observations|observation_conflicts|conflict_resolutions/.test(table))).toEqual([]);
+    expect(mocks.rpc).not.toHaveBeenCalledWith("read_forge_game_revisions", expect.anything());
+    expect(tables).toContain("player_forecast_source_observations");
+    expect(body.status).toBe("ok");
+    expect(Object.keys(body.games[0].categories).sort()).toEqual(["A", "BLK", "G", "HIT", "PIM", "PPP", "SOG"]);
+    expect(body.games[0].categories.G).toMatchObject({ value: 2.9, status: "total", counted: 18, expected: 18 });
+    expect(body).not.toHaveProperty("newsChecked");
+  });
+
+  it("blocks accepted news and child report tables before any query and keeps normal proof reads", async () => {
     await call();
     const [db] = mocks.load.mock.calls[0];
-    for (const table of ["player_forecast_lineup_assignments", "player_forecast_conflict_resolutions"]) {
+    for (const table of ["player_forecast_lineup_assignments", "player_forecast_conflict_resolutions", "forge_board_news_events"]) {
       expect(() => db.from(table)).toThrow();
     }
     db.from("player_forecast_source_observations");

@@ -30,6 +30,7 @@ export default function TeamGameForecast({ gameId, totals, readAt, checkedAt }: 
         <dl className={styles.gameCategories}>
           {CATEGORIES.map(([key, name]) => {
             const item = totals.categories[key];
+            const partial = item.status === "partial" || (item.status === "total" && item.counted < item.expected);
             const skaters = `${item.counted} of ${item.expected} skaters`;
             return (
               <div key={key} className={styles.category}>
@@ -37,7 +38,7 @@ export default function TeamGameForecast({ gameId, totals, readAt, checkedAt }: 
                 <dd>{item.value !== null ? item.value.toFixed(1) : item.status === "no_forecast" ? "—" : "Unavailable"}</dd>
                 <dd className={styles.coverage}>
                   {item.status === "no_forecast" ? "No forecast yet"
-                    : item.status === "partial" ? `Partial: ${skaters}.` : item.status === "total" ? skaters
+                    : partial ? `Partial: ${skaters}.` : item.status === "total" ? skaters
                     // A number that is not shown always comes with its reason.
                     : item.counted === 0 ? "The forecasts for this game do not agree."
                     : item.reason === "conflicting_lines" ? `${skaters}, but one has two different forecasts.`

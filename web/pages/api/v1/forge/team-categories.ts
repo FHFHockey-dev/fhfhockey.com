@@ -10,9 +10,8 @@ import { buildTeamCategoryTotals, type LineupRow } from "lib/gameGridForecasts/t
 const DAY_MS = 86400000, DAYS_AHEAD = 7, SHARE_SECONDS = 300, UNAVAILABLE_SHARE_SECONDS = 60;
 const LINEUP_COLUMNS = "run_id,game_id,player_id,team_id,availability_state:uncertainty->availability->>state,availability_game_id:uncertainty->availability->>game_id";
 
-// The shared bridge also tries to load optional daily reports. Refuse them before any query so the bridge
-// serves the issued forecast without its news overlay. Other readers keep the original client.
-const REPORT_TABLES = new Set(["player_forecast_lineup_snapshots", "player_forecast_lineup_assignments",
+// Block optional bridge reports and accepted-news receipts before any query, for this route only.
+const REPORT_TABLES = new Set(["forge_board_news_events", "player_forecast_lineup_snapshots", "player_forecast_lineup_assignments",
   "player_forecast_goalie_start_observations", "player_forecast_observation_conflicts", "player_forecast_conflict_resolutions"]);
 const forecastReader = new Proxy<Parameters<typeof loadPlanningData>[0]>(supabase, {
   get(client, property) {
@@ -38,8 +37,10 @@ async function readTotals() {
     const startDate = etDate(now), year = Number(startDate.slice(0, 4));
     const startYear = Number(startDate.slice(5, 7)) >= 7 ? year : year - 1;
     const endDate = new Date(Date.parse(`${startDate}T12:00:00Z`) + DAYS_AHEAD * DAY_MS).toISOString().slice(0, 10);
+    // Issued revision discovery reads accepted news before admission. This grid only uses daily bridge lines.
     const data = await loadPlanningData(forecastReader, { seasonId: startYear * 10000 + startYear + 1, startDate, endDate },
-      { now, forgeDailyBridge: true, consumer: "rso", retryBridgeReadFailure: true, skipOwnership: true, skipRecentForm: true });
+      { now, forecastsEnabled: false, forgeDailyBridge: true, consumer: "rso", retryBridgeReadFailure: true,
+        skipOwnership: true, skipRecentForm: true });
     stage = "lineup_read_failed";
     const upcoming = data.games.filter(game => game.status === "scheduled" && game.date >= startDate && game.date <= endDate
       && game.startsAt && Date.parse(game.startsAt) > now.getTime());

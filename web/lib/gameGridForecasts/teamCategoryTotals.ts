@@ -45,9 +45,9 @@ function fromThisGamesForecast(lines: readonly GameForecast[], rows: readonly Li
 }
 
 /** THE LINEUP RULE: what the counted skaters and their ice time together make of a sum. Change it here. */
-function lineupVerdict(counted: number, minutes: number): "total" | "partial" | "unavailable" {
+function lineupVerdict(counted: number, expected: number, minutes: number): "total" | "partial" | "unavailable" {
   if (minutes > MAX_MINUTES + MINUTE_TOLERANCE) return "unavailable";
-  return counted >= FULL_LINEUP && minutes >= MIN_MINUTES - MINUTE_TOLERANCE ? "total" : "partial";
+  return counted === expected && counted >= FULL_LINEUP && minutes >= MIN_MINUTES - MINUTE_TOLERANCE ? "total" : "partial";
 }
 
 /** Everything of a line that a sum uses, to tell a repeated line from a second, different one. */
@@ -99,7 +99,7 @@ export function buildTeamCategoryTotals(input: TeamCategoryInputs): TeamCategory
       if (!count) return result(null, "no_forecast");
       if (!values.every(([, line]) => usable(line.stats.TIME_ON_ICE_PER_GAME))) return result(null, "unavailable");
       const minutes = values.reduce((sum, [, line]) => sum + line.stats.TIME_ON_ICE_PER_GAME!, 0);
-      const verdict = lineupVerdict(count, minutes);
+      const verdict = lineupVerdict(count, expected, minutes);
       if (verdict === "unavailable") return result(null, verdict);
       const value = Math.round(values.reduce((sum, [, line]) => sum + line.stats[key]!, 0) * 10 + 1e-6) / 10;
       return result(value, verdict);

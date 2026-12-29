@@ -185,6 +185,13 @@ describe("Game Grid team previews", () => {
     expect(cell(1, /^Shots on goal$/)).not.toContain("0.0");
   });
 
+  it("labels 18 of 19 skaters as partial even if an older reply calls the sum complete", () => {
+    render(<TeamDetails {...defaults} schedule={forecastSchedule} forecasts={ready(totals(1, {},
+      { HIT: one(18, "total", 18, 19), G: one(3, "total", 19, 19) }))} />);
+    expect(cell(1, /^Hits/)).toContain("18.0Partial: 18 of 19 skaters.");
+    expect(cell(1, /^Goals$/)).toBe("Goals3.019 of 19 skaters");
+  });
+
   it("shows the forecast's issue time, age and state, and the skaters ruled out", () => {
     render(<TeamDetails {...defaults} schedule={forecastSchedule} forecasts={ready(totals(1, {
       edition: { date: dates[3], issuedAt: "2026-10-07T14:00:00.000Z", state: "held" },
@@ -243,6 +250,35 @@ describe("Game Grid team previews", () => {
     }
     rerender(<TeamDetails {...defaults} schedule={forecastSchedule} forecasts={forecasts} asOf={starts[0]} />);
     expect(screen.queryByRole("group", { name: "Game 1 team forecast" })).toBeNull();
+  });
+
+  it.each([
+    ["the forecast starts first", "22:00", "23:00", dates[3]],
+    ["the schedule starts first", "23:00", "22:00", dates[3]],
+    ["the day changed", "23:00", "23:00", dates[4]],
+  ])("withholds stale numbers and coverage when %s", (_label, forecastTime, scheduleTime, scheduleDate) => {
+    const forecasts = { ...ready(totals(1, { startsAt: dates[3] + "T" + forecastTime + ":00Z" }))!,
+      readAt: "2026-10-08T21:58:00Z" };
+    const schedule = { THU: game(1, scheduleDate, "FUT", { startTimeUTC: dates[3] + "T" + scheduleTime + ":00Z" }) };
+    const view = (time: string) => <TeamDetails {...defaults} schedule={schedule} forecasts={forecasts} asOf={dates[3] + "T" + time + ":00Z"} />;
+    const { rerender } = render(view("21:58"));
+    for (const time of ["21:59", "22:00", "22:01"]) {
+      rerender(view(time));
+      expect.soft(screen.queryByText("Goals"), time).toBeNull();
+      expect.soft(screen.queryByText(/Forecast issued/), time).toBeNull();
+      expect.soft(within(section()).queryByText(/Forecast for 1 of 1/), time).toBeNull();
+    }
+  });
+
+  it("matches the same future instant across timestamp formats and drops it at puck drop", () => {
+    const props = { ...defaults, schedule: { THU: forecastSchedule.THU },
+      forecasts: ready(totals(1, { startsAt: "2026-10-08T19:00:00-04:00" })) };
+    const { rerender } = render(<TeamDetails {...props} asOf="2026-10-08T22:59:59Z" />);
+    expect(cell(1, /^Goals$/)).toContain("2.4");
+    expect(within(section()).getByText(/Forecast for 1 of 1/)).toBeTruthy();
+    rerender(<TeamDetails {...props} asOf={starts[0]} />);
+    expect(screen.queryByText("Goals")).toBeNull();
+    expect(within(section()).queryByText(/Forecast for 1 of 1/)).toBeNull();
   });
 
   it("keeps the games of an excluded day and of next week, with their own forecasts", () => {

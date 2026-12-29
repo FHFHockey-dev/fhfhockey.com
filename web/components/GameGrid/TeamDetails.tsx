@@ -100,15 +100,14 @@ export default function TeamDetails({
     .filter(at => Number.isFinite(at)));
   const oldSchedule = checkValid && checkedAt.getTime() - oldestLoad > 86_400_000 ? new Intl.DateTimeFormat("en-US",
     { timeZone: "America/New_York", month: "short", day: "numeric" }).format(oldestLoad) : null;
-  // A forecast belongs only to a game still ahead on this schedule; the reply holds one row per team and game.
+  // A rescheduled game can keep the same ID. Require the same game date and future puck drop in both reads.
   const gameForecasts = new Map<number, TeamGameTotals | null>();
   if (forecasts?.status === "ready") {
     for (const { game, date, inferred } of previews) {
       const start = Date.parse(game.startTimeUTC ?? "");
-      const ahead = Number.isFinite(start) ? start > checkedAt.getTime() : today !== null && date > today;
-      if (inferred || !ahead || !["Scheduled", "Pregame"].includes(gameStateLabel(game))) continue;
-      gameForecasts.set(game.id, forecasts.games.find(item => item.gameId === game.id &&
-        (item.teamId === teamId || item.team === team?.abbreviation)) ?? null);
+      if (inferred || !(start > checkedAt.getTime()) || !["Scheduled", "Pregame"].includes(gameStateLabel(game))) continue;
+      gameForecasts.set(game.id, forecasts.games.find(item => item.gameId === game.id && item.date === date &&
+        Date.parse(item.startsAt) === start && (item.teamId === teamId || item.team === team?.abbreviation)) ?? null);
     }
   }
   const forecast = gameIds.filter(id => Object.values(gameForecasts.get(id)?.categories ?? {}).some(item => item.value !== null)).length;
