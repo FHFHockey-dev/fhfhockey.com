@@ -311,6 +311,89 @@ describe("sandbox expectation presentation", () => {
     expect(screen.getByText(/— · 0 of 5 games/)).toBeTruthy();
   });
 
+  describe("skater appearance samples", () => {
+    const count = (day: number, ixg: number | null) => ({
+      date_scraped: `2026-10-${String(day).padStart(2, "0")}`, season: 20262027,
+      gp: 1, ixg, toi: 900, shots: 3, total_points: 1
+    });
+    const box = (day: number, goals: number) => ({
+      date: count(day, null).date_scraped, season_id: 20262027, games_played: 1,
+      goals, points: goals, assists: 0, pp_points: 0, shots: 0, hits: 0, blocked_shots: 0
+    });
+    const games = [count(10, 0.25), count(11, 0.5), count(12, 0.75)];
+
+    function showGames(
+      counts: ReturnType<typeof count>[],
+      boxscores: Record<string, unknown>[],
+      windowCode = "l5",
+      chartSurfaceTab = "metricStreaks",
+      onIce: Record<string, unknown>[] = []
+    ) {
+      router.query = { ...router.query, date: "2026-10-12", windowCode, chartSurfaceTab };
+      mockScoreResponse({ ...legacyRow, snapshotDate: "2026-10-12", windowCode });
+      const tables: Record<string, unknown[]> = {
+        wgo_skater_stats: boxscores,
+        nst_gamelog_as_counts: counts,
+        nst_gamelog_as_counts_oi: onIce
+      };
+      const from = supabaseFromMock.getMockImplementation()!;
+      supabaseFromMock.mockImplementation((table: string) => {
+        const query = from(table);
+        if (tables[table]) {
+          query.then = (resolve: (result: unknown) => unknown) =>
+            resolve({ data: tables[table], error: null });
+        }
+        return query;
+      });
+      render(<TrendsSandboxPage />);
+    }
+
+    it("keeps the historical NST sample when only a future box score exists", async () => {
+      showGames(games, [box(19, 2)]);
+      expect(await screen.findByText(/2\.00 · 3 of 5 games/)).toBeTruthy();
+      expect(screen.getByRole("img", { name: /L5 Avg 2\.00 · 3 of 5 games/ })).toBeTruthy();
+    });
+
+    it("includes NST-only dates before taking the last three appearances", async () => {
+      showGames([count(9, 3), ...games], [box(9, 3), box(10, 0), box(12, 1)], "l3");
+      expect(await screen.findByText(/2\.00 · 3 of 3 games/)).toBeTruthy();
+      expect(screen.getByRole("img", { name: /L3 Avg 2\.00 · 3 of 3 games/ })).toBeTruthy();
+    });
+
+    it("keeps an on-ice-only appearance in the window without inventing ixG", async () => {
+      showGames([count(9, 3), games[0], games[2]], [], "l3", "metricStreaks",
+        [{ date_scraped: "2026-10-11", season: 20262027, gp: 1, toi: 900 }]);
+      expect(await screen.findByText(/2\.00 · 2 of 3 games/)).toBeTruthy();
+      expect(screen.getByRole("img", { name: /L3 Avg 2\.00 · 2 of 3 games/ })).toBeTruthy();
+    });
+
+    it("excludes NST-only games from fantasy scores and paired correlations", async () => {
+      showGames(games, [], "l5", "scoreStreaks");
+      expect(await screen.findByText(/2\.00 · 3 of 5 games/)).toBeTruthy();
+      expect(screen.getByText("0 paired games")).toBeTruthy();
+      expect(screen.queryByRole("img", { name: /Score Streaks:/ })).toBeNull();
+      expect(screen.getByText("No season score history for this skater yet.")).toBeTruthy();
+      expect(screen.getByText("FHFH Fantasy Avg").nextElementSibling?.textContent).toBe("—");
+      expect(screen.getByText("Hits / Game").nextElementSibling?.textContent).toBe("—");
+      expect(screen.getByText("Shots / Game").nextElementSibling?.textContent).toBe("3.00");
+    });
+
+    it("counts a genuine fantasy zero but leaves a missing game's slot empty", async () => {
+      showGames([count(9, 3), ...games], [box(9, 3), box(10, 0), box(12, 1)], "l3", "scoreStreaks");
+      const chart = await screen.findByRole("img", { name: /Score Streaks:/ });
+      expect(chart.getAttribute("aria-label")).toContain("L3 Avg 1.50 · 2 of 3 games");
+      expect(screen.getByText("3 paired games")).toBeTruthy();
+      expect(screen.getByText("FHFH Fantasy Avg").nextElementSibling?.textContent).toBe("4.00");
+    });
+
+    it("does not complete partial fantasy inputs with zero", async () => {
+      showGames(games, [box(10, 0), { ...box(11, 2), hits: null }, box(12, 1)], "l5", "scoreStreaks");
+      const chart = await screen.findByRole("img", { name: /Score Streaks:/ });
+      expect(chart.getAttribute("aria-label")).toContain("L5 Avg 1.50 · 2 of 5 games");
+      expect(screen.getByText("2 paired games")).toBeTruthy();
+    });
+  });
+
   it("names the band chart and reads games with the arrow keys", async () => {
     // Eastern time: "2026-10-12" must stay Oct 12 (UTC parsing showed Oct 11).
     const previousTz = process.env.TZ;

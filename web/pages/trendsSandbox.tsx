@@ -222,11 +222,11 @@ type SkaterTrendGameRow = {
   date: string;
   seasonId: number;
   toiSeconds: number | null;
-  totalPoints: number;
+  totalPoints: number | null;
   shots: number | null;
-  hits: number;
-  blocks: number;
-  ppPoints: number;
+  hits: number | null;
+  blocks: number | null;
+  ppPoints: number | null;
   ixgPer60: number | null;
   icfPer60: number | null;
   hdcfPer60: number | null;
@@ -241,13 +241,7 @@ type SkaterTrendGameRow = {
   shootingPct: number | null;
   blocksPer60: number | null;
   hitsPer60: number | null;
-  fantasyScore: number;
-};
-
-const INITIAL_TREND_BUNDLE: TrendDataBundle = {
-  baseline: 0,
-  chartPoints: [],
-  streaks: []
+  fantasyScore: number | null;
 };
 
 const FANTASY_WEIGHTS = {
@@ -414,6 +408,51 @@ function getSkaterMetricValue(row: SkaterTrendGameRow, metricKey: string) {
     default:
       return null;
   }
+}
+
+function skaterFantasyScore(box: WgoSkaterTrendRow | undefined) {
+  if (!box) return null;
+  const { goals, assists, pp_points, shots, hits, blocked_shots } = box;
+  if (goals == null || assists == null || pp_points == null ||
+      shots == null || hits == null || blocked_shots == null) return null;
+  return asFiniteNumber(
+    goals * FANTASY_WEIGHTS.G +
+    assists * FANTASY_WEIGHTS.A +
+    pp_points * FANTASY_WEIGHTS.PPP_BONUS +
+    shots * FANTASY_WEIGHTS.SOG +
+    hits * FANTASY_WEIGHTS.HIT +
+    blocked_shots * FANTASY_WEIGHTS.BLK
+  );
+}
+
+function knownValues(values: (number | null)[]) {
+  return values.filter((value): value is number => value != null && Number.isFinite(value));
+}
+
+function knownMean(values: (number | null)[]) {
+  const known = knownValues(values);
+  return known.length ? mean(known) : null;
+}
+
+function buildSkaterTrend(rows: SkaterTrendGameRow[], metricKey: string, size: number) {
+  const values = rows.map((row) => asFiniteNumber(getSkaterMetricValue(row, metricKey)));
+  const baseline = knownMean(values);
+  if (baseline == null) return { baseline: 0, chartPoints: [], streaks: [] };
+
+  // A missing game breaks a streak. Use the neutral level only for streak
+  // detection, then omit that point and average known values in the last N slots.
+  const trend = buildTrendData({
+    dates: rows.map((row) => new Date(`${row.date}T12:00:00Z`)),
+    points: values.map((value) => value ?? baseline),
+    window: size,
+    baseline
+  });
+  const chartPoints = trend.chartPoints.flatMap((point, index) => {
+    if (values[index] == null) return [];
+    const known = knownValues(values.slice(Math.max(0, index + 1 - size), index + 1));
+    return [{ ...point, rollingAverage: mean(known), sample: `${known.length} of ${size} games` }];
+  });
+  return { ...trend, chartPoints };
 }
 
 function buildPlayerSubtitle(option: {
@@ -2271,105 +2310,58 @@ export default function TrendsSandboxPage() {
         if (nstCountsResponse.error) throw nstCountsResponse.error;
         if (nstOiResponse.error) throw nstOiResponse.error;
 
-        const wgoRows = (wgoResponse.data as WgoSkaterTrendRow[] | null) ?? [];
-        const merged = new Map<string, SkaterTrendGameRow>();
-
-        wgoRows.forEach((row) => {
-          const date = normalizeDateOnly(row.date);
-          if (!inWindow(date, row.season_id)) return;
-          merged.set(date, {
-            date,
-            seasonId: row.season_id ?? seasonId,
-            toiSeconds: null,
-            totalPoints: row.points ?? 0,
-            shots: asFiniteNumber(row.shots),
-            hits: row.hits ?? 0,
-            blocks: row.blocked_shots ?? 0,
-            ppPoints: row.pp_points ?? 0,
-            ixgPer60: null,
-            icfPer60: null,
-            hdcfPer60: null,
-            ipp: null,
-            onIceShPct: null,
-            onIceSvPct: null,
-            pdo: null,
-            pointsPer60_5v5: asFiniteNumber(row.points_per_60_5v5),
-            ppGoalsPer60: asFiniteNumber(row.pp_goals_per_60),
-            ppPointsPer60: asFiniteNumber(row.pp_points_per_60),
-            ppToiPct: asFiniteNumber(row.pp_toi_pct_per_game),
-            shootingPct: toDecimalPct(asFiniteNumber(row.shooting_percentage)),
-            blocksPer60: asFiniteNumber(row.blocks_per_60),
-            hitsPer60: asFiniteNumber(row.hits_per_60),
-            fantasyScore:
-              (row.goals ?? 0) * FANTASY_WEIGHTS.G +
-              (row.assists ?? 0) * FANTASY_WEIGHTS.A +
-              (row.pp_points ?? 0) * FANTASY_WEIGHTS.PPP_BONUS +
-              (row.shots ?? 0) * FANTASY_WEIGHTS.SOG +
-              (row.hits ?? 0) * FANTASY_WEIGHTS.HIT +
-              (row.blocked_shots ?? 0) * FANTASY_WEIGHTS.BLK
-          });
+        // Take the union of eligible appearance dates before selecting a window.
+        // A gap in one source must not erase a game supplied by another.
+        const appearances = new Map<string, {
+          box?: WgoSkaterTrendRow;
+          counts?: NstSkaterCountsRow;
+          onIce?: NstSkaterOnIceRow;
+        }>();
+        (wgoResponse.data as WgoSkaterTrendRow[] | null)?.forEach((box) => {
+          const date = normalizeDateOnly(box.date);
+          if (inWindow(date, box.season_id)) appearances.set(date, { box });
+        });
+        (nstCountsResponse.data as NstSkaterCountsRow[] | null)?.forEach((counts) => {
+          const date = normalizeDateOnly(counts.date_scraped);
+          if (inWindow(date, counts.season)) appearances.set(date, { ...appearances.get(date), counts });
+        });
+        (nstOiResponse.data as NstSkaterOnIceRow[] | null)?.forEach((onIce) => {
+          const date = normalizeDateOnly(onIce.date_scraped);
+          if (inWindow(date, onIce.season)) appearances.set(date, { ...appearances.get(date), onIce });
         });
 
-        (nstCountsResponse.data as NstSkaterCountsRow[] | null)?.forEach((row) => {
-          const date = normalizeDateOnly(row.date_scraped);
-          if (!inWindow(date, row.season)) return;
-          const current = merged.get(date);
-          if (!current && wgoRows.length > 0) return;
-          const next =
-            current ??
-            {
+        const rows = [...appearances.entries()]
+          .sort(([left], [right]) => left.localeCompare(right))
+          .map(([date, { box, counts, onIce }]): SkaterTrendGameRow => {
+            const toi = asFiniteNumber(counts?.toi);
+            return {
               date,
-              seasonId: row.season ?? seasonId,
-              toiSeconds: null,
-              totalPoints: row.total_points ?? 0,
-              shots: asFiniteNumber(row.shots),
-              hits: 0,
-              blocks: 0,
-              ppPoints: 0,
-              ixgPer60: null,
-              icfPer60: null,
-              hdcfPer60: null,
-              ipp: null,
-              onIceShPct: null,
-              onIceSvPct: null,
-              pdo: null,
-              pointsPer60_5v5: null,
-              ppGoalsPer60: null,
-              ppPointsPer60: null,
-              ppToiPct: null,
-              shootingPct: toDecimalPct(asFiniteNumber(row.sh_percentage)),
-              blocksPer60: null,
-              hitsPer60: null,
-              fantasyScore: 0
+              seasonId,
+              toiSeconds: asFiniteNumber(onIce?.toi) ?? toi,
+              totalPoints: asFiniteNumber(counts?.total_points) ?? asFiniteNumber(box?.points),
+              shots: asFiniteNumber(counts?.shots) ?? asFiniteNumber(box?.shots),
+              hits: asFiniteNumber(box?.hits),
+              blocks: asFiniteNumber(box?.blocked_shots),
+              ppPoints: asFiniteNumber(box?.pp_points),
+              ixgPer60: toRatePer60(asFiniteNumber(counts?.ixg), toi),
+              icfPer60: toRatePer60(asFiniteNumber(counts?.icf), toi),
+              hdcfPer60: toRatePer60(asFiniteNumber(counts?.hdcf), toi),
+              ipp: toDecimalPct(asFiniteNumber(counts?.ipp)),
+              onIceShPct: toDecimalPct(asFiniteNumber(onIce?.on_ice_sh_pct)),
+              onIceSvPct: toDecimalPct(asFiniteNumber(onIce?.on_ice_sv_pct)),
+              pdo: asFiniteNumber(onIce?.pdo),
+              pointsPer60_5v5: asFiniteNumber(box?.points_per_60_5v5),
+              ppGoalsPer60: asFiniteNumber(box?.pp_goals_per_60),
+              ppPointsPer60: asFiniteNumber(box?.pp_points_per_60),
+              ppToiPct: asFiniteNumber(box?.pp_toi_pct_per_game),
+              shootingPct: toDecimalPct(
+                asFiniteNumber(counts?.sh_percentage) ?? asFiniteNumber(box?.shooting_percentage)
+              ),
+              blocksPer60: asFiniteNumber(box?.blocks_per_60),
+              hitsPer60: asFiniteNumber(box?.hits_per_60),
+              fantasyScore: skaterFantasyScore(box)
             };
-          const toiSeconds = asFiniteNumber(row.toi);
-          next.toiSeconds = toiSeconds ?? next.toiSeconds;
-          next.totalPoints = row.total_points ?? next.totalPoints;
-          next.shots = row.shots ?? next.shots;
-          next.ixgPer60 = toRatePer60(asFiniteNumber(row.ixg), toiSeconds);
-          next.icfPer60 = toRatePer60(asFiniteNumber(row.icf), toiSeconds);
-          next.hdcfPer60 = toRatePer60(asFiniteNumber(row.hdcf), toiSeconds);
-          next.ipp = toDecimalPct(asFiniteNumber(row.ipp));
-          next.shootingPct =
-            toDecimalPct(asFiniteNumber(row.sh_percentage)) ?? next.shootingPct;
-          merged.set(date, next);
-        });
-
-        (nstOiResponse.data as NstSkaterOnIceRow[] | null)?.forEach((row) => {
-          const date = normalizeDateOnly(row.date_scraped);
-          if (!inWindow(date, row.season)) return;
-          const current = merged.get(date);
-          if (!current) return;
-          current.toiSeconds = asFiniteNumber(row.toi) ?? current.toiSeconds;
-          current.onIceShPct = toDecimalPct(asFiniteNumber(row.on_ice_sh_pct));
-          current.onIceSvPct = toDecimalPct(asFiniteNumber(row.on_ice_sv_pct));
-          current.pdo = asFiniteNumber(row.pdo);
-          merged.set(date, current);
-        });
-
-        const rows = [...merged.values()]
-          .filter((row) => normalizeDateOnly(row.date) != null)
-          .sort((a, b) => a.date.localeCompare(b.date));
+          });
         setSkaterTrendRows(rows);
       })
       .catch((error: any) => {
@@ -2545,52 +2537,17 @@ export default function TrendsSandboxPage() {
   }, [bandRows]);
 
   const sampleSize = Number(windowCode.slice(1));
-  const metricSample = skaterTrendRows.slice(-sampleSize)
-    .map((row) => getSkaterMetricValue(row, selectedMetric))
-    .filter((value): value is number => value != null && Number.isFinite(value));
+  const metricSample = knownValues(
+    skaterTrendRows.slice(-sampleSize).map((row) => getSkaterMetricValue(row, selectedMetric))
+  );
 
   const metricHistoryBundle = useMemo(() => {
     if (entityType === "skater") {
       const metricLabel =
         entityConfig.metrics.find((metric) => metric.key === selectedMetric)?.label ??
         "Metric";
-      const points = skaterTrendRows.map((row) =>
-        getSkaterMetricValue(row, selectedMetric)
-      );
-      const dates = skaterTrendRows.map((row) => new Date(`${row.date}T12:00:00Z`));
-      const validRows = points
-        .map((value, index) => ({ value, date: dates[index], index }))
-        .filter(
-          (row): row is { value: number; date: Date; index: number } =>
-            typeof row.value === "number" && Number.isFinite(row.value)
-        );
-      if (!validRows.length) {
-        return buildHistoryBundleFromTrend({
-          trend: INITIAL_TREND_BUNDLE,
-          title: `${metricLabel} Streaks`,
-          subtitle: `Brush and zoom the selected skater metric across the full season`,
-          valueLabel: metricLabel,
-          averageLabel: `${windowCode.toUpperCase()} Avg`,
-          baselineLabel: "Season Avg"
-        });
-      }
-      const baseline =
-        validRows.reduce((sum, row) => sum + row.value, 0) / validRows.length;
-      const trend = buildTrendData({
-        dates: validRows.map((row) => row.date),
-        points: validRows.map((row) => row.value),
-        window: sampleSize,
-        baseline
-      });
-      // Missing values still occupy their game in the rolling window.
-      const chartPoints = trend.chartPoints.map((point, i) => {
-        const end = validRows[i].index + 1;
-        const known = points.slice(Math.max(0, end - sampleSize), end)
-          .filter((value): value is number => value != null && Number.isFinite(value));
-        return { ...point, rollingAverage: mean(known), sample: `${known.length} of ${sampleSize} games` };
-      });
       return buildHistoryBundleFromTrend({
-        trend: { ...trend, chartPoints },
+        trend: buildSkaterTrend(skaterTrendRows, selectedMetric, sampleSize),
         title: `${metricLabel} Streaks`,
         subtitle: `Brush and zoom the selected skater metric across the full season`,
         valueLabel: metricLabel,
@@ -2645,21 +2602,8 @@ export default function TrendsSandboxPage() {
 
   const scoreHistoryBundle = useMemo(() => {
     if (entityType === "skater") {
-      const fantasySeries = skaterTrendRows.map((row) => row.fantasyScore);
-      const baseline = fantasySeries.length
-        ? fantasySeries.reduce((sum, value) => sum + value, 0) / fantasySeries.length
-        : 0;
-      const trend = buildTrendData({
-        dates: skaterTrendRows.map((row) => new Date(`${row.date}T12:00:00Z`)),
-        points: fantasySeries,
-        window: sampleSize,
-        baseline
-      });
-      const chartPoints = trend.chartPoints.map((point, i) => ({
-        ...point, sample: `${Math.min(i + 1, sampleSize)} of ${sampleSize} games`
-      }));
       return buildHistoryBundleFromTrend({
-        trend: { ...trend, chartPoints },
+        trend: buildSkaterTrend(skaterTrendRows, "fantasy_score", sampleSize),
         title: "Score Streaks",
         subtitle: "Brush and zoom the full-season fantasy score timeline",
         valueLabel: "Fantasy Score (FHFH default)",
@@ -2706,7 +2650,6 @@ export default function TrendsSandboxPage() {
       entityConfig.metrics.find((metric) => metric.key === selectedMetric)?.label ??
       "Selected Metric";
 
-    const shots = skaterTrendRows.flatMap((row) => row.shots == null ? [] : [row.shots]);
     return {
       metricLabel,
       isFantasySelfCorrelation: selectedMetric === "fantasy_score",
@@ -2716,11 +2659,11 @@ export default function TrendsSandboxPage() {
           y: row.fantasyScore
         }))
       ),
-      pointsPerGame: mean(skaterTrendRows.map((row) => row.totalPoints)),
-      shotsPerGame: shots.length ? mean(shots) : null,
-      hitsPerGame: mean(skaterTrendRows.map((row) => row.hits)),
-      blocksPerGame: mean(skaterTrendRows.map((row) => row.blocks)),
-      ppPointsPerGame: mean(skaterTrendRows.map((row) => row.ppPoints))
+      pointsPerGame: knownMean(skaterTrendRows.map((row) => row.totalPoints)),
+      shotsPerGame: knownMean(skaterTrendRows.map((row) => row.shots)),
+      hitsPerGame: knownMean(skaterTrendRows.map((row) => row.hits)),
+      blocksPerGame: knownMean(skaterTrendRows.map((row) => row.blocks)),
+      ppPointsPerGame: knownMean(skaterTrendRows.map((row) => row.ppPoints))
     };
   }, [entityConfig.metrics, entityType, selectedMetric, skaterTrendRows]);
 
