@@ -46,5 +46,5 @@ export function storedFixtureGame(gameId: number): Game {
     periodDescriptor: { number: lastPeriod, periodType: lastType }, clock: { secondsRemaining: 0 },
     homeTeam: team(f.homeTeamId), awayTeam: team(f.awayTeamId),
     playerByGameStats: { homeTeam: side(f.homeTeamId), awayTeam: side(f.awayTeamId) } };
-  return normalizeGame(box, { data: shifts }, { plays });
+  return normalizeGame(box, { data: shifts }, { id: f.gameId, plays });
 }

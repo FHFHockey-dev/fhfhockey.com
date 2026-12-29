@@ -103,6 +103,7 @@ export function seconds(value: unknown): number {
   if (s >= 60) throw new Error("Invalid game clock.");
   return m * 60 + s;
 }
+export const OTHER_GAME_MESSAGE = "Unable to load this game: the NHL answered with a different game.";
 export function formatClock(value: number): string {
   const rounded = Math.max(0, Math.floor(value));
   return `${Math.floor(rounded / 60)}:${String(rounded % 60).padStart(2, "0")}`;
@@ -175,6 +176,9 @@ export function normalizeGame(
       "Play-by-play data is not available for this game yet.",
       date,
     );
+  // All three answers name their game. A plain Error: another game's date must not replace the chosen one.
+  const gameId = number(box.id, "game ID");
+  if (pbp.id !== gameId) throw new Error(OTHER_GAME_MESSAGE);
   const descriptor = object(box.periodDescriptor, "game period");
   const shootout = descriptor.periodType === "SO";
   const playoff = box.gameType === 3;
@@ -236,6 +240,7 @@ export function normalizeGame(
   const rows = list(object(shiftValue, "shift response").data, "shifts");
   for (const value of rows) {
     const shift = object(value, "shift");
+    if (shift.gameId !== gameId) throw new Error(OTHER_GAME_MESSAGE);
     const player = playerMap.get(number(shift.playerId, "shift player"));
     const period = periodMap.get(number(shift.period, "shift period"));
     if (!player || !period || !shift.startTime || !shift.endTime) continue;
@@ -330,7 +335,7 @@ export function normalizeGame(
     qualifiedPowerPlays = null;
   }
   return {
-    id: number(box.id, "game ID"),
+    id: gameId,
     date,
     home,
     away,

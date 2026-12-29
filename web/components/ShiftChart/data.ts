@@ -2,6 +2,7 @@ import Fetch from "lib/cors-fetch";
 import {
   normalizeGame,
   normalizeSchedule,
+  OTHER_GAME_MESSAGE,
   type Game,
   type ScheduleGame,
 } from "./model";
@@ -31,7 +32,11 @@ export function loadGame(id: number): Promise<Game> {
     ),
     json(`https://api-web.nhle.com/v1/gamecenter/${id}/play-by-play`),
   ])
-    .then(([box, shifts, plays]) => normalizeGame(box, shifts, plays))
+    .then(([box, shifts, plays]) => {
+      // Before anything else, so an unfinished other game can't pass its date on either.
+      if ((box as { id?: unknown } | null)?.id !== id) throw new Error(OTHER_GAME_MESSAGE);
+      return normalizeGame(box, shifts, plays);
+    })
     .finally(() => pendingGames.delete(id));
   pendingGames.set(id, request);
   return request;

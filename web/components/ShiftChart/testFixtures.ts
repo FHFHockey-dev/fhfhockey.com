@@ -101,7 +101,7 @@ export function gameFixture(id = 2026010054) {
       details: { eventOwnerTeamId: 21, shootingPlayerId: 201 },
     },
   ];
-  return { box, shifts, pbp: { plays } };
+  return { box, shifts, pbp: { id, plays } };
 }
 
 // Deliberately synthetic full rosters for geometry tests; never used by the page.
