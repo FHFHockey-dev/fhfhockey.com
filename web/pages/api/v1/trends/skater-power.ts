@@ -7,9 +7,8 @@ import { getTeamAbbreviationById } from "lib/teamsInfo";
 import { trendsCacheControl } from "lib/trends/sharedCache";
 import { computeMidRankPercentiles } from "lib/trends/utils";
 import {
+  computeRatioValue,
   createRatioRollingAccumulator,
-  getRatioRollingComponentSnapshot,
-  getRatioRollingSnapshot,
   updateRatioRollingAccumulator,
 } from "lib/supabase/Upserts/rollingMetricAggregation";
 import { resolvePer60Components } from "lib/supabase/Upserts/rollingPlayerMetricMath";
@@ -358,11 +357,15 @@ function buildWeightedPoints(
   rows.forEach((row) => (gameOf(row).rate = row.raw_value));
   iceTimeRows.forEach((row) => (gameOf(row).seconds = row.raw_value));
 
+  const options = {
+    windows: [windowSize],
+    windowFamily: "weighted_rate_performance" as const,
+  };
   const byPlayer = new Map<number, PlayerTrendPoint[]>();
   games.forEach((byDate, playerId) => {
     const window = createRatioRollingAccumulator([windowSize]);
     const points = Array.from(byDate)
-      .sort(([a], [b]) => a.localeCompare(b))
+      .sort(([a], [b]) => (a < b ? -1 : 1))
       .map(([gameDate, game], index): PlayerTrendPoint => {
         updateRatioRollingAccumulator(
           window,
@@ -371,10 +374,9 @@ function buildWeightedPoints(
             toiSeconds: game.seconds,
             per60Rate: game.rate,
           }),
-          { windows: [windowSize], windowFamily: "weighted_rate_performance" },
+          options,
         );
-        const counts = getRatioRollingComponentSnapshot(window, [windowSize]);
-        const windowGames = counts.windows[windowSize].count;
+        const totals = window.windows[windowSize];
         return {
           gameDate,
           rawValue: Number(game.rate),
@@ -384,12 +386,11 @@ function buildWeightedPoints(
           gp: index + 1,
           weighted: {
             value:
-              windowGames > 0
-                ? getRatioRollingSnapshot(window, { scale: 3600 }, [windowSize])
-                    .windows[windowSize]
+              totals.count > 0
+                ? computeRatioValue(totals, { scale: 3600 })
                 : null,
-            windowGames,
-            knownGames: counts.all.count,
+            windowGames: totals.count,
+            knownGames: window.totals.count,
           },
         };
       });
