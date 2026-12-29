@@ -30,9 +30,10 @@ const collision = {
 };
 
 type Row = Record<string, unknown>;
+type Links = Row[] | ((page: number) => Row[]);
 type Fixture = {
-  links?: Row[];
-  reverseLinks?: Row[];
+  links?: Links;
+  reverseLinks?: Links;
   players?: Row[];
   pages?: number[][];
   fault?: { column: string; kind: string; page?: number };
@@ -67,7 +68,9 @@ async function load({
       };
     }
     if (table !== mapView && table !== historyView) throw new Error(table);
-    let rows = table === mapView ? links : players;
+    const forPage = (source: Links) =>
+      typeof source === "function" ? source(nextPage.mock.calls.length) : source;
+    let rows = table === mapView ? forPage(links) : players;
     let fields: string[], filter: string, countRequested: boolean;
     // Honor projection and predicates. Returning canned rows would hide a wrong ID column.
     return {
@@ -82,7 +85,7 @@ async function load({
       },
       in(column: string, ids: string[]) {
         filter = column;
-        if (column === "yahoo_player_id") rows = reverseLinks;
+        if (column === "yahoo_player_id") rows = forPage(reverseLinks);
         lookups.push([table, column, ids]);
         rows = rows.filter(row => ids.includes(String(row[column])));
         return this;
@@ -188,6 +191,58 @@ describe("Skater Variance Yahoo context", () => {
       players: [{ ...observed, player_id: key }, { ...observed, player_key: "999.p.43", player_id: "43" }]
     });
     expect(cells()).toContain("Ownership unavailable");
+  });
+
+  const secondKey = "999.p.43";
+  const zeroKey = "999.p.44";
+  const replies = [
+    observed,
+    { ...observed, player_key: secondKey, player_id: "43", percent_ownership: 18, normalized_ownership_timeline: [] },
+    { ...observed, player_key: zeroKey, player_id: "44", percent_ownership: 0, normalized_ownership_timeline: [] }
+  ];
+
+  function expectOnlyZeroKept() {
+    expect(cells()).toContain("Ownership unavailable");
+    expect(cells(nhl + 1)).toContain("Ownership unavailable");
+    expect(cells(nhl + 2)[4]).toBe("0.0%");
+    expect(screen.getByText(/Yahoo rows 1/)).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
+    fireEvent.click(screen.getByText("Relative to ADP"));
+    expect(cells()[4]).toBe("N/A");
+    expect(cells(nhl + 1)[4]).toBe("N/A");
+    expect(cells(nhl + 2)[4]).toBe("25.0");
+  }
+
+  it.each([
+    { when: "in one batch", pages: [[nhl, nhl + 1, nhl + 2]] },
+    { when: "on a later game page", pages: [[nhl, nhl + 2], [nhl + 1]] }
+  ])("rejects a second in-season key observed only in reverse $when", async ({ pages }) => {
+    await load({
+      pages, players: replies,
+      links: [link(nhl, key), link(nhl + 1, secondKey), link(nhl + 2, zeroKey)],
+      reverseLinks: [link(nhl, key), link(nhl, secondKey), link(nhl + 2, zeroKey)]
+    });
+    expectOnlyZeroKept();
+  });
+
+  it("withdraws a previously matched key when both reads now assign it to another skater", async () => {
+    await load({
+      pages: [[nhl, nhl + 2], [nhl + 1]],
+      links: page => [link(page === 1 ? nhl : nhl + 1, key), link(nhl + 2, zeroKey)],
+      players: replies
+    });
+    expectOnlyZeroKept();
+  });
+
+  it("removes the final retained row when a later page disputes its key", async () => {
+    await load({
+      pages: [[nhl], [nhl + 1]],
+      links: page => [link(page === 1 ? nhl : nhl + 1, key)]
+    });
+    expect(screen.getByText(/Yahoo rows 0/)).toBeTruthy();
+    expect(cells()).toContain("Ownership unavailable");
+    expect(cells(nhl + 1)).toContain("Ownership unavailable");
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("does not fetch by number when there is no valid key", async () => {
