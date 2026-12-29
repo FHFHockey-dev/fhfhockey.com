@@ -227,7 +227,7 @@ export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDat
     return proof && proof.unrecordedFailures === 0 && proof.scopes.length > 0 &&
       proof.scopes.every((scope) => scope.verdict !== "unverified" && scope.at);
   });
-  const recoveryHeadline = allRecovered ? "Earlier failures have recovered." : UNVERIFIED;
+  const recoveryHeadline = allRecovered ? "Earlier failures have recovered." : "Later runs succeeded; recovery unverified.";
   const goalieCoverageNeedsAttention = goalieFreshness && ["warning", "critical", "unknown"].includes(goalieFreshness.status);
   const headline = hasFailures && !allSucceededLater ? "Failures need attention." : forgeServing?.status === "critical" ? "FORGE projections are not being served." : goalieCoverageNeedsAttention ? "Goalie coverage needs attention." : pollerHealth?.status === "critical" ? "The X poller needs attention." : allSucceededLater ? recoveryHeadline : audits.length === 0 ? "Execution health is unknown." : !totalsComplete ? "Coverage needs attention." : exceptionLines.length > 0 ? "A few jobs need a look." : "Runs look healthy.";
 

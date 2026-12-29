@@ -352,11 +352,22 @@ describe("CronAuditEmail", () => {
     ])("does not claim recovery for $reason", ({ proofs }) => {
       const html = report(proofs);
       expect(html).not.toContain("Earlier failures have recovered.");
-      expect(html).toMatch(/<h1[^>]*>Later run succeeded; recovery unverified\.<\/h1>/);
+      expect(html).toMatch(/<h1[^>]*>Later runs succeeded; recovery unverified\.<\/h1>/);
     });
 
-    it("keeps the proven headline and never promotes an open failure", () => {
-      expect(report([proof])).toContain("Earlier failures have recovered.");
+    it("keeps the recovery headline when all failed work is proven complete", () => {
+      const html = report([proof]);
+      expect(html).toContain("Earlier failures have recovered.");
+      expect(html).not.toContain("Later runs succeeded; recovery unverified.");
+    });
+
+    it("does not announce later successes when another run failed after the success", () => {
+      const html = report([], "2026-12-20T03:01:00.000Z");
+      expect(html).toContain("Failures need attention.");
+      expect(html).not.toContain("Later runs succeeded; recovery unverified.");
+    });
+
+    it("never promotes an open failure with a simultaneous success", () => {
       expect(report([proof], failed, failed)).toContain("Failures need attention.");
     });
 
