@@ -3,7 +3,7 @@ import { DAYS, EXTENDED_DAYS, GameData, WeekData } from "lib/NHL/types";
 import { calcTotalGP } from "../TotalGamesPerDayRow";
 import { convertTeamRowToWinOddsList } from "./calcWinOdds";
 import { getRegularGamesPerDay } from "./helper";
-import { getSelectedOpponentIds, getTeamScheduleSummary, getOpponentPointPct, getFourWeekAverages, getFourWeekScore } from "./scheduleSummary";
+import { getGridScheduleSummary, rankWeekScores, compareWeekScores, getSelectedOpponentIds, getTeamScheduleSummary, getOpponentPointPct, getFourWeekAverages, getFourWeekScore } from "./scheduleSummary";
 import { buildOpponentRatings, buildScheduleOpportunity, fourWeekStart, opportunityScale, percentileMap, remainingEligibility } from "./scheduleOpportunity";
 import type { ExtendedWeekData, TeamDataWithTotals } from "lib/NHL/types";
 import { computeOpponentMetrics, type TeamStats } from "./useOpponentMetricsData";
@@ -307,5 +307,88 @@ describe("quiet-night bonus uses the same selected and covered inputs", () => {
     expect(invalid.crowding).toEqual(full.crowding); // New coherence gate does not alter the legacy crowding term.
     expect(getTeamScheduleSummary(row, invalidQuiet, ["TUE"], DAYS, covered).scoreDecomposition.quietNights).toBeCloseTo(.3);
     expect(getTeamScheduleSummary(row, counts, ["MON", "WED", "FRI"], DAYS, covered).weekScore).toBe(-100);
+  });
+});
+
+describe("Week Score v5 on the selected schedule", () => {
+  const summary = (counts: number[], slots: number[], excluded: number[] = [], coverage = counts.map(() => true)) => {
+    const days = EXTENDED_DAYS.slice(0, counts.length);
+    const row = { teamId: 1, ...Object.fromEntries(slots.map(i => [days[i], game(i + 1, null)])) };
+    return getGridScheduleSummary(row, counts, excluded.map(i => days[i]), days, coverage);
+  };
+
+  it("uses exact B on Nov 23 even when the higher mean wins and keeps the pickup value separate", () => {
+    const counts = [7, 1, 14, 0, 15, 13, 2];
+    const mtl = summary(counts, [0, 2, 5]), bos = summary(counts, [2, 4, 6]);
+    expect(mtl.weekScore).toBe(191 / 540);
+    expect(bos.weekScore).toBe(29 / 90);
+    expect(mtl.gridScore).toMatchObject({ version: "schedule-v5-b-r1", status: "available",
+      games: -1.5, off: 1.25, quiet: 163 / 270, display: "0.35", nights: [7, 14, 13] });
+    expect(mtl.pickupWeekScore).toBeCloseTo(433 / 180, 12);
+    expect(bos.pickupWeekScore).toBeCloseTo(121 / 45, 12);
+  });
+
+  it("orders by games, then off-nights, then density even when the 6 vs 8 trade used to reverse", () => {
+    const league = [16, 16, 16, 8, 1, 1, 1];
+    const score = (slots: number[]) => summary(league, slots).weekScore;
+    const ordered = [[0, 4, 5, 6], [0, 1, 2, 4], [0, 1, 2, 3], [4, 5, 6], [0, 4, 5], [0, 1, 2], [4, 5]].map(score);
+    for (let i = 1; i < ordered.length; i++) expect(ordered[i - 1]).toBeGreaterThan(ordered[i]);
+  });
+
+  it.each([1, 2, 3, 4, 5, 6, 7, 10])("shares a %i-day horizon across every term", length => {
+    const counts = [8, 9, 16, 1, 0, 12, 3, 8, 11, 5].slice(0, length);
+    const slots = counts.flatMap((n, i) => n ? [i] : []);
+    const result = summary(counts, slots);
+    const G = slots.length, O = counts.filter(n => n && n <= 8).length;
+    const D = slots.reduce((a, i) => a + 1 - ((counts[i] - 1) / 15) ** 2, 0) / G;
+    expect(result.totalGamesPlayed).toBe(G);
+    expect(result.totalOffNights).toBe(O);
+    expect(result.weekScore).toBeCloseTo(6 * (G - counts.reduce((a, b) => a + b) / 16) + 5 * (O + D) / (G + 1), 12);
+  });
+
+  it("recomputes the denominator, league total and eight-game threshold after a switch", () => {
+    const result = summary([8, 9, 7], [0, 1, 2], [2], [true, true, false]);
+    expect(result.weekScore).toBe(summary([8, 9], [0, 1]).weekScore);
+    expect(result.gridScore.nights).toEqual([8, 9]);
+    expect(result.totalOffNights).toBe(1);
+    expect(summary([8], [0], [0]).gridScore.status).toBe("empty");
+  });
+
+  it("separates a known break, a thin slate, idle teams and unavailable calendar days", () => {
+    expect(summary([0, 0, 0, 0, 0, 0, 0], []).gridScore).toMatchObject({ status: "idle", display: "–" });
+    const idle = summary([3], []);
+    expect(idle.gridScore.value).toBe(-1.125); // V alone, shown as a dash and never ranked.
+    expect(idle.weekScore).toBe(-100);
+    expect(summary([1, 0, 0, 0, 0, 0, 0], [0]).weekScore).toBe(10.625);
+    expect(summary([16], [0]).gridScore).toMatchObject({ status: "available", display: "0.00" });
+    for (const row of [summary([1, 0], [0], [], [true, false]), summary([2], [], [], []),
+      summary([0], [0]), summary([2, NaN], [0]), summary([1, 17], [0]), summary([1.5], [0])]) {
+      expect(row.gridScore.status).toBe("unavailable");
+      expect(row.gridScore.value).toBeNull();
+      expect(row.weekScore).toBe(-100);
+    }
+  });
+
+  it("excludes postponed, cancelled, pre- and postseason games, with no matchup inputs", () => {
+    const days = DAYS.slice(0, 5);
+    const row = { teamId: 1, MON: game(1, null), TUE: { ...game(2), gameState: "PPD" },
+      WED: { ...game(3), gameScheduleState: "CNCL" }, THU: game(4, null, 1), FRI: game(5, null, 3) };
+    const selected = getGridScheduleSummary(row, getRegularGamesPerDay([row], days), [], days, days.map(() => true));
+    expect(selected.gridScore).toEqual(summary([1, 0, 0, 0, 0], [0]).gridScore);
+  });
+
+  it("shares exact ranks, leaves unranked last and distinguishes close numbers before half-up display", () => {
+    const counts = [4, 11, 4, 11, 3, 12, 6];
+    const teams = [[1, 3, 4, 6], [0, 1, 3, 6], [1, 4, 5], [1, 3, 6], [1, 3, 6], [3], []]
+      .map((slots, i) => ({ ...summary(counts, slots), teamId: i + 1 }));
+    expect(teams.slice(0, 2).map(t => t.weekScore)).toEqual([13717 / 1800, 1523 / 200]);
+    expect(teams.slice(0, 2).map(t => t.gridScore.display)).toEqual(["7.62", "7.62"]);
+    expect(teams.slice(2, 5).map(t => t.weekScore)).toEqual([23 / 24, 23 / 24, 23 / 24]);
+    const ranks = rankWeekScores(teams);
+    expect(teams.map(t => ranks.get(t.teamId))).toEqual([1, 2, 3, 3, 3, 6, undefined]);
+    const order = (asc: boolean) => [...teams].reverse().sort((a, b) =>
+      compareWeekScores(a.weekScore, b.weekScore, asc) || a.teamId - b.teamId).map(t => t.teamId);
+    expect(order(false)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(order(true)).toEqual([6, 3, 4, 5, 2, 1, 7]);
   });
 });

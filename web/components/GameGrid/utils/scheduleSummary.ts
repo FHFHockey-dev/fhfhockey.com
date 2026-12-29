@@ -94,3 +94,57 @@ export function getTeamScheduleSummary(
     }
   };
 }
+
+export const GRID_SCORE_VERSION = "schedule-v5-b-r1";
+const UNRANKED = -100; // Existing grid sentinel. Never a displayed score or a rank.
+
+/** Formula B takes only the league schedule. One integer ratio preserves exact ties and decimal boundaries. */
+function gridScore(league: number, nights: number[], coverage: "complete" | "empty" | "unavailable") {
+  const gamesPlayed = nights.length;
+  const offNights = nights.filter(s => s <= 8).length;
+  const status = coverage !== "complete" ? coverage : gamesPlayed ? "available" : "idle";
+  const games = 6 * (gamesPlayed - league / 16);
+  const off = 5 * offNights / (gamesPlayed + 1);
+  const densitySum = nights.reduce((total, s) => total + 225 - (s - 1) ** 2, 0);
+  const denominator = 225 * gamesPlayed * (gamesPlayed + 1);
+  const quiet = gamesPlayed ? 5 * densitySum / denominator : 0;
+  // V is a multiple of 1/8. Scale all three contributions by the same integer before division.
+  const units = 8 * denominator;
+  const numerator = games * units + 40 * (offNights * 225 * gamesPlayed + densitySum);
+  // With no games the density term vanishes. Keep V, even though an idle row gets no public rank.
+  const value = status === "available" ? numerator / units : status === "idle" ? games : null;
+  const cents = units ? Math.floor((Math.abs(numerator) * 200 + units) / (2 * units)) : 0;
+  const display = status === "unavailable" ? "?" : status !== "available" ? "–"
+    : (numerator < 0 && cents ? "-" : "") + (cents / 100).toFixed(2);
+  return { version: GRID_SCORE_VERSION, status, value, display, games, off, quiet, nights, league, offNights };
+}
+
+export type GridScore = ReturnType<typeof gridScore>;
+
+/** Keep the old shared reader for Pickup, Four Week and the planner. Only the selected Grid adopts B. */
+export function getGridScheduleSummary(
+  row: WeekData & { teamId: number }, counts: number[], excluded: readonly EXTENDED_DAY_ABBREVIATION[],
+  days: readonly EXTENDED_DAY_ABBREVIATION[], covered: readonly boolean[]
+) {
+  const pickup = getTeamScheduleSummary(row, counts, excluded, days, covered);
+  const selected = days.flatMap((day, i) => excluded.includes(day) ? [] : [i]);
+  const nights = selected.filter(i => isRegularScheduleGame(row[days[i]])).map(i => counts[i]);
+  const complete = selected.every(i => covered[i] === true && Number.isInteger(counts[i]) &&
+    counts[i] >= 0 && counts[i] <= 16) && nights.every(s => s > 0);
+  const league = selected.reduce((sum, i) => sum + counts[i], 0);
+  const score = gridScore(league, nights, !selected.length ? "empty" : complete ? "complete" : "unavailable");
+  return { totalGamesPlayed: pickup.totalGamesPlayed, totalOffNights: pickup.totalOffNights,
+    pickupWeekScore: pickup.weekScore, weekScore: score.status === "available" ? score.value! : UNRANKED,
+    gridScore: score };
+}
+
+/** An equal comparison always falls through to the same full-name order, regardless of direction. */
+export function compareWeekScores(a: number, b: number, ascending: boolean) {
+  if (a === UNRANKED || b === UNRANKED) return Number(a === UNRANKED) - Number(b === UNRANKED);
+  return ascending ? a - b : b - a;
+}
+
+export function rankWeekScores(rows: readonly { teamId: number; weekScore: number }[]) {
+  const active = rows.filter(row => row.weekScore !== UNRANKED);
+  return new Map(active.map(row => [row.teamId, 1 + active.filter(other => other.weekScore > row.weekScore).length]));
+}
