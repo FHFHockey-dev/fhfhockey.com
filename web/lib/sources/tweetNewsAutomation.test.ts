@@ -101,6 +101,67 @@ describe("skaters still out for an activity", () => {
   });
 });
 
+describe("remains out alongside goalie news", () => {
+  const goalie = { id: 101, fullName: "Robin Sample", lastName: "Sample", team_id: 15, position: "G" };
+  const kyrou = { id: 102, fullName: "Jordan Kyrou", lastName: "Kyrou", team_id: 15, position: "RW" };
+  const roy = { id: 103, fullName: "Matt Roy", lastName: "Roy", team_id: 15, position: "D" };
+
+  function candidate(text: string, options: {
+    publishedAt?: string;
+    labels?: TweetNewsAutomationReviewRow["review_assignments"];
+    retainedInterpretation?: Record<string, unknown>;
+  } = {}) {
+    const publishedAt = options.publishedAt ?? REMAINS_OUT_SINCE;
+    const row = buildRow({
+      team_id: 15, team_abbreviation: "WSH", source_created_at: publishedAt, parser_classification: "injury",
+      raw_text: text, review_text: text, quoted_text: null, review_assignments: options.labels ?? [],
+      metadata: { retainedInterpretation: options.retainedInterpretation,
+        intakeRosterEvidence: { source: "wrapper", text, publishedAt, players: [goalie, kyrou, roy], reviewSpans: [] } },
+    });
+    const args = { row, players: [], nowIso: REMAINS_OUT_SINCE };
+    return buildTweetNewsAutomationCandidate(args) ?? buildTweetNewsAmbiguousCandidate(args);
+  }
+
+  it.each([
+    ["Sample is expected to start.", "draft", "EXPECTED STARTER"],
+    ["Sample will start.", "published", "CONFIRMED STARTER"],
+    ["Sample leads the team out for warmups.", "draft", "EXPECTED STARTER"],
+    ["Sample is the first goalie off in warmup.", "draft", "EXPECTED STARTER"],
+  ])("keeps the original goalie label and card status for %s", (start, cardStatus, subcategory) => {
+    const text = `${start} Kyrou remains out.`;
+    const before = candidate(text, { publishedAt: new Date(Date.parse(REMAINS_OUT_SINCE) - 1).toISOString() });
+    const result = candidate(text);
+    expect(result).toMatchObject({ cardStatus, category: "GOALIE START", subcategory,
+      reviewAssignments: [{ category: "GOALIE START", subcategory, playerIds: [goalie.id] }] });
+    expect(result?.reviewAssignments).toEqual(before?.reviewAssignments);
+  });
+
+  it("preserves a goalie suggestion after another automatic label even without a goalie event", () => {
+    const labels = [
+      { ruleId: "injury-type-support", category: "INJURY", subcategory: "INJURY TYPE", player: kyrou },
+      { ruleId: "goalie-start-expected-warmup", category: "GOALIE START", subcategory: "EXPECTED STARTER", player: goalie },
+    ].map(({ ruleId, category, subcategory, player }) => ({
+      id: `auto-${ruleId}`, ruleId, category, subcategory, playerIds: [player.id], playerNames: [player.fullName],
+      highlightPhrases: [], notes: null,
+    }));
+    expect(candidate("Kyrou remains out.", { labels })).toMatchObject({ cardStatus: "draft", reviewAssignments: [] });
+  });
+
+  it("defers for a goalie event even when no goalie phrase matched", () => {
+    expect(candidate("Sample is the backup. Kyrou remains out.")).toMatchObject({ cardStatus: "draft", reviewAssignments: [] });
+    const retainedInterpretation = { events: [{ kind: "goalie", playerId: goalie.id, state: "observed" }] };
+    expect(candidate("Kyrou remains out.", { retainedInterpretation })).toMatchObject({ cardStatus: "draft", reviewAssignments: [] });
+  });
+
+  it.each(["Roy is a game-time decision.", "Sample spoke to reporters."])("labels only Kyrou after %s", (prefix) => {
+    expect(candidate(`${prefix} Kyrou remains out.`)).toMatchObject({
+      cardStatus: "published", category: "INJURY", subcategory: "OUT",
+      reviewAssignments: [{ ruleId: "injury-remains-out", playerIds: [kyrou.id] }],
+      playerAssignments: [{ playerId: kyrou.id }],
+    });
+  });
+});
+
 describe("tweet news automation", () => {
   it("preserves serving starter publication and holds unknown or protected review custody", () => {
     const text = "Lightning Starting Goalie: Andrei Vasilevskiy";

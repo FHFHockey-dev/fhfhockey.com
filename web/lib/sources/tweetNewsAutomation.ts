@@ -541,12 +541,17 @@ function saysRemainsOut(text: string): boolean {
 function remainsOutAssignment(row: TweetNewsAutomationReviewRow, roster: TweetNewsRosterEvidence | null,
   assignments: TweetNewsAutomationAssignment[]): TweetNewsAutomationAssignment | null {
   if (!roster?.publishedAt || !(Date.parse(roster.publishedAt) >= Date.parse(REMAINS_OUT_SINCE)) || roster.clubFromFullNames || row.review_status !== "pending" || row.parser_classification === "goalie_start"
-    || assignments.some(assignment => assignment.autoPublish && assignment.confidence === "auto")) return null;
-  const events = extractTweetPlayerEvents({ text: roster.text, publishedAt: roster.publishedAt, publicationRoster: true, reviewSpans: roster.reviewSpans,
+    || assignments.some(assignment => assignment.category === "GOALIE START" || (assignment.autoPublish && assignment.confidence === "auto"))
+    || row.review_assignments?.some(assignment => assignment.category === "GOALIE START")) return null;
+  // Replacing the post's labels could discard a goalie suggestion, even when it only belongs in review.
+  const retained = (row.metadata?.retainedInterpretation ?? row.metadata?.interpretation) as Partial<TweetInterpretation> | undefined;
+  if (Array.isArray(retained?.events) && retained.events.some(event => event?.kind === "goalie")) return null;
+  const reading = extractTweetPlayerEvents({ text: roster.text, publishedAt: roster.publishedAt, publicationRoster: true, reviewSpans: roster.reviewSpans,
     players: roster.players.map(player => ({ playerId: player.id, fullName: player.fullName, lastName: player.lastName ?? getLastName(player.fullName),
-      teamId: player.team_id, position: player.position, aliases: player.aliases })) })
-    .filter(event => event.kind === "injury" && event.availability === "out" && event.modality === "affirmative" && !event.reviewReason
-      && saysRemainsOut(event.evidence.text));
+      teamId: player.team_id, position: player.position, aliases: player.aliases })) });
+  if (reading.some(event => event.kind === "goalie")) return null;
+  const events = reading.filter(event => event.kind === "injury" && event.availability === "out" && event.modality === "affirmative" && !event.reviewReason
+    && saysRemainsOut(event.evidence.text));
   const players = roster.players.filter(player => events.some(event => event.playerId === player.id));
   if (!players.length || !players.every(player => player.team_id === row.team_id && ["C", "L", "R", "LW", "RW", "D"].includes(player.position ?? ""))) return null;
   return { id: "auto-injury-remains-out", ruleId: "injury-remains-out", category: "INJURY", subcategory: "OUT", playerIds: players.map(player => player.id),
