@@ -24,6 +24,7 @@ export function tentative(cue: Cue) {
 }
 
 export type HistoryCard = { id: string; published_at: string | null; updated_at: string; notes: SkaterNote[] };
+export type TeamAvailability = { asOf: string; reports: StatusReport[] };
 export type StatusReport = SkaterNote & { status: "Out" | "Back" | "Questionable" };
 const eastern = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" });
 
@@ -80,6 +81,10 @@ export function latestReports(cards: HistoryCard[], asOf: string, count: number 
   for (const group of groups.values()) {
     const [last, prior, third] = [...group.values()].sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt));
     if (!last || last.publishedAt === prior?.publishedAt) continue;
+    // A game unit can reverse an availability concern, but listing someone who
+    // never had one is not a return. Keep the entire unit in the history above.
+    if ((last.cue === "line" || last.cue === "power_play") && ![...group.values()].some(n =>
+      status(n.cue) === "Out" || status(n.cue) === "Questionable")) continue;
     const current = status(last.cue);
     if (current) result.push({ ...last, status: current });
     else if (prior && prior.publishedAt !== third?.publishedAt && status(prior.cue) === "Out") {

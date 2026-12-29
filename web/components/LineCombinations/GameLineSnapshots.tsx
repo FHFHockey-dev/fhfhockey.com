@@ -1,3 +1,4 @@
+import type { StatusReport } from "lib/skaterNews/availability";
 import { scratchLabel } from "lib/sources/reportedScratch";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { EntryRevision, EntryView, GameGoalieReport, GameLinesResponse, GameTeamLines, LineClaim, LineConflict, LineGame, PPDecision, PPEndReason, SelectedLineUnit } from "lib/lines/types";
@@ -354,12 +355,14 @@ function GoalieReport({ report }: { report: GameGoalieReport }) {
   </article>;
 }
 
-function PregameDecisions({ team }: { team: GameTeamLines }) {
+function PregameDecisions({ team, history }: { team: GameTeamLines; history: StatusReport[] }) {
   const reports = [
     ...(team.gameTimeDecisionReports ?? []).map(report => ({ ...report, label: "Game-time decision" })),
     ...(team.lineupEntryReports ?? []).map(report => ({ ...report, label: "Reported in lineup" })),
     ...(team.scratchReports ?? []).map(report => ({ ...report, label: scratchLabel(report.reason) })),
-  ];
+  // A failed refresh hides the new list. It must not bring an older report back below the lineup.
+  ].filter(report => !history.some(n => n.playerId === report.playerId &&
+    (n.url === report.originalUrl || Date.parse(n.publishedAt) > Date.parse(report.postedAt))));
   if (team.gameTimeDecisionReports === null || team.scratchReports === null || team.lineupEntryReports === null) return <p role="status">Pregame availability reports are temporarily unavailable.</p>;
   if (!reports?.length) return null;
   return <section aria-label={team.abbreviation + " pregame availability reports"} className={styles.group}>
@@ -387,8 +390,30 @@ function GameGoalies({ team }: { team: GameTeamLines }) {
   </section>;
 }
 
+function PregameAvailability({ reports }: { reports: StatusReport[] }) {
+  if (!reports.length) return null;
+  return <section className={styles.availability} aria-label="Pregame availability">
+    <h3>Pregame availability</h3>
+    <ul>
+      {reports.map(report => <li key={report.playerId}>
+        <div className={styles.availabilityRow}>
+          <strong>{report.name}</strong>
+          <span data-status={report.status}>{report.status}</span>
+        </div>
+        <p className={styles.muted}>
+          {report.reason}{report.status === "Questionable" ? " · reported, not confirmed" : ""}
+        </p>
+        <p className={styles.sourceLine}>
+          <a className={styles.source} href={report.url} target="_blank" rel="noreferrer">@{report.author}</a>
+          {" · "}<time dateTime={report.publishedAt}>{formatTime(report.publishedAt)}</time>
+        </p>
+      </li>)}
+    </ul>
+  </section>;
+}
+
 type TabKey = "updates" | "feed";
-function Sidebar({ team, games, selectedGameId }: { team: GameTeamLines; games: LineGame[]; selectedGameId: number | null }) {
+function Sidebar({ team, games, selectedGameId, reports }: { team: GameTeamLines; games: LineGame[]; selectedGameId: number | null; reports: StatusReport[] }) {
   const narrow = useNarrow();
   const base = useId();
   const [tab, setTab] = useState<TabKey>("updates");
@@ -402,6 +427,7 @@ function Sidebar({ team, games, selectedGameId }: { team: GameTeamLines; games: 
   ];
   const label = `${team.abbreviation} updates and sources`;
   if (narrow) return <section className={styles.rail} aria-label={label}>
+    <PregameAvailability reports={reports} />
     {sections.map((section) => <section key={section.key} className={styles.collapsible}>
       <h3 className={styles.collapsibleTitle}>
         <button type="button" className={styles.sectionToggle} aria-expanded={open[section.key]} aria-controls={`${base}-${section.key}`}
@@ -419,6 +445,7 @@ function Sidebar({ team, games, selectedGameId }: { team: GameTeamLines; games: 
     event.preventDefault(); setTab(next); tabRefs.current[next]?.focus();
   };
   return <section className={styles.rail} aria-label={label}>
+    <PregameAvailability reports={reports} />
     <div role="tablist" aria-label={label} className={styles.tabs} onKeyDown={onKeyDown}>
       {sections.map((section) => <button key={section.key} ref={(element) => { tabRefs.current[section.key] = element; }} type="button" role="tab"
         id={`${base}-${section.key}-tab`} aria-selected={tab === section.key} aria-controls={`${base}-${section.key}-panel`} tabIndex={tab === section.key ? 0 : -1}
@@ -429,7 +456,12 @@ function Sidebar({ team, games, selectedGameId }: { team: GameTeamLines; games: 
   </section>;
 }
 
-export default function GameLineSnapshots({ data, onGameChange }: { data: GameLinesResponse; onGameChange?: (id: number) => void }) {
+export default function GameLineSnapshots({ data, onGameChange, availability = [], history = [] }: {
+  data: GameLinesResponse;
+  onGameChange?: (id: number) => void;
+  availability?: StatusReport[];
+  history?: StatusReport[];
+}) {
   const selectId = useId();
   if (!data.enabled || data.status === "disabled") return null;
   const game = data.game;
@@ -444,9 +476,17 @@ export default function GameLineSnapshots({ data, onGameChange }: { data: GameLi
     </header>
     {!game && <p role="status" className={styles.stateEmpty}>No live or upcoming game for this team.{data.games.length ? " Earlier games are in the list above." : ""}</p>}
     {game?.phase === "unknown" && <p role="status" className={styles.stateWarn}>We can&apos;t read the game state right now, so the lineup isn&apos;t locked yet.</p>}
-    {data.teams.map((team) => <section aria-label={`${team.abbreviation} lines`} key={`${game?.id}:${team.teamId}`} className={styles.layout}>
-      <div><Entry team={team} games={data.games} entryView={data.entryView} /><PregameDecisions team={team} /><GameGoalies team={team} /></div>
-      <Sidebar team={team} games={data.games} selectedGameId={game?.id ?? null} />
-    </section>)}
+    {data.teams.map((team) => {
+      const reports = availability.filter(report => report.teamId === team.teamId);
+      const sameGame = history.filter(n => n.teamId === team.teamId && n.gameId === game?.id && n.date === game?.date);
+      return <section aria-label={`${team.abbreviation} lines`} key={`${game?.id}:${team.teamId}`} className={styles.layout}>
+        <div>
+          <Entry team={team} games={data.games} entryView={data.entryView} />
+          <PregameDecisions team={team} history={sameGame} />
+          <GameGoalies team={team} />
+        </div>
+        <Sidebar team={team} games={data.games} selectedGameId={game?.id ?? null} reports={reports} />
+      </section>;
+    })}
   </section>;
 }

@@ -138,6 +138,27 @@ span.source { color: vars.$text-secondary; text-decoration: none; }
 .reviewList { margin: vars.$space-sm 0 0; padding-left: vars.$space-md; }
 .revisions > li { margin-bottom: vars.$space-md; }
 
+.availability {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 48vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  margin-bottom: vars.$space-md;
+  ul { margin: 0; padding: 0; list-style: none; }
+  li { padding: vars.$space-sm 0; @include panel.panel-divider; }
+}
+.availabilityRow {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: vars.$space-xs;
+  [data-status] { font-size: vars.$font-size-sm; font-weight: vars.$font-weight-semibold; }
+  [data-status="Out"] { color: vars.$danger-color; }
+  [data-status="Back"] { color: vars.$success-color; }
+  [data-status="Questionable"] { color: vars.$warning-color; }
+}
+
 // ---- Sidebar: tabs on desktop, collapsible sections on phones ----
 .tabs {
   display: flex;
@@ -306,5 +327,6 @@ span.source { color: vars.$text-secondary; text-decoration: none; }
   .entryTitle { font-size: vars.$font-size-xl; }
   .unitRow { grid-template-columns: 52px minmax(0, 1fr); }
   .rail { position: static; display: block; max-height: none; }
+  .availability { max-height: none; overflow: visible; }
   .tabPanel { overflow: visible; }
 }

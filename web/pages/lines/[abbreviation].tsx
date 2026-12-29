@@ -1,4 +1,7 @@
 import dynamic from "next/dynamic";
+import { readTeamAvailability } from "lib/skaterNews/availability.server";
+import type { TeamAvailability } from "lib/skaterNews/availability";
+import serverClient from "lib/supabase/server";
 import ProjectedLineups from "components/LineCombinations/ProjectedLineups";
 
 import React, { useMemo, useRef } from "react";
@@ -72,6 +75,7 @@ export type GoalieStats = PlayerBasic & {
 const ObservedLinemateMatrix = dynamic(() => import("components/LinemateMatrix"), { ssr: false });
 
 type Props = {
+  availability?: TeamAvailability | null;
   teamName: string;
   /**
    * An array of team info.
@@ -88,6 +92,7 @@ export default function TeamLC({
   teamName,
   teams,
   lineCombinations,
+  availability,
   lastUpdated,
   loadError = false
 }: Props) {
@@ -159,6 +164,7 @@ export default function TeamLC({
       </div>
       <ProjectedLineups
         teamId={sourceTeamMeta.id}
+        availability={availability}
         onGameChange={onGameChange}
         gameId={selectedGameId}
       />
@@ -371,12 +377,14 @@ export const getStaticProps: GetStaticProps = async ({ params }) => {
     return { notFound: true };
   }
 
+  const availability = await readTeamAvailability(serverClient, team.id);
   try {
     const lineCombinations = await getLineCombinations(team.id);
     return {
       props: {
         teamName: team.name,
         lastUpdated: lineCombinations.game.startTime,
+        availability,
         lineCombinations,
         teams
       },
@@ -431,6 +439,7 @@ export const getStaticProps: GetStaticProps = async ({ params }) => {
         teamName: team.name,
         teams,
         lineCombinations: null,
+        availability,
         lastUpdated: null,
         loadError: !noGameData
       },

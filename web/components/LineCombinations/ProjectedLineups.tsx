@@ -1,3 +1,6 @@
+import { LIVE_STATE_MAX_AGE_MS, trustworthyState } from "lib/lines/gameState";
+import { instant } from "lib/lines/types";
+import type { TeamAvailability } from "lib/skaterNews/availability";
 import { scratchLabel } from "lib/sources/reportedScratch";
 import { useEffect, useId, useRef, useState } from "react";
 import Script from "next/script";
@@ -107,11 +110,50 @@ export function ProjectedLineupsContent({ data, onGameChange }: { data: Projecti
   </section>;
 }
 
-export default function ProjectedLineups({ teamId, gameId, onGameChange }: { teamId?: number; gameId?: number; onGameChange?: (id: number) => void }) {
+type Props = {
+  teamId?: number;
+  gameId?: number;
+  onGameChange?: (id: number) => void;
+  availability?: TeamAvailability | null;
+};
+
+function visibleReports(response: GameLinesResponse | null, availability: TeamAvailability | null | undefined,
+  teamId: number | undefined, selection: number | undefined, now: number) {
+  const game = response?.game;
+  if (!availability || !teamId || !game || !response?.enabled || response.status !== "ready" || !response.controls?.entryServing
+    || (selection != null && game.id !== selection) || !["scheduled", "pregame"].includes(game.phase)
+    || game.actualStart != null || !trustworthyState(game, new Date(now).toISOString())) return null;
+  const posted = instant(availability.asOf);
+  const start = instant(game.scheduledStart);
+  const team = response.teams.find(t => t.teamId === teamId);
+  const abbreviation = teamId === game.homeTeamId ? game.homeAbbreviation : teamId === game.awayTeamId ? game.awayAbbreviation : null;
+  if (!team || !abbreviation || team.abbreviation !== abbreviation || posted == null || posted > now || start == null) return null;
+  const expires = Math.min(start, instant(game.observedAt)! + LIVE_STATE_MAX_AGE_MS + 1, posted + LIVE_STATE_MAX_AGE_MS + 1);
+  if (now >= expires) return null;
+  const otherReports = [...team.gameTimeDecisionReports ?? [], ...team.lineupEntryReports ?? [], ...team.scratchReports ?? []];
+  const reports = availability.reports.filter(n => n.gameId === game.id && n.date === game.date && n.teamId === teamId
+    && n.club === abbreviation && n.endRule === "game" && Date.parse(n.publishedAt) <= posted
+    && !otherReports.some(other => other.playerId === n.playerId && other.originalUrl !== n.url
+      && !(Date.parse(other.postedAt) < Date.parse(n.publishedAt))));
+  return reports.length ? { reports, expires } : null;
+}
+
+export default function ProjectedLineups({ teamId, gameId, onGameChange, availability }: Props) {
   const [data, setData] = useState<ProjectionResponse | GameLinesResponse | null>(null);
   const [selectedGameId, setSelectedGameId] = useState<number | undefined>(gameId);
   const [failed, setFailed] = useState(false);
   const [loadedAt, setLoadedAt] = useState<string | null>(null);
+  const [lastSuccess, setLastSuccess] = useState<{ teamId?: number; gameId?: number } | null>(null);
+  const [clock, setClock] = useState(0);
+  const current = !failed && data && "mode" in data && lastSuccess?.teamId === teamId
+    && lastSuccess?.gameId === selectedGameId && (gameId == null || gameId === selectedGameId);
+  const visible = visibleReports(current ? data : null, availability, teamId, selectedGameId, Math.max(clock, Date.now()));
+  const expires = visible?.expires;
+  useEffect(() => {
+    if (expires == null) return;
+    const timer = setTimeout(() => setClock(expires), Math.max(0, expires - Date.now()));
+    return () => clearTimeout(timer);
+  }, [expires]);
   useEffect(() => setSelectedGameId(gameId), [gameId, teamId]);
   useEffect(() => {
     const controller = new AbortController();
@@ -128,6 +170,7 @@ export default function ProjectedLineups({ teamId, gameId, onGameChange }: { tea
         const result = await response.json();
         if (!controller.signal.aborted) {
           setData((previous) => result.mode === "snapshots" ? mergeFrozenEntries(previous && "mode" in previous ? previous : null, result) : result);
+          setLastSuccess({ teamId, gameId: selectedGameId });
           setFailed(false); setLoadedAt(new Date().toISOString());
         }
       } catch { if (!controller.signal.aborted) setFailed(true); }
@@ -143,5 +186,5 @@ export default function ProjectedLineups({ teamId, gameId, onGameChange }: { tea
   if (!data.enabled || ("mode" in data && data.status === "disabled")) return null;
   const selectGame = (id: number) => { setSelectedGameId(id); onGameChange?.(id); };
   return <>{failed && <p role="status" className={styles.stateWarn}>Couldn&apos;t refresh. Showing lineups as of {loadedAt ? <time dateTime={loadedAt}>{formatTime(loadedAt)}</time> : "the last update"}.</p>}
-    {"mode" in data ? <GameLineSnapshots data={data} onGameChange={selectGame} /> : <ProjectedLineupsContent data={data} onGameChange={selectGame} />}</>;
+    {"mode" in data ? <GameLineSnapshots data={data} onGameChange={selectGame} availability={visible?.reports} history={availability?.reports} /> : <ProjectedLineupsContent data={data} onGameChange={selectGame} />}</>;
 }
