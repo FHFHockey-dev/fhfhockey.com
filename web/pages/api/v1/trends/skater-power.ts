@@ -7,6 +7,13 @@ import { getTeamAbbreviationById } from "lib/teamsInfo";
 import { trendsCacheControl } from "lib/trends/sharedCache";
 import { computeMidRankPercentiles } from "lib/trends/utils";
 import {
+  createRatioRollingAccumulator,
+  getRatioRollingComponentSnapshot,
+  getRatioRollingSnapshot,
+  updateRatioRollingAccumulator,
+} from "lib/supabase/Upserts/rollingMetricAggregation";
+import { resolvePer60Components } from "lib/supabase/Upserts/rollingPlayerMetricMath";
+import {
   DEFAULT_SKATER_LIMIT,
   DEFAULT_SKATER_WINDOW,
   MAX_SKATER_LIMIT,
@@ -50,6 +57,8 @@ type PlayerTrendPoint = {
   rollingAvg5: number | null;
   rollingAvg10: number | null;
   gp: number;
+  /** Set for rates weighted by ice time; replaces the averages above. */
+  weighted?: { value: number | null; windowGames: number; knownGames: number };
 };
 
 type SampleConfidence = "low" | "qualified";
@@ -303,6 +312,92 @@ function computeTrailingAverage(
   return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
+function windowValue(
+  list: PlayerTrendPoint[],
+  index: number,
+  windowSize: SkaterWindowSize,
+): number | null {
+  const point = list[index];
+  if (point.weighted) return point.weighted.value;
+  switch (windowSize) {
+    case 3:
+      return point.rollingAvg3 ?? computeTrailingAverage(list, index, 3);
+    case 5:
+      return point.rollingAvg5 ?? computeTrailingAverage(list, index, 5);
+    case 10:
+      return point.rollingAvg10 ?? computeTrailingAverage(list, index, 10);
+    case 20:
+      return computeTrailingAverage(list, index, 20);
+    case 1:
+    default:
+      return point.rawValue;
+  }
+}
+
+/**
+ * All shots (or ixG) over all ice time, by the player page's own rules: a game
+ * whose rate or ice time is unknown keeps its place in the window and adds
+ * nothing.
+ */
+function buildWeightedPoints(
+  rows: PlayerTrendRow[],
+  iceTimeRows: PlayerTrendRow[],
+  windowSize: Exclude<SkaterWindowSize, 1>,
+): Map<number, PlayerTrendPoint[]> {
+  const games = new Map<
+    number,
+    Map<string, { rate?: number | null; seconds?: number | null }>
+  >();
+  const gameOf = (row: PlayerTrendRow) => {
+    const byDate = games.get(row.player_id) ?? new Map();
+    games.set(row.player_id, byDate);
+    const game = byDate.get(row.game_date) ?? {};
+    byDate.set(row.game_date, game);
+    return game;
+  };
+  rows.forEach((row) => (gameOf(row).rate = row.raw_value));
+  iceTimeRows.forEach((row) => (gameOf(row).seconds = row.raw_value));
+
+  const byPlayer = new Map<number, PlayerTrendPoint[]>();
+  games.forEach((byDate, playerId) => {
+    const window = createRatioRollingAccumulator([windowSize]);
+    const points = Array.from(byDate)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([gameDate, game], index): PlayerTrendPoint => {
+        updateRatioRollingAccumulator(
+          window,
+          resolvePer60Components({
+            rawValue: null,
+            toiSeconds: game.seconds,
+            per60Rate: game.rate,
+          }),
+          { windows: [windowSize], windowFamily: "weighted_rate_performance" },
+        );
+        const counts = getRatioRollingComponentSnapshot(window, [windowSize]);
+        const windowGames = counts.windows[windowSize].count;
+        return {
+          gameDate,
+          rawValue: Number(game.rate),
+          rollingAvg3: null,
+          rollingAvg5: null,
+          rollingAvg10: null,
+          gp: index + 1,
+          weighted: {
+            value:
+              windowGames > 0
+                ? getRatioRollingSnapshot(window, { scale: 3600 }, [windowSize])
+                    .windows[windowSize]
+                : null,
+            windowGames,
+            knownGames: counts.all.count,
+          },
+        };
+      });
+    byPlayer.set(playerId, points);
+  });
+  return byPlayer;
+}
+
 function computePercentiles(
   entries: Array<{ playerId: number; value: number }>,
   higherIsBetter: boolean
@@ -339,10 +434,15 @@ function buildCategoryResult(
   windowSize: SkaterWindowSize,
   limit: number,
   seriesGames: number,
+  iceTimeRows: PlayerTrendRow[],
 ): CategoryResult {
-  const byPlayer = new Map<number, PlayerTrendPoint[]>();
+  // One game needs no weight.
+  const weighted = category.weightByIceTime === true && windowSize !== 1;
+  const byPlayer = weighted
+    ? buildWeightedPoints(rows, iceTimeRows, windowSize)
+    : new Map<number, PlayerTrendPoint[]>();
 
-  rows.forEach((row) => {
+  (weighted ? [] : rows).forEach((row) => {
     if (row.raw_value === null || row.raw_value === undefined) {
       return;
     }
@@ -393,27 +493,7 @@ function buildCategoryResult(
       const point = list[gp - 1];
       if (!point) return;
 
-      let value: number | null;
-      switch (windowSize) {
-        case 3:
-          value = point.rollingAvg3 ?? computeTrailingAverage(list, gp - 1, 3);
-          break;
-        case 5:
-          value = point.rollingAvg5 ?? computeTrailingAverage(list, gp - 1, 5);
-          break;
-        case 10:
-          value =
-            point.rollingAvg10 ?? computeTrailingAverage(list, gp - 1, 10);
-          break;
-        case 20:
-          value = computeTrailingAverage(list, gp - 1, 20);
-          break;
-        case 1:
-        default:
-          value = point.rawValue;
-          break;
-      }
-
+      const value = windowValue(list, gp - 1, windowSize);
       if (value === null || !Number.isFinite(value)) return;
       entries.push({ playerId, value });
     });
@@ -424,7 +504,10 @@ function buildCategoryResult(
       if (!series[key]) {
         series[key] = [];
       }
-      const stabilized = stabilizePercentileForSample(rawPercentile, gp);
+      const stabilized = stabilizePercentileForSample(
+        rawPercentile,
+        byPlayer.get(playerId)?.[gp - 1]?.weighted?.knownGames ?? gp,
+      );
       series[key].push({
         gp,
         percentile: stabilized.percentile,
@@ -434,51 +517,21 @@ function buildCategoryResult(
     });
   }
 
-  const rankings: RankingEntry[] = Object.entries(series).map(
-    ([playerId, points]) => {
+  const rankings: RankingEntry[] = Object.entries(series)
+    // Every game of the newest window is unknown: there is no number to rank.
+    .filter(
+      ([playerId]) =>
+        byPlayer.get(Number(playerId))?.at(-1)?.weighted?.value !== null,
+    )
+    .map(([playerId, points]) => {
       const numericId = Number(playerId);
       const latest = points[points.length - 1];
       const previous =
         points.length > 1 ? points[points.length - 2] : undefined;
       const sourceList = byPlayer.get(numericId);
-      const latestValue =
-        sourceList && sourceList.length > 0
-          ? (() => {
-              const latestPoint = sourceList[sourceList.length - 1];
-              if (!latestPoint) return null;
-
-              switch (windowSize) {
-                case 3:
-                  return (
-                    latestPoint.rollingAvg3 ??
-                    computeTrailingAverage(sourceList, sourceList.length - 1, 3)
-                  );
-                case 5:
-                  return (
-                    latestPoint.rollingAvg5 ??
-                    computeTrailingAverage(sourceList, sourceList.length - 1, 5)
-                  );
-                case 10:
-                  return (
-                    latestPoint.rollingAvg10 ??
-                    computeTrailingAverage(
-                      sourceList,
-                      sourceList.length - 1,
-                      10,
-                    )
-                  );
-                case 20:
-                  return computeTrailingAverage(
-                    sourceList,
-                    sourceList.length - 1,
-                    20,
-                  );
-                case 1:
-                default:
-                  return latestPoint.rawValue;
-              }
-            })()
-          : null;
+      const latestValue = sourceList?.length
+        ? windowValue(sourceList, sourceList.length - 1, windowSize)
+        : null;
       return {
         playerId: numericId,
         percentile: latest?.percentile ?? 0,
@@ -490,10 +543,11 @@ function buildCategoryResult(
         previousRank: null,
         delta: 0,
         latestValue,
-        windowGames: Math.min(sourceList?.length ?? 0, windowSize),
+        windowGames:
+          sourceList?.at(-1)?.weighted?.windowGames ??
+          Math.min(sourceList?.length ?? 0, windowSize),
       };
-    },
-  );
+    });
 
   // Tied percentiles rank by player id so the order never depends on input
   // order (rule 20).
@@ -562,8 +616,9 @@ async function fetchMetricRows(
   positions: string[] | undefined,
 ): Promise<PlayerTrendRow[]> {
   const rows: PlayerTrendRow[] = [];
-  const rollingColumn =
-    windowSize === 3
+  const rollingColumn = category.weightByIceTime
+    ? ""
+    : windowSize === 3
       ? ", rolling_avg_3"
       : windowSize === 5
         ? ", rolling_avg_5"
@@ -733,6 +788,9 @@ export default async function handler(
           ? seriesGames
           : Math.min(seriesGames, seasonGameCount);
 
+      const iceTimeRows =
+        categoryRows.find(({ category }) => category.id === "timeOnIce")
+          ?.rows ?? [];
       for (const { category, rows } of categoryRows) {
         for (const row of rows) {
           if (
@@ -749,6 +807,7 @@ export default async function handler(
           windowSize,
           limit,
           boundedSeriesGames,
+          iceTimeRows,
         );
         categories[category.id] = {
           series: result.series,

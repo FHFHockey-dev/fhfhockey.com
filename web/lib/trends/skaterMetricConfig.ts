@@ -10,6 +10,8 @@ export interface SkaterTrendCategoryDefinition {
   description: string;
   metricKey: string;
   higherIsBetter: boolean;
+  /** Over several games: each game's rate weighted by its ice time. */
+  weightByIceTime?: boolean;
 }
 
 export const SKATER_TREND_CATEGORIES: SkaterTrendCategoryDefinition[] = [
@@ -18,14 +20,16 @@ export const SKATER_TREND_CATEGORIES: SkaterTrendCategoryDefinition[] = [
     label: "Shots per 60",
     description: "Individual shot volume rate at all strengths.",
     metricKey: "shots_per_60",
-    higherIsBetter: true
+    higherIsBetter: true,
+    weightByIceTime: true
   },
   {
     id: "ixgPer60",
     label: "ixG per 60",
     description: "Individual expected goal generation rate.",
     metricKey: "ixg_per_60",
-    higherIsBetter: true
+    higherIsBetter: true,
+    weightByIceTime: true
   },
   {
     id: "timeOnIce",

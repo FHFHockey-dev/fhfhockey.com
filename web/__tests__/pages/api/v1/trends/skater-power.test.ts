@@ -521,7 +521,11 @@ describe("/api/v1/trends/skater-power", () => {
     expect(res.statusCode).toBe(200);
     expect(selectCalls).toHaveLength(SKATER_TREND_CATEGORIES.length);
     expect(new Set(selectCalls)).toEqual(
-      new Set(["player_id, game_date, raw_value, rolling_avg_5"]),
+      new Set([
+        // Shots and ixG per 60 are weighted by ice time instead.
+        "player_id, game_date, raw_value",
+        "player_id, game_date, raw_value, rolling_avg_5",
+      ]),
     );
   });
 
@@ -554,7 +558,7 @@ describe("/api/v1/trends/skater-power", () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.body.windowSize).toBe(20);
-    expect(res.body.categories.shotsPer60.rankings[0].latestValue).toBeCloseTo(
+    expect(res.body.categories.timeOnIce.rankings[0].latestValue).toBeCloseTo(
       11.5,
       5,
     );
@@ -758,7 +762,7 @@ describe("/api/v1/trends/skater-power", () => {
       const res = createMockRes();
       await handler({ method: "GET", query: { date: "2026-05-08", position: "forward", window } } as any, res);
       return Object.fromEntries(
-        res.body.categories.shotsPer60.rankings.map((row: any) => [row.playerId, [row.windowGames, row.latestValue]]),
+        res.body.categories.timeOnIce.rankings.map((row: any) => [row.playerId, [row.windowGames, row.latestValue]]),
       );
     };
     // The averages themselves stay as they were.
