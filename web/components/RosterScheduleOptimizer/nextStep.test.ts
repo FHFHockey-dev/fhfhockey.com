@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { nextStep, type StepKind, type Waiting } from "./nextStep";
 
-const all: StepKind[] = ["storage", "week_over", "two_plans", "tonight", "access", "out_of_date", "question", "chosen_move", "suggested_move"];
+const all: StepKind[] = ["storage", "week_over", "two_plans", "out_of_date", "tonight", "access", "question", "chosen_move", "suggested_move"];
 const step = (kind: StepKind, id: string = kind): Waiting<string> => ({ id, kind, content: `text of ${id}` });
 const ids = (rows: Array<{ id: string }>) => rows.map(row => row.id);
 
@@ -27,7 +27,7 @@ describe("the one line on top", () => {
     expect(nextStep([step("suggested_move"), step("chosen_move")], []).line?.id).toBe("chosen_move");
   });
   it("counts what waits and what is good to know, questions first", () => {
-    const { rest, notes, more } = nextStep([step("question", "a"), step("out_of_date"), step("question", "b"), step("access")], [{ id: "n", content: "x" }]); expect(ids(rest)).toEqual(["out_of_date", "a", "b"]); expect(ids(notes)).toEqual(["n"]); expect(more).toBe(4);
+    const { rest, notes, more } = nextStep([step("question", "a"), step("out_of_date"), step("question", "b"), step("access")], [{ id: "n", content: "x" }]); expect(ids(rest)).toEqual(["access", "a", "b"]); expect(ids(notes)).toEqual(["n"]); expect(more).toBe(4);
   });
   it("has nothing to say when nothing waits", () => { expect(nextStep([], [])).toEqual({ always: [], line: null, rest: [], notes: [], more: 0 }); });
 });

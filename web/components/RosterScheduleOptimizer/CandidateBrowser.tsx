@@ -248,6 +248,8 @@ export default function CandidateBrowser({ toolbarSlot = null, filtersInSight = 
   // On phones Filters is a dropdown over the list: picking a team or position closes it (TJ 2026-11-23).
   const filtersRef = useRef<HTMLDetailsElement>(null);
   const closePhoneFilters = () => { if (filtersRef.current && window.matchMedia?.("(max-width: 640px)").matches) filtersRef.current.open = false; };
+  // So does opening a player: his details would lie under it.
+  useEffect(() => { if (selectedId) closePhoneFilters(); }, [selectedId]);
   // Filters narrowing the list right now, for the phone badge.
   const activeFilters = [query.trim(), team, position].filter(Boolean).length;
   const hasEvaluatedFit = filtered.some(item => item.activeGames !== null || item.activePoints !== null);
@@ -336,8 +338,8 @@ export default function CandidateBrowser({ toolbarSlot = null, filtersInSight = 
   };
   // Find & filter fields: in the Filters tab when it exists (TJ 2026-12-19), else under the toolbar disclosure.
   const viewSwitch = <div className={styles.candidateViews} role="group" aria-label="Candidate views">
-          <button aria-pressed={view === "team"} onClick={() => setView("team")}>By Team</button>
-          <button aria-pressed={view === "all"} onClick={() => setView("all")}>All players</button>
+          <button aria-pressed={view === "team"} onClick={() => { setView("team"); closePhoneFilters(); }}>By Team</button>
+          <button aria-pressed={view === "all"} onClick={() => { setView("all"); closePhoneFilters(); }}>All players</button>
         </div>;
   const filterFields = (inline: boolean) => <div className={styles.candidateFilters}>
         <label className={styles.field}>Find candidate<input id="rso-candidate-search" type="search" value={query} onChange={event => { setQuery(event.target.value); resetExpansion(); }} /></label>

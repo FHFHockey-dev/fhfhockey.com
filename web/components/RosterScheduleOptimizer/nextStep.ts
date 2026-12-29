@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
 
-/** What the page may need from the manager, highest first. A plan out of date comes before the questions: everything on the page is old
+/** What the page may need from the manager, highest first. A plan out of date comes before every question, tonight's too: everything on the page is old
  * until one press renews it, and that press must be in sight (TJ #309, #343). Only the first stands in the line on top; the rest waits behind a count. */
-const ORDER = ["storage", "week_over", "two_plans", "tonight", "access", "out_of_date", "question", "chosen_move", "suggested_move"] as const;
+const ORDER = ["storage", "week_over", "two_plans", "out_of_date", "tonight", "access", "question", "chosen_move", "suggested_move"] as const;
 export type StepKind = typeof ORDER[number];
-export type Waiting<Content = ReactNode> = { id: string; kind: StepKind; /** The sentence with its field or button, worded where it belongs. */ content: Content };
+export type Waiting<Content = ReactNode> = { id: string; kind: StepKind; /** The sentence with its field or button, worded where it belongs. */ content: Content;
+  /** Something is wrong: screen readers hear it at once. */ alert?: boolean };
 export type Note<Content = ReactNode> = { id: string; content: Content };
 export type NextStep<Content = ReactNode> = {
   /** Whole and in sight whatever else waits: a plan that can't be stored, and two versions of a plan on a week that is over. */ always: Waiting<Content>[];

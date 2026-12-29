@@ -400,7 +400,9 @@ describe("RSO Best Fit player details", () => {
     await waitFor(() => expect(trial.textContent).toContain("What changes: +12.0 pts, +1 start, compared with making no moves.")); expect(within(trial).getByRole("status").textContent).toBe("Useful pickup in from Fri, Oct 23, nobody out. The other days are worked out again. Your plan hasn't changed.");
     expect(within(screen.getByRole("region", { name: "Week" })).getByRole("button", { name: /^Useful pickup, C, 2026-10-23/ })).toBeTruthy();
     // P5: the totals on top stay those of the plan, and say so. P6: nothing is stored and nobody is asked.
-    expect(summary.textContent).toBe(`Without this move${totals.replace(lvrp, "")}`); // the box and My Roster name the next drop expect(tryIt.getAttribute("aria-pressed")).toBe("true");
+    expect(summary.textContent).toBe(`Without this move${totals.replace(lvrp, "")}`); // the box and My Roster name the next drop
+    expect(screen.queryByLabelText("Lineup comparison")).toBeNull(); // the week's own totals are those without the move
+    expect(tryIt.getAttribute("aria-pressed")).toBe("true");
     await new Promise(resolve => setTimeout(resolve, 100)); expect(JSON.stringify(savedIntent())).toBe(before); expect(stored()).toBe(kept);
     expect([tab(), document.activeElement === trial]).toEqual(["Week", true]);
     fireEvent.click(within(trial).getByRole("button", { name: "Go back" })); expect(screen.queryByRole("region", { name: "Preview" })).toBeNull(); expect(tab()).toBe("Candidates"); expect(JSON.stringify(savedIntent())).toBe(before); expect(stored()).toBe(kept); expect(fetcher.mock.calls.length).toBe(calls); expect(summary.textContent).toBe(totals);
