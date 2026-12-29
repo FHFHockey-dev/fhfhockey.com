@@ -1941,3 +1941,7 @@ details.alternative .candidateRow button { width: auto; }
   .workspace .compactSchedule .scheduleControlDisclosure > summary:not(.rosterRow *) { min-height: 24px; padding-block: 2px; } .compactSchedule .scheduleLegend { min-height: 24px; row-gap: 0; }
   // The sentence about chosen moves stands above; these lines give it its height.
   .workspace .compactSchedule .scheduleLegend button[aria-expanded] { height: 24px; min-height: 24px; } .compactSchedule .daySummary { margin-block: 0; padding-block: 0; } }
+// Streaming at 14 and 15 px: the cells give up air, so the date and the opponent stay whole as they were at 12 px.
+.streamingGrid .planFromTable :is(th, td) { padding-inline: 3px; }
+.streamingGrid .planFromTable td small { letter-spacing: -.02em; }
+@media (max-width: 640px) { .streamingGrid .planFromTable:not(.planFromOnly) { min-width: 800px; } }
