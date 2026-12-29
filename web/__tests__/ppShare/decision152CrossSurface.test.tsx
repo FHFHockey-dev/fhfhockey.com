@@ -111,7 +111,7 @@ function surfaces(gameId: number, teamId: number) {
     teams: [{ id: f.homeTeamId, name: teamName(f.homeTeamId) }, { id: f.awayTeamId, name: teamName(f.awayTeamId) }] },
   { plays: nhlPlays(f) }], "pp-toi");
   // Shift chart model.
-  const game = normalizeGame(box(f), { data: nhlShifts(f) }, { plays: nhlPlays(f) });
+  const game = normalizeGame(box(f), { data: nhlShifts(f) }, { id: f.gameId, plays: nhlPlays(f) });
   const shiftChart = matrixData(game, "pp-toi", true);
   const gate = { status: "on" as const, clocks: new Map(clocks.map((c) => [ppClockKey(c.gameId, c.teamId), c])) };
   return { f, set, clocks, stored, toi, linemate, game, shiftChart, gate,
