@@ -26,6 +26,7 @@ type HeaderProps = {
   start: string;
   end: string;
   extended: boolean;
+  sortKey?: SortKey;
   setSortKeys: Dispatch<
     SetStateAction<
       {
@@ -80,6 +81,7 @@ function Header({
   start,
   end,
   extended,
+  sortKey,
   setSortKeys,
   excludedDays,
   setExcludedDays,
@@ -89,7 +91,8 @@ function Header({
   hidePreseason,
   setHidePreseason,
 }: HeaderProps) {
-  const [currentSortKey, setCurrentSortKey] = useState<SortKey | null>(null);
+  const [localSortKey, setCurrentSortKey] = useState<SortKey | null>(null);
+  const currentSortKey = sortKey ?? localSortKey;
   const isMobile = useIsMobile();
 
   const handleSortToggle = (

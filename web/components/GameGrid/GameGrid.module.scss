@@ -5296,3 +5296,36 @@
   tbody td:first-child { min-width: var(--goalie-team-width) !important; width: var(--goalie-team-width) !important; }
   tbody td.cellInnerBorder { height: 49px !important; padding: 1px !important; }
 }
+
+@media (max-width: 480px) {
+  .mobileCompactTable:not(.goalieSchedule) {
+    .gridColFirst, .scoreCol { width: 46px; }
+    .gridColMiddle { width: auto; }
+    .gridColEnd { width: 30px; }
+
+    td.weekScoreCell, td.firstColumnContent {
+      padding-inline: 0 !important;
+    }
+
+    td.firstColumnContent {
+      display: table-cell !important;
+      vertical-align: middle;
+
+      .teamSurfaceLink {
+        justify-content: center;
+      }
+    }
+
+    &[data-extended] td.firstColumnContent .teamSurfaceLink {
+      padding-top: 4px;
+    }
+
+    .scoreDetailRow td:first-child {
+      position: static;
+      width: auto;
+      height: auto !important;
+      max-height: none;
+      padding: 0 !important;
+    }
+  }
+}

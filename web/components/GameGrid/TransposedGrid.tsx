@@ -10,6 +10,8 @@ import VerticalMatchupCell from "./VerticalMatchupCell";
 import GoalieMatchupCell from "./GoalieMatchupCell";
 import { useGoaliePresentation } from "./contexts/GameGridContext";
 import Toggle from "./Toggle";
+import { ScoreButton } from "./WeekScore";
+import { compareWeekScores, rankWeekScores, type GridScore } from "./utils/scheduleSummary";
 import { getDayStr } from "./utils/date-func";
 import { LoadingCell, LoadingRows } from "./LoadingCells";
 import { calcTotalGP, calcTotalOffNights } from "./TotalGamesPerDayRow";
@@ -22,6 +24,7 @@ type TransposedGridProps = {
     totalGamesPlayed: number;
     totalOffNights: number;
     weekScore: number;
+    gridScore?: GridScore;
     // Each day key holds game data or undefined.
     [day: string]: any;
   }>;
@@ -58,10 +61,15 @@ export default function TransposedGrid({
     "alphabetical" | "totalGamesPlayed" | "totalOffNights" | "weekScore"
   >("alphabetical");
 
+  const [scoreAscending, setScoreAscending] = useState(false);
   const [hoveredColumn, setHoveredColumn] = useState<number | null>(null);
 
   // Sort teams based on the selected sort key.
   const sortedTeamColumns = React.useMemo(() => {
+    if (teamSortKey === "weekScore") {
+      return [...sortedTeams].sort((a, b) => compareWeekScores(a.weekScore, b.weekScore, scoreAscending)
+        || (teamsMap[a.teamId]?.name ?? "").localeCompare(teamsMap[b.teamId]?.name ?? "") || a.teamId - b.teamId);
+    }
     if (teamSortKey === "alphabetical") {
       return [...sortedTeams].sort((a, b) => {
         const nameA = teamsMap[a.teamId]?.name || "";
@@ -71,7 +79,7 @@ export default function TransposedGrid({
     } else {
       return [...sortedTeams].sort((a, b) => b[teamSortKey] - a[teamSortKey]);
     }
-  }, [sortedTeams, teamSortKey, teamsMap]);
+  }, [sortedTeams, teamSortKey, teamsMap, scoreAscending]);
 
   const sortedDays = daysToRender;
 
@@ -83,18 +91,7 @@ export default function TransposedGrid({
     });
   };
 
-  // Compute weekScore ranking using the unsorted full list so that ranking is always by weekScore.
-  const scoreRankings = React.useMemo(() => {
-    const validTeams = sortedTeams.filter((team) => team.weekScore !== -100);
-    const sortedByScore = [...validTeams].sort(
-      (a, b) => b.weekScore - a.weekScore,
-    );
-    const ranking: Record<number, number> = {};
-    sortedByScore.forEach((team, index) => {
-      ranking[team.teamId] = index + 1;
-    });
-    return ranking;
-  }, [sortedTeams]);
+  const scoreRankings = React.useMemo(() => rankWeekScores(sortedTeams), [sortedTeams]);
 
   function getDailyTotalCellClass(numGames: number): string {
     return numGames <= 8 ? styles.greenBorder : styles.redBorder;
@@ -138,14 +135,14 @@ export default function TransposedGrid({
   // For game-day cells, apply alternating backgrounds and, if ranked in top/bottom 10, use tinted versions.
   const getTeamCellClass = (teamId: number, index: number) => {
     let baseClass = "";
-    const rank = scoreRankings[teamId];
+    const rank = scoreRankings.get(teamId);
     if (rank !== undefined) {
       if (rank <= 10) {
         baseClass =
           index % 2 === 0
             ? styles.altColumnGreenEven
             : styles.altColumnGreenOdd;
-      } else if (rank >= sortedTeamColumns.length - 10 + 1) {
+      } else if (rank > scoreRankings.size - 10) {
         baseClass =
           index % 2 === 0 ? styles.altColumnRedEven : styles.altColumnRedOdd;
       } else {
@@ -327,10 +324,13 @@ export default function TransposedGrid({
           <tr className="totalsRow">
             <th
               className={styles.dayHeader} // sticky for Score
-              onClick={() => setTeamSortKey("weekScore")}
-              style={{ cursor: "pointer" }}
+              aria-sort={teamSortKey === "weekScore" ? scoreAscending ? "ascending" : "descending" : undefined}
             >
-              <div className={styles.cellContent}>Score</div>
+              <button type="button" className={styles.cellContent}
+                aria-label={`Sort by week score ${teamSortKey === "weekScore" && !scoreAscending ? "ascending" : "descending"}`}
+                onClick={() => { setScoreAscending(teamSortKey === "weekScore" && !scoreAscending); setTeamSortKey("weekScore"); }}>
+                Score
+              </button>
             </th>
             <td className={getDailyTotalCellClass(0)}>
               <div className={styles.cellContent}>-</div>
@@ -340,12 +340,14 @@ export default function TransposedGrid({
                 key={team.teamId}
                 className={
                   team.weekScore !== -100
-                    ? styles[`rank-color-${scoreRankings[team.teamId]}`]
+                    ? styles[`rank-color-${scoreRankings.get(team.teamId)}`]
                     : ""
                 }
               >
                 <div className={styles.cellContent}>
-                  {team.weekScore === -100 ? "-" : team.weekScore.toFixed(1)}
+                  {team.gridScore ? <ScoreButton score={team.gridScore}
+                    team={teamsMap[team.teamId]?.name ?? String(team.teamId)} rank={scoreRankings.get(team.teamId)} />
+                    : team.weekScore === -100 ? "-" : team.weekScore.toFixed(1)}
                 </div>
               </td>
             ))}

@@ -29,6 +29,8 @@ import { useTeamsMap } from "hooks/useTeams";
 import { TeamNumeric, toRankMaps } from "./utils/metricRanks";
 import { getOpponentViewDirections, OpponentRole } from "./utils/opponentCategoryEffects";
 import { toFourWeekMetricBands } from "./utils/fourWeekMetricBands";
+import { ScoreButton } from "./WeekScore";
+import { compareWeekScores, rankWeekScores, type GridScore } from "./utils/scheduleSummary";
 import type { FourWeekCalendar } from "./utils/useFourWeekSchedule";
 import {
   OpponentMetricAverages,
@@ -41,6 +43,7 @@ type TeamScheduleRow = WeekData & {
   totalGamesPlayed: number;
   totalOffNights: number;
   weekScore: number;
+  gridScore?: GridScore;
 };
 
 type FourWeekSummary = {
@@ -424,23 +427,17 @@ export default function DesktopMasterTable({
           bValue = b.opponentMetrics[sortConfig.key];
       }
 
-      const result = compareValues(aValue, bValue, sortConfig.direction);
+      const result = sortConfig.key === "weekScore"
+        ? compareWeekScores(a.weekScore, b.weekScore, sortConfig.direction === "ascending")
+        : compareValues(aValue, bValue, sortConfig.direction);
       if (result !== 0) return result;
-      return a.teamName.localeCompare(b.teamName);
+      return a.teamName.localeCompare(b.teamName) || a.teamId - b.teamId;
     });
 
     return copy;
   }, [rows, sortConfig]);
 
-  const scoreRanking = useMemo(() => {
-    return [...rows]
-      .filter((row) => row.weekScore !== -100)
-      .sort((a, b) => b.weekScore - a.weekScore)
-      .reduce<Map<number, number>>((acc, row, index) => {
-        acc.set(row.teamId, index + 1);
-        return acc;
-      }, new Map<number, number>());
-  }, [rows]);
+  const scoreRanking = useMemo(() => rankWeekScores(rows), [rows]);
 
   const topTenTeams = useMemo(
     () =>
@@ -456,9 +453,7 @@ export default function DesktopMasterTable({
     () =>
       new Set(
         [...scoreRanking.entries()]
-          .sort((a, b) => a[1] - b[1])
-          .filter(([, rank]) => rank > 10)
-          .slice(-10)
+          .filter(([, rank]) => rank > 10 && rank > scoreRanking.size - 10)
           .map(([teamId]) => teamId),
       ),
     [scoreRanking],
@@ -1330,7 +1325,8 @@ export default function DesktopMasterTable({
                     // Same 1-32 green -> red rank ramp as the phone's Score column.
                     data-rank={scoreRanking.get(row.teamId)}
                   >
-                    {row.weekScore === -100 ? "-" : row.weekScore.toFixed(1)}
+                    {row.gridScore ? <ScoreButton score={row.gridScore} team={row.teamName || row.teamAbbreviation}
+                      rank={scoreRanking.get(row.teamId)} /> : row.weekScore === -100 ? "-" : row.weekScore.toFixed(1)}
                   </td>
                   {!isFourWeekCollapsed && (
                     <>

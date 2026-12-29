@@ -3,6 +3,8 @@
 import Image from "next/image";
 import Link from "next/link";
 import { formatWinOdds, calculateBlendedWinOdds, GAME_GRID_WIN_ODDS } from "./utils/calcWinOdds";
+import { ScoreButton, ScoreBreakdown } from "./WeekScore";
+import type { GridScore } from "./utils/scheduleSummary";
 import { formatWeekScore } from "./utils/calcWeekScore";
 import { useTeam } from "./contexts/GameGridContext";
 import {
@@ -57,7 +59,10 @@ type TeamRowProps = {
   hidePreseason?: boolean;
   rowHighlightClass?: string;
   games: number[];
-  rank: number;
+  rank?: number;
+  gridScore?: GridScore;
+  scoreOpen?: boolean;
+  toggleScore?: () => void;
   expanded?: boolean;
   onToggle?: () => void;
   details?: ReactNode;
@@ -103,6 +108,9 @@ function TeamRow(props: TeamRowProps) {
     );
   }
 
+  const scoreId = `schedule-breakdown-${props.teamId}`;
+  const score = props.gridScore && <ScoreButton score={props.gridScore} team={team.name} rank={props.rank}
+    inline={props.toggleScore && { id: scoreId, open: !!props.scoreOpen, toggle: props.toggleScore }} />;
   const identity = (
     <>
           <span
@@ -171,6 +179,7 @@ function TeamRow(props: TeamRowProps) {
             {props.onToggle ? "HQ" : identity}
           </Link>
         </div>
+        {props.extended && score && <div className={styles[`rank-color-${props.rank}`]}>{score}</div>}
       </td>
       {/* Days */}
       {days.map((day, index) => {
@@ -251,7 +260,7 @@ function TeamRow(props: TeamRowProps) {
           </td>
           {/* Week Score - Apply rank color class */}
           {(() => {
-            const scoreText = props.weekScore === -100 ? "-" : formatWeekScore(props.weekScore);
+            const scoreText = props.gridScore?.display ?? (props.weekScore === -100 ? "-" : formatWeekScore(props.weekScore));
             return (
               <td
                 className={clsx(
@@ -261,13 +270,20 @@ function TeamRow(props: TeamRowProps) {
                 // 5+ characters (e.g. "-11.7") step down a size on phones to stay inside the 33px cell
                 data-long={scoreText.length >= 5 || undefined}
               >
-                {scoreText}
+                {score ?? scoreText}
               </td>
             );
           })()}
         </>
       )}
     </tr>
+    {props.scoreOpen && props.gridScore && props.rank && (
+      <tr id={scoreId} className={styles.scoreDetailRow}>
+        <td colSpan={days.length + (props.extended ? 1 : 4)}>
+          <ScoreBreakdown score={props.gridScore} team={team.name} rank={props.rank} />
+        </td>
+      </tr>
+    )}
     {props.expanded && props.details && (
       <tr className={detailStyles.detailRow}>
         <td className={detailStyles.detailCell} colSpan={days.length + (props.extended ? 1 : 4)}>

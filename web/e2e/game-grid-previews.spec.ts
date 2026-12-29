@@ -1466,3 +1466,108 @@ for (const width of [1440, 390]) {
       off: ['TUE'], teams: 24, games: ['FRI MON', 'FRI SUN MON'] });
   });
 }
+
+for (const width of [1440, 390]) test(`Week Score v5 in the selected schedule at ${width}px`, async ({ browser }, testInfo) => {
+  const page = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: width === 390 });
+  try {
+    await fixture(page);
+    await page.goto("/?complete-schedule=1");
+    await expect(page.getByText("Week Score v5 · Schedule guide", { exact: true }).first()).toBeVisible();
+    const scores = page.getByRole("button", { name: /Week Score v5.*rank/i });
+    const score = scores.first();
+    const details = page.getByTestId("week-score-breakdown");
+    await expect(score).toBeVisible();
+    await expect(details).toHaveCount(0);
+    await page.getByRole("heading", { name: /Game Grid/i }).first().evaluate(el =>
+      window.scrollBy(0, el.getBoundingClientRect().top - 18));
+    const shot = (state: string) => page.screenshot({ path: testInfo.outputPath(`week-score-${width}-${state}.png`) });
+    await expect(page.getByText("Week Score v5 · Schedule guide", { exact: true }).first()).toBeInViewport();
+    await shot("closed");
+    if (width === 390) {
+      const box = await score.boundingBox();
+      expect(box?.width).toBeGreaterThanOrEqual(44);
+      expect(box?.height).toBeGreaterThanOrEqual(44);
+      await score.tap();
+      await expect(score).toHaveAttribute("aria-expanded", "true");
+      await scores.nth(1).tap();
+      await expect(score).toHaveAttribute("aria-expanded", "false");
+      await expect(details).toHaveCount(1);
+      await scores.nth(1).tap();
+      await expect(details).toHaveCount(0);
+      await score.tap();
+    } else {
+      await score.hover();
+      await details.hover();
+      await expect(details).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(details).toHaveCount(0);
+      await score.focus();
+      await expect(score).toBeFocused();
+    }
+    await expect(details).toBeVisible();
+    for (const term of ["Games", "Off-nights", "Quiet slates", "Before rounding"]) await expect(details).toContainText(term);
+    await fits(details, width);
+    await shot("open");
+    await page.addScriptTag({ content: axe.source });
+    const report: AxeResults = await page.evaluate(() => (window as any).axe.run({
+      include: [["[data-testid='week-score-breakdown']"], ["button[aria-label*='Week Score v5']"]]
+    }));
+    expect(report.violations.map(v => [v.id, v.nodes[0].failureSummary])).toEqual([]);
+    await page.keyboard.press("Escape");
+    await expect(details).toHaveCount(0);
+    await expect(score).toBeFocused();
+    await expect(page.getByText(/schedule-v[45]-/)).toHaveCount(0);
+    await page.mouse.move(0, 0);
+    if (width === 390) await page.getByText("Week Score v5 · Schedule guide", { exact: true }).first().tap();
+    else await page.getByRole("button", { name: "Week Score i", exact: true }).click();
+    await expect(page.getByText(/Montréal.*7, 13, 14.*Boston.*2, 14, 15/)).toBeVisible();
+    await shot("method");
+    if (width === 390) await page.getByText("Week Score v5 · Schedule guide", { exact: true }).first().tap();
+    else await page.keyboard.press("Escape");
+    await (width === 390 ? page.getByRole("radio", { name: "10 days" }) :
+      page.getByRole("button", { name: "10-Day", exact: true })).click();
+    await expect(score).toBeVisible();
+    const sort = page.getByRole("button", { name: /Sort by (week )?score descending/i }).first();
+    await sort.click();
+    await expect(score).toHaveAccessibleName(/rank 1,/);
+    await page.getByRole("button", { name: /Sort by (week )?score ascending/i }).first().click();
+    await expect(score).not.toHaveAccessibleName(/rank 1,/);
+    await expect(score).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await shot("ten");
+    const intact = await score.evaluate(node => {
+      const button = node.getBoundingClientRect(), cell = node.closest("td")!.getBoundingClientRect();
+      return button.left >= cell.left - 1 && button.right <= cell.right + 1 && button.bottom <= cell.bottom + 1
+        && node.contains(document.elementFromPoint(button.left + button.width / 2, button.top + button.height / 2));
+    });
+    expect(intact).toBe(true);
+    if (width === 390) {
+      await score.tap();
+      await expect(details).toBeVisible();
+      await fits(details, width);
+      await page.getByRole("radio", { name: "7 days" }).click();
+      await expect(details).toHaveCount(0);
+      const weeklySort = page.getByRole("button", { name: "Sort by week score", exact: true });
+      await expect(weeklySort.locator("..")).toHaveAttribute("aria-sort", "ascending");
+      await weeklySort.tap();
+      await expect(score).toHaveAccessibleName(/rank 1,/);
+    } else {
+      await page.getByRole("button", { name: "Open grid controls" }).click();
+      await page.getByRole("button", { name: "Toggle orientation" }).click();
+      await page.getByRole("button", { name: "Sort by week score descending" }).click();
+      await expect(score).toHaveAccessibleName(/rank 1,/);
+      await page.getByRole("button", { name: "Sort by week score ascending" }).click();
+      await expect(score).not.toHaveAccessibleName(/rank 1,/);
+      await score.focus();
+      await expect(details).toBeVisible();
+      await fits(details, width);
+      await shot("transposed");
+      await page.keyboard.press("Escape");
+    }
+    await page.getByText("Partial schedule fixture", { exact: true }).click();
+    await expect(scores).toHaveCount(0);
+    await expect(page.getByText(/Totals and rankings are unavailable/)).toBeVisible();
+  } finally {
+    await page.close();
+  }
+});

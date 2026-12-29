@@ -24,8 +24,9 @@ import PlayerPickupTable from "components/PlayerPickupTable/PlayerPickupTable";
 import { getPastDays, gridToday, parseDateStr, parseGameGridDateRange, startAndEndOfWeek } from "./utils/date-func";
 import useGridDay from "./utils/useGridDay";
 import { getRegularGamesPerDay } from "./utils/helper";
-import { WEEK_SCORE_VERSION } from "./utils/calcWeekScore";
-import { getSelectedOpponentIds, getTeamScheduleSummary, getFourWeekAverages } from "./utils/scheduleSummary";
+import { ScoreMethod, SCORE_TITLE } from "./WeekScore";
+import scoreStyles from "./WeekScore.module.scss";
+import { getSelectedOpponentIds, getGridScheduleSummary, getFourWeekAverages, compareWeekScores, rankWeekScores } from "./utils/scheduleSummary";
 
 import useSchedule from "./utils/useSchedule";
 import useOpportunityClock from "./utils/useOpportunityClock";
@@ -63,11 +64,6 @@ import useTeamSummary from "hooks/useTeamSummary";
 import useYahooCurrentMatchupWeek from "hooks/useYahooCurrentMatchupWeek";
 
 import GameGridContext, { GoaliePresentationProvider } from "./contexts/GameGridContext";
-
-type SortKey = {
-  key: "teamName" | "totalOffNights" | "totalGamesPlayed" | "weekScore";
-  ascending: boolean;
-};
 
 type TeamRowProps = {
   teamId: number;
@@ -256,8 +252,6 @@ function GameGridInternal({
     parseGameGridDateRange(router.query.startDate, router.query.endDate) ?? startAndEndOfWeek()
   );
 
-  const [currentSortKey, setCurrentSortKey] = useState<SortKey | null>(null);
-
   const teams = useTeamsMap(); // Use the useTeamsMap hook
 
   // Existing useSchedule hook for current week
@@ -329,7 +323,7 @@ function GameGridInternal({
 
   const filteredColumns = useMemo(() => {
     if (!selectedScheduleReady) return [];
-    const copy: (WeekData & { teamId: number } & ReturnType<typeof getTeamScheduleSummary>)[] = [];
+    const copy: (WeekData & { teamId: number } & ReturnType<typeof getGridScheduleSummary>)[] = [];
     // Helper to track seen teams and handle duplicates (e.g. UTA)
     // We key by abbreviation to catch cases where different teamIds map to the same team (e.g. moved franchises)
     const seenTeams = new Map<string, (typeof copy)[0]>();
@@ -337,7 +331,7 @@ function GameGridInternal({
     currentSchedule.forEach((row) => {
       const newRow = {
         ...row,
-        ...getTeamScheduleSummary(row, regularNumGamesPerDay, excludedDays, scheduleDays,
+        ...getGridScheduleSummary(row, regularNumGamesPerDay, excludedDays, scheduleDays,
           scheduleDays.map((_, i) => selectedCalendar.coveredDates.includes(
             format(addDays(new Date(dates[0]), i), "yyyy-MM-dd"))))
       };
@@ -395,13 +389,8 @@ function GameGridInternal({
         date >= format(new Date(dates[0]), "yyyy-MM-dd") && date <= format(new Date(dates[1]), "yyyy-MM-dd")).length, expected: 7 }}
     >
     {summary && summary.weekScore !== -100 && <p className={styles.sourceStatus}>
-      Week Score {summary.weekScore.toFixed(1)} for this selection: games {summary.scoreDecomposition.games.toFixed(2)},
-      {" "}off nights {summary.scoreDecomposition.offNights.toFixed(2)}, {summary.scoreDecomposition.matchupStatus === "unavailable" ? "matchup withheld (model odds unavailable)" : `matchup ${summary.scoreDecomposition.matchup.toFixed(2)}`},
-      {" "}crowding {summary.scoreDecomposition.crowding.toFixed(2)}
-      {summary.crowding.status === "available" ? ` (${summary.crowding.knownGames}/${summary.crowding.expectedGames} games)` : " (neutral; slate evidence unavailable)"}.
-      {" "}Quiet-night bonus {summary.scoreDecomposition.quietNights.toFixed(2)}
-      {summary.quietNightBonus.status === "available" ? " (capped at +0.40)" : " (neutral; complete, coherent slate evidence required)"}.
-      {" "}{summary.scoreDecomposition.version}; a schedule heuristic for the selected dates.
+      Week Score v5 {summary.gridScore.display} · {summary.totalGamesPlayed} games · {summary.totalOffNights} off-nights.
+      Select the score for the schedule breakdown.
     </p>}
     </TeamDetails>;
   };
@@ -429,6 +418,11 @@ function GameGridInternal({
             continue;
           }
 
+          if (key === "weekScore") {
+            const order = compareWeekScores(a.weekScore, b.weekScore, ascending);
+            if (order) return order;
+            continue;
+          }
           const valA = a[key];
           const valB = b[key];
 
@@ -456,36 +450,11 @@ function GameGridInternal({
     return sorted;
   }, [filteredColumns, teams, sortKeys]);
 
-  // Modify this memoization
-  const sortedByScoreDesc = useMemo(() => {
-    return (
-      [...filteredColumns]
-        .sort((a, b) => b.weekScore - a.weekScore)
-        // Add rank after sorting by score
-        .map((team, index) => ({
-          ...team,
-          rank: index + 1 // Rank 1 is the best score
-        }))
-    );
-  }, [filteredColumns]);
-
-  const scoreRankMap = useMemo(() => {
-    const map = new Map<number, number>(); // Map teamId to rank
-    sortedByScoreDesc.forEach((team, index) => {
-      map.set(team.teamId, index + 1);
-    });
-    return map;
-  }, [sortedByScoreDesc]);
-
-  // Build sets of top 10 & bottom 10
-  const top10TeamIds = useMemo(() => {
-    return new Set(sortedByScoreDesc.slice(0, 10).map((t) => t.teamId));
-  }, [sortedByScoreDesc]);
-
-  const bottom10TeamIds = useMemo(() => {
-    // If fewer than 10 teams, slice won't break anything, but handle gracefully
-    return new Set(sortedByScoreDesc.slice(-10).map((t) => t.teamId));
-  }, [sortedByScoreDesc]);
+  const scoreRankMap = useMemo(() => rankWeekScores(filteredColumns), [filteredColumns]);
+  const [openScore, setOpenScore] = useState<number | null>(null);
+  useEffect(() => { setOpenScore(null); }, [mode, dates, excludedDays, sortKeys, orientation]);
+  const scoreHighlight = (rank?: number) => !rank ? "" : rank <= 10 ? styles.rowBest10
+    : rank > scoreRankMap.size - 10 ? styles.rowWorst10 : "";
 
   const handleOrientationToggle = () => {
     setOrientation(orientation === "horizontal" ? "vertical" : "horizontal");
@@ -504,23 +473,13 @@ function GameGridInternal({
   const goaliePresentation = useGoalieGameView(goalieGames, goalieContextKey,
     goalieView, selectedScheduleReady ? goalieReader : undefined);
 
-  const handleSortToggle = (
-    key: "totalOffNights" | "totalGamesPlayed" | "weekScore"
-  ) => {
-    setCurrentSortKey((prev) => {
-      if (prev && prev.key === key) {
-        // Toggle the ascending value
-        const newSortKey = { key, ascending: !prev.ascending };
-        setSortKeys([newSortKey]); // Replace sortKeys with the new sort key
-        return newSortKey;
-      } else {
-        // Set to descending by default on first click
-        const newSortKey = { key, ascending: false };
-        setSortKeys([newSortKey]); // Replace sortKeys with the new sort key
-        return newSortKey;
-      }
-    });
-  };
+  // Compact ten-day rows have no dedicated summary columns. Their scores live below the team logos.
+  const nextScoreAscending = sortKeys[0]?.key === "weekScore" && !sortKeys[0].ascending;
+  const compactSort = mode === "10-Day-Forecast" && <button type="button" className={scoreStyles.compactSort}
+    aria-label={`Sort by week score ${nextScoreAscending ? "ascending" : "descending"}`}
+    onClick={() => setSortKeys([{ key: "weekScore", ascending: nextScoreAscending }])}>
+    Sort by score {nextScoreAscending ? "↑" : "↓"}
+  </button>;
 
   // PREV, NEXT button click
   const navProgressRef = useRef<{ start: () => void }>(null);
@@ -624,7 +583,7 @@ function GameGridInternal({
       totals,
       avgOpponentPointPct: pointPcts.length
         ? pointPcts.reduce((a, b) => a + b, 0) / pointPcts.length : 0,
-      weekScore: row.weekScore
+      weekScore: row.pickupWeekScore
     };
   }), [filteredColumns, scheduleDays, excludedDays, teams, teamPointPctMap, selectedCalendar.coverage]);
 
@@ -936,23 +895,8 @@ function GameGridInternal({
             role="dialog"
             aria-label="How Week Score works"
           >
-            <p>
-              Week Score ranks each team&apos;s week for streaming. Games count
-              most: each game above or below the league average moves it by 6,
-              and each game on an off-night (8 or fewer NHL games) adds 4.
-            </p>
-            <p>
-              A centered crowding adjustment ranges from −0.25 to +0.25.
-              A separate quiet-night bonus adds 0.25 on a two-game night,
-              0.05 on a six-game night, and zero on nights with seven or more
-              games, capped at +0.40 for the selection. A one-game night also
-              adds 0.25. Missing or incoherent slate evidence makes this bonus
-              neutral. Matchup odds remain withheld.
-            </p>
-            <p>
-              Only days that are switched on count. Teams with no games show a
-              dash. It&apos;s a quick guide, not a fantasy projection.
-            </p>
+            <strong>{SCORE_TITLE}</strong>
+            <ScoreMethod />
           </div>, document.body
         )}
       </div>
@@ -1039,6 +983,11 @@ function GameGridInternal({
             {/* Note: Removed the wrapping gameGridSection div as it might be redundant here */}
             <div className={styles.scheduleGridContainer}>
               {loadingStatus}
+              <details className={scoreStyles.method}>
+                <summary><span>{SCORE_TITLE}</span> · How it’s counted</summary>
+                <ScoreMethod />
+              </details>
+              {compactSort}
               <div className={styles.tableScrollWrapper} tabIndex={goalieView ? 0 : undefined}
                 role={goalieView ? "region" : undefined} aria-label={goalieView ? "Goalie schedule, horizontally scrollable" : undefined}>
                 <table
@@ -1052,12 +1001,13 @@ function GameGridInternal({
                     <col className={styles.gridColFirst} />
                     <col span={scheduleDays.length} className={styles.gridColMiddle} />
                     {/* 10-day view has no GP / OFF / SCORE, so its days take the full width */}
-                    {mode !== "10-Day-Forecast" && <col span={3} className={styles.gridColEnd} />}
+                    {mode !== "10-Day-Forecast" && <><col span={2} className={styles.gridColEnd} /><col className={styles.scoreCol} /></>}
                   </colgroup>
                   <Header
                     start={dates[0]}
                     end={dates[1]}
                     extended={mode === "10-Day-Forecast"}
+                    sortKey={sortKeys[0]}
                     setSortKeys={setSortKeys}
                     excludedDays={excludedDays}
                     setExcludedDays={setExcludedDays}
@@ -1076,17 +1026,15 @@ function GameGridInternal({
                       weekData={teamDataWithAverages}
                     />
                     {sortedTeams.map(({ teamId, ...rest }) => {
-                      const highlightClass = top10TeamIds.has(teamId)
-                        ? styles.rowBest10
-                        : bottom10TeamIds.has(teamId)
-                          ? styles.rowWorst10
-                          : "";
-                      const rank = scoreRankMap.get(teamId) ?? 16;
+                      const rank = scoreRankMap.get(teamId);
+                      const highlightClass = scoreHighlight(rank);
                       return (
                         <TeamRow
                           key={teamId}
                           teamId={teamId}
                           rank={rank}
+                          scoreOpen={openScore === teamId}
+                          toggleScore={() => setOpenScore(current => current === teamId ? null : teamId)}
                           extended={mode === "10-Day-Forecast"}
                           excludedDays={excludedDays}
                           rowHighlightClass={highlightClass}
@@ -1205,7 +1153,7 @@ function GameGridInternal({
                   <ul>
                     <li><strong>GP</strong>: games your team plays this week.</li>
                     <li><strong>OFF</strong>: how many of those fall on off-nights (8 or fewer NHL games).</li>
-                    <li><strong>SCORE</strong>: overall week value, coloured green (best) to red (worst).</li>
+                    <li><strong>Score</strong> shows the schedule rank in colour. Tap a number for the Week Score v5 breakdown.</li>
                     <li>A green or red edge on a team logo marks a top-10 or bottom-10 week.</li>
                   </ul>
                 </section>
@@ -1445,6 +1393,8 @@ function GameGridInternal({
                 )}
               </div>
             </div>
+            <p className={scoreStyles.version}>{SCORE_TITLE}</p>
+            {gridLayout === "stacked" && orientation === "horizontal" && compactSort}
           </div>
 
           <div className={styles.rightControls}>
@@ -1549,6 +1499,7 @@ function GameGridInternal({
                           start={dates[0]}
                           end={dates[1]}
                           extended={mode === "10-Day-Forecast"}
+                          sortKey={sortKeys[0]}
                           setSortKeys={setSortKeys}
                           excludedDays={excludedDays}
                           setExcludedDays={setExcludedDays}
@@ -1570,12 +1521,8 @@ function GameGridInternal({
                             weekData={teamDataWithAverages}
                           />
                           {sortedTeams.map(({ teamId, ...rest }) => {
-                            const highlightClass = top10TeamIds.has(teamId)
-                              ? styles.rowBest10
-                              : bottom10TeamIds.has(teamId)
-                                ? styles.rowWorst10
-                                : "";
-                            const rank = scoreRankMap.get(teamId) ?? 16;
+                            const rank = scoreRankMap.get(teamId);
+                            const highlightClass = scoreHighlight(rank);
                             return (
                               <TeamRow
                                 key={teamId}
@@ -1654,18 +1601,8 @@ function GameGridInternal({
       {/* Loading and error states */}
 
       <p id="weekScoreDesc" className={styles.srOnly}>
-        Week Score = (Adjusted Team Games × 6) + (Off-Night Games × 4) +
-        Matchup Bonus + Slate Crowding + Quiet-Night Bonus. Adjusted Team Games = Team Games – League Average Games.
-        GP and off nights take priority; off-night games occur on days with 8
-        or fewer NHL regular-season games. Counts and averages use included
-        days in the selected period. Matchup odds are withheld; that term is zero.
-        One centered slate crowding adjustment is bounded to −0.25 through
-        +0.25 across all included team games; missing coverage is neutral.
-        The provisional quiet-night bonus is 0.25 × clamp((7 − league games that night) / 5, 0, 1)
-        per included team game, capped at +0.40 per selection; incomplete or incoherent evidence is neutral.
-        Formula version {WEEK_SCORE_VERSION}.
-        This is an interim heuristic, not a calibrated fantasy projection
-        or opponent-only scoring difficulty rating. Teams with no games display a dash.
+        {SCORE_TITLE}. More games first, then more off-nights, then quieter slates.
+        Select a score for the calculation. Ranks use full precision and ties share a rank.
       </p>
 
       {isDateRangeOpen && (

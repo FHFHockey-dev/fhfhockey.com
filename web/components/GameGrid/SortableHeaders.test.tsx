@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -25,6 +26,8 @@ import { GoaliePresentationProvider } from "./contexts/GameGridContext";
 import switchStyles from "./Switch/Switch.module.scss";
 import TransposedGrid from "./TransposedGrid";
 import { OPPONENT_METRIC_COLUMNS } from "./utils/useOpponentMetricsData";
+import { getGridScheduleSummary } from "./utils/scheduleSummary";
+import { DAYS } from "lib/NHL/types";
 import calcWeekScore from "./utils/calcWeekScore";
 
 const { dateRangeState } = vi.hoisted(() => ({
@@ -610,4 +613,38 @@ describe("public opponent and four-week cells", () => {
     render(grid(false));
     expect(screen.getByLabelText("Info about Game Grid metrics").closest("details")!.textContent).not.toContain("goalie cell");
   });
+});
+
+it("keeps a single sortable Week Score with exact ties, keyboard details and idle last", () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const counts = [4, 11, 4, 11, 3, 12, 6];
+  const rows = [[1, 3, 4, 6], [0, 1, 3, 6], [1, 4, 5], [1, 3, 6], []].map((slots, i) => {
+    const row = { teamId: i + 1, ...Object.fromEntries(slots.map(j =>
+      [DAYS[j], { id: j + 1, gameType: 2, homeTeam: { id: i + 1 }, awayTeam: { id: 9 } }])) };
+    return { teamId: i + 1, ...getGridScheduleSummary(row, counts, [], DAYS, DAYS.map(() => true)) };
+  });
+  render(<DesktopMasterTable start="2026-11-02" extended={false} scheduleRows={rows}
+    gamesPerDay={counts} excludedDays={[]} setExcludedDays={vi.fn()}
+    opponentMetricsByTeamId={{}} opponentMetricColumns={[]}
+    opponentLeagueAverages={{ avgXgf: null, avgXga: null, avgSf: null, avgSa: null,
+      avgGoalFor: null, avgGoalAgainst: null, avgWinPct: null }}
+    opponentMetricsLoading={false} opponentMetricsError={null}
+    fourWeekSummaryByTeamId={{}} fourWeekAverages={{ gamesPlayed: null, offNights: null, avgOpponentPointPct: null, score: null }} />);
+  const rankOrder = () => screen.getAllByRole("button", { name: /Week Score v5/ }).map(el => el.closest("td")?.dataset.rank);
+  fireEvent.click(screen.getByRole("button", { name: "Sort by Score descending" }));
+  expect(rankOrder()).toEqual(["1", "2", "3", "3"]);
+  const [first, second] = screen.getAllByRole("button", { name: /Week Score v5.*7\.62/ });
+  act(() => first.focus());
+  const tip = screen.getByRole("tooltip");
+  expect(first.getAttribute("aria-describedby")).toBe(tip.id);
+  expect(tip.textContent).toMatch(/7\.62056/);
+  expect(tip.textContent).toMatch(/11.*11.*3.*6/);
+  fireEvent.keyDown(first, { key: "Escape" });
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  expect(document.activeElement).toBe(first);
+  fireEvent.mouseEnter(second);
+  expect(screen.getByRole("tooltip").textContent).toMatch(/7\.61500/);
+  fireEvent.click(screen.getByRole("button", { name: "Sort by Score ascending" }));
+  expect(rankOrder()).toEqual(["3", "3", "2", "1"]);
+  expect(screen.getAllByRole("link", { name: "Open Team HQ" }).at(-1)?.getAttribute("href")).toEqual("/stats/team/5");
 });
