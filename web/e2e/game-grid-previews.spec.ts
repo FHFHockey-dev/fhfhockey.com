@@ -1505,7 +1505,7 @@ for (const width of [1440, 390]) test(`Week Score v5 in the selected schedule at
       await expect(score).toBeFocused();
     }
     await expect(details).toBeVisible();
-    for (const term of ["Games", "Off-nights", "Quiet slates", "Before rounding"]) await expect(details).toContainText(term);
+    for (const term of ["Games", "Off-nights", "Quiet slates", "Score · 5 decimals"]) await expect(details).toContainText(term);
     await fits(details, width);
     await shot("open");
     await page.addScriptTag({ content: axe.source });

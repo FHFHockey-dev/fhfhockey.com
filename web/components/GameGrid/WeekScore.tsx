@@ -28,7 +28,7 @@ export function ScoreBreakdown({ score, team, rank }: { score: GridScore; team: 
       <div><dt>Games · {score.nights.length} vs {score.league / 16} avg</dt><dd>{signed(score.games)}</dd></div>
       <div><dt>Off-nights · {score.offNights}</dt><dd>{signed(score.off)}</dd></div>
       <div><dt>Quiet slates</dt><dd>{signed(score.quiet)}</dd></div>
-      <div><dt>Before rounding</dt><dd>{score.value?.toFixed(5)}</dd></div>
+      <div><dt>Score · 5 decimals</dt><dd>{score.value?.toFixed(5)}</dd></div>
     </dl>
     <p>League games on each night played · {score.nights.join(" · ")}</p>
     <p>Full precision sets the order. Scores that look equal may differ. Exact ties share a rank.</p>
