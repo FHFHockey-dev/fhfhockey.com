@@ -33,6 +33,6 @@ for (const width of [1440, 390]) test(`the planner opens and works when the brow
     await page.getByText("Add opponent totals", { exact: true }).evaluate((button: HTMLElement) => button.click()); await expect(page.getByText("Opponent totals so far")).toBeAttached();
     await step("Next matchup week"); await expect(stayed).toBeVisible(); await expect(page.locator("#rso-week-kept")).toContainText("cleared nothing. Your edits are only in this tab. Allow this site to save data in your browser settings, then try saving again. If a reload is required, record your edits first. Reloading will discard unsaved changes."); await onWeek(after); await expect(page.getByText("Opponent totals so far")).toBeAttached();
     if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/storage-refused-${width}.png` });
-    expect(errors.filter(text => /storage/i.test(text))).toEqual([]); await expect(page.getByRole("group", { name: "Status messages" })).not.toContainText(/denied/i);
+    expect(errors.filter(text => /storage/i.test(text))).toEqual([]); await expect(page.getByText(/denied/i).filter({ visible: true })).toHaveCount(0);
   } finally { await context.close(); }
 });

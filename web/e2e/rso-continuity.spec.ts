@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { routeCurrentPlanning, showScheduleView, openSetupTab, setPlanningTime, installPlanningClock, RSO_FIXTURE_PRINCIPAL } from "./roster-schedule-optimizer-fixtures";
-import { bearerPrincipal, compactWorkspace, connectedWorkspace, expectNoPageOverflow, expiredAccess, fixturePlayer, fixtureWorkspace, grantedAccess, isolateNetwork, openPlanningSetup, OTHER_PRINCIPAL, providerSnapshot, savedWorkspace, seedWorkspace, signIn } from "./fixtures/rso-continuity";
+import { routeCurrentPlanning, showScheduleView, openSetting, closeSettings, inSetting, openFilters, setPlanningTime, installPlanningClock, RSO_FIXTURE_PRINCIPAL } from "./roster-schedule-optimizer-fixtures";
+import { bearerPrincipal, compactWorkspace, connectedWorkspace, expectNoPageOverflow, expiredAccess, fixturePlayer, fixtureWorkspace, grantedAccess, isolateNetwork, OTHER_PRINCIPAL, providerSnapshot, savedWorkspace, seedWorkspace, signIn } from "./fixtures/rso-continuity";
 import type { PlanningPlayer, PlanningWorkspace } from "../lib/rosterScheduleOptimizer/planningTypes";
 
 // RSO continuity acceptance: fictional principals, intercepted session/provider/account routes,
@@ -44,10 +44,9 @@ test("1. a nonzero selected-move refresh, Undo and reopen keep moves, locks, rev
   const kept = { steps: workspace.intent.steps, protectedPlayerIds: workspace.intent.protectedPlayerIds, excludedPlayerIds: workspace.intent.excludedPlayerIds };
   expect((await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent).toMatchObject(kept);
 
-  await openPlanningSetup(page);
-  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Plan for the minimum" }).selectOption("cover");
+  await inSetting(page, "goalie-plan", async () => { await page.getByRole("combobox", { name: "Plan for the minimum" }).selectOption("cover"); });
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.goalieCoverage).toBe("cover");
-  await openSetupTab(page, "Workspace"); await page.getByRole("button", { name: "Refresh provider" }).click();
+  await inSetting(page, "team", async () => { await page.getByRole("button", { name: "Refresh provider" }).click(); });
   await expect.poll(provider.reads).toBe(2);
   await expect(page.locator("#rso-provider-refresh-status")).toContainText("selected moves are kept");
   expect((await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent).toMatchObject({ ...kept, goalieCoverage: "cover" });
@@ -59,8 +58,8 @@ test("1. a nonzero selected-move refresh, Undo and reopen keep moves, locks, rev
   expect((await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).lockedAssignments).toEqual(workspace.lockedAssignments);
 
   // A second edit leaves Undo history to carry across the reopen. Goalie timing only shows while covering the minimum.
-  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Plan for the minimum" }).selectOption("cover");
-  await page.getByRole("combobox", { name: "Goalie starts" }).selectOption({ index: 1 });
+  await inSetting(page, "goalie-plan", async () => { await page.getByRole("combobox", { name: "Plan for the minimum" }).selectOption("cover");
+    await page.getByRole("combobox", { name: "Goalie starts" }).selectOption({ index: 1 }); });
   // Local persistence is asynchronous; wait for the edit to land before reading it.
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.goalieWindow).not.toBe("any");
   const edited = (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.goalieWindow;
@@ -97,7 +96,7 @@ test("2. account and league switches never leak another principal's or context's
   await expect(page.getByText("Updated from Yahoo. Your selected moves are kept.")).toBeVisible();
 
   // League switch: the new context starts without league-a's moves, roster or locks.
-  await openPlanningSetup(page);
+  await openSetting(page, "team");
   await page.getByRole("combobox", { name: "My team", exact: true }).selectOption("team-b");
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).context.leagueId).toBe("league-b");
   const leagueB = await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL);
@@ -151,7 +150,6 @@ test("3. a 409 lock_version save conflict is surfaced and the local plan is not 
   await expect(page.getByText("Updated from Yahoo. Your selected moves are kept.")).toBeVisible();
   const before = await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL);
   await showScheduleView(page, "details");
-  await openSetupTab(page, "League & Scoring");
   const save = page.getByRole("button", { name: "Save to account" });
   await save.click();
   await expect.poll(() => puts).toBe(1);
@@ -249,8 +247,7 @@ test("6a. an expired provider view is read-only and continues manually without l
   expect(manual.intent).toMatchObject({ steps: workspace.intent.steps, protectedPlayerIds: workspace.intent.protectedPlayerIds });
   expect(manual.lockedAssignments).toEqual(workspace.lockedAssignments);
   await expect(page.getByText("Saved inputs are read-only and may be stale.")).toHaveCount(0);
-  await openPlanningSetup(page);
-  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Plan for the minimum" }).selectOption("cover");
+  await inSetting(page, "goalie-plan", async () => { await page.getByRole("combobox", { name: "Plan for the minimum" }).selectOption("cover"); });
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.goalieCoverage).toBe("cover");
   expect(providerReads).toBe(0);
 });
@@ -294,13 +291,12 @@ test("6c. an edit during a running plan supersedes it: one shared read, latest i
   await page.goto("/roster-schedule-optimizer");
   await firstRead;
   await expect(page.getByText("Loading schedule and projections…")).toBeVisible();
-  await openPlanningSetup(page);
-  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Plan for the minimum" }).selectOption("cover");
-  await page.getByRole("combobox", { name: "Goalie starts" }).selectOption({ index: 1 });
+  await inSetting(page, "goalie-plan", async () => { await page.getByRole("combobox", { name: "Plan for the minimum" }).selectOption("cover");
+    await page.getByRole("combobox", { name: "Goalie starts" }).selectOption({ index: 1 }); });
   await expect.poll(async () => (await savedWorkspace(page)).intent.goalieCoverage).toBe("cover");
   release();
   await expect(page.getByText("Loading schedule and projections…")).toHaveCount(0);
-  await openSetupTab(page, "League & Scoring"); await expect(page.getByRole("combobox", { name: "Plan for the minimum" })).toHaveValue("cover");
+  await inSetting(page, "goalie-plan", async () => { await expect(page.getByRole("combobox", { name: "Plan for the minimum" })).toHaveValue("cover"); });
   expect((await savedWorkspace(page)).intent.goalieWindow).not.toBe("any");
   await expect(page.getByRole("status").filter({ hasText: /obsolete|Planning failed|Current read unavailable/ })).toHaveCount(0);
   // Bounded: the superseded generation may re-read once, never once per edit.
@@ -327,7 +323,7 @@ test("7. a browser that misreports offline still checks access, reads and refres
   await expect(page.getByText(/You are offline/)).toHaveCount(0);
   await expect(page.getByText("Loading schedule and projections…")).toHaveCount(0);
   expect(await page.evaluate(() => navigator.onLine)).toBe(false);
-  await openPlanningSetup(page);
+  await openSetting(page, "team");
   const refresh = page.getByRole("button", { name: "Refresh provider" });
   await expect(refresh).toBeEnabled();
   await refresh.click();

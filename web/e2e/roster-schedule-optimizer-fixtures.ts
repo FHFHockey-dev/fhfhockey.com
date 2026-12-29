@@ -91,10 +91,24 @@ export async function showScheduleView(page: Page, view: "player" | "position" |
 }
 
 /** Planner Setup tabs (layout brief, TJ 2026-12-19): opens the band when it is collapsed, then selects the tab. */
-export async function openSetupTab(page: Page, name: "Workspace" | "League & Scoring" | "Acquisitions" | "Lineup Locks" | "Filters") {
-  const band = page.locator('button[aria-controls="rso-setup-body"]:visible');
-  if (await band.getAttribute("aria-expanded") === "false") await band.click();
-  await page.getByRole("tab", { name: new RegExp(`^${name.replace(/[&]/g, "\\$&")}`) }).click();
+/** All settings stand in one panel over the page (TJ, December 28, 2026). Unfolds one of them by its id, `team` or `goalie-plan`. */
+export async function openSetting(page: Page, id: string) {
+  const panel = page.getByRole("dialog", { name: "Settings" }), row = panel.locator(`[data-setting="${id}"]`);
+  if (!await panel.isVisible()) await page.getByRole("button", { name: /^Settings/ }).filter({ visible: true }).first().click();
+  if (await row.getAttribute("aria-expanded") === "false") await row.click();
+  return panel.locator(`[data-setting-body="${id}"]`);
+}
+export async function closeSettings(page: Page) {
+  const panel = page.getByRole("dialog", { name: "Settings" });
+  if (await panel.isVisible()) await panel.getByRole("button", { name: "Close settings" }).click();
+  await expect(panel).toBeHidden();
+}
+/** Opens a setting, does something in it and closes the panel again: while it is open the page beneath can't be pressed. */
+export async function inSetting(page: Page, id: string, act: () => Promise<unknown>) { await openSetting(page, id); await act(); await closeSettings(page); }
+/** Best Fit's name, team, position and view switch: over the list on wide screens, behind Find & filter on narrow ones. */
+export async function openFilters(page: Page) {
+  await expect(page.locator("summary").filter({ hasText: /^(Find & filter|More)/, visible: true }).or(page.getByRole("button", { name: "Find & filter" }).filter({ visible: true })).first()).toBeVisible();
+  for (const name of [/^Find & filter/, /^More$/]) { const summary = page.locator("summary").filter({ hasText: name, visible: true }); if (await summary.count() && !await summary.first().evaluate(node => (node.parentElement as HTMLDetailsElement).open)) await summary.first().click(); }
 }
 export async function openDisclosure(page: Page, name: string | RegExp) {
   const summary = page.locator("summary").filter({ hasText: name });
@@ -104,9 +118,13 @@ export async function openDisclosure(page: Page, name: string | RegExp) {
 }
 
 export async function expectQualityReadiness(page: Page, available: boolean) {
-  await openDisclosure(page, /^More tools$/);
-  await openDisclosure(page, /^Setup checklist/);
-  const readiness = page.locator("details").filter({ has: page.locator(":scope > summary").getByText("Setup checklist", { exact: true }) });
-  await expect(readiness).toContainText(available ? "Projections are ready for your lineup" : "Plans count games only; projections aren't ready yet.");
-  await page.locator("summary").filter({ hasText: /^More tools$/ }).click();
+  const steps = page.getByRole("group", { name: "Next step" }), more = steps.getByRole("button", { name: /^\d+ more$/ });
+  // Nothing waits and nothing to know: then the projections are ready, or the line would say so. The line can change while the plan settles.
+  const words = available ? "Projections are ready for your lineup" : "Plans count games only; projections aren't ready yet.";
+  await expect(async () => {
+    if (!await more.count()) { expect(available, "something is said about projections that aren't ready").toBe(true); return; }
+    if (await more.getAttribute("aria-expanded", { timeout: 1000 }) === "false") await more.click({ timeout: 1000 });
+    await expect(steps).toContainText(words, { timeout: 1000 });
+  }).toPass();
+  if (await more.count() && await more.getAttribute("aria-expanded") === "true") await more.click();
 }

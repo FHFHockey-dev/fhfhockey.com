@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { routeCurrentPlanning, setPlanningTime } from "./roster-schedule-optimizer-fixtures";
+import { closeSettings, openSetting, routeCurrentPlanning, setPlanningTime } from "./roster-schedule-optimizer-fixtures";
 import { compactWorkspace } from "./fixtures/rso-continuity";
 import type { PlanningWorkspace } from "../lib/rosterScheduleOptimizer/planningTypes";
 import { contextStorageKey, workspaceStorageKey } from "../lib/rosterScheduleOptimizer/workspace";
@@ -16,7 +16,7 @@ const toggle = (page: Page, index: number) => box(page, index).evaluate((input: 
 const stored = (page: Page, dates: typeof week) => page.evaluate(key => localStorage.getItem(key), own(dates));
 const plans = (page: Page) => page.evaluate(() => JSON.stringify(Object.entries(localStorage).filter(([key]) => /workspace:v1|matchup-turn/.test(key)).sort()));
 const warning = (page: Page, dates: string) => page.getByText(`Your ${dates} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing.`).filter({ visible: true }).first();
-const currentWeek = (page: Page) => page.getByRole("button", { name: "Current week", exact: true }).filter({ visible: true }).first().click();
+const currentWeek = async (page: Page) => { await openSetting(page, "dates"); await page.getByRole("button", { name: "Current week", exact: true }).filter({ visible: true }).first().click(); await closeSettings(page); };
 /** The dates on screen, from the date fields themselves. */
 const onWeek = async (page: Page, dates: typeof week) => { const fields = page.locator("#rso-custom-dates input"); await expect(fields.nth(0)).toHaveValue(dates.startDate); await expect(fields.nth(1)).toHaveValue(dates.endDate); };
 /** What matters first: the page stayed, the edit is still in its box, and what was stored is as it was. Only then the words. */
@@ -31,7 +31,7 @@ async function open(page: Page, dates: typeof week, instant: string, width = 144
   await routeCurrentPlanning(page, route => { const asked = new URL(route.request().url()).searchParams;
     return route.fulfill({ json: { success: true, data: { players, games: season.filter(game => game.date >= asked.get("startDate")! && game.date <= asked.get("endDate")!), matchupWeeks, forecasts: [], evidence: {} } } }); });
   await page.goto("/roster-schedule-optimizer"); await expect(box(page, 0)).toBeAttached();
-  await page.getByRole("button", { name: /^Planner setup/ }).filter({ visible: true }).first().click(); await page.waitForTimeout(500);
+  await page.waitForTimeout(500);
 }
 /** Fills localStorage to its last character, and proves that not one more fits. */
 const fill = (page: Page) => page.evaluate(() => {
@@ -50,7 +50,7 @@ test("a week that ends while storage is full: stays, warns and keeps the edit; a
   await setPlanningTime(page, "2026-10-14T14:00:00Z");
   await page.evaluate(now => { const Native = Date; window.Date = class extends Native { constructor(...args: any[]) { super(...(args.length ? args : [now]) as [any]); } static now() { return now; } } as DateConstructor; document.dispatchEvent(new Event("visibilitychange")); }, Date.parse("2026-10-14T14:00:00Z"));
   await currentWeek(page); await staysWith(page, week, 0, before, "Oct 5–11");
-  await expect(page.getByRole("group", { name: "Status messages" }).locator(":scope > :not([hidden])").first()).toContainText("Your Oct 5–11 plan");
+  await expect(page.getByRole("group", { name: "Next step" }).locator(":scope > *").first()).toContainText("Your Oct 5–11 plan");
   if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/full-storage-stays.png` });
   await page.reload(); await expect(box(page, 0)).toBeAttached(); await page.waitForTimeout(800);
   // A reload goes to this week (section 2); the old one is as it was last stored, one ‹ Prev away.
@@ -86,21 +86,20 @@ for (const width of [1440, 390]) test(`the whole warning stands above the week's
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).filter({ visible: true }).first();
 /** Digits as a person types them into the field (US order), then Enter, or a click somewhere else. */
-async function typeDate(page: Page, index: number, digits: string, leave: "Enter" | "click" = "Enter") { await page.locator("#rso-custom-dates input").nth(index).click({ position: { x: 14, y: 12 } }); await page.keyboard.type(digits, { delay: 40 }); if (leave === "Enter") await page.keyboard.press("Enter"); else await page.getByRole("heading", { name: "Optimized Week" }).click(); await page.waitForTimeout(300); }
+async function typeDate(page: Page, index: number, digits: string, leave: "Enter" | "click" = "Enter") { await openSetting(page, "dates"); await page.locator("#rso-custom-dates input").nth(index).click({ position: { x: 14, y: 12 } }); await page.keyboard.type(digits, { delay: 40 }); if (leave === "Enter") await page.keyboard.press("Enter"); else await page.getByRole("dialog", { name: "Settings" }).getByRole("heading", { name: "Settings" }).click(); await page.waitForTimeout(300); await closeSettings(page); }
 
 test("only looking around with full storage: every way back works and nothing is written", async ({ page }) => {
   await open(page, after, "2026-10-14T14:00:00Z"); await tickThree(page); expect(await fill(page)).toBe("QuotaExceededError"); const before = await plans(page);
   const list = (index: string) => page.getByRole("group", { name: "Matchup week" }).filter({ visible: true }).first().getByRole("combobox").selectOption(index);
-  const dates = page.getByRole("button", { name: "Custom dates" }).filter({ visible: true }).first();
   const ways: Array<[string, () => Promise<unknown>]> = [["‹ Prev", () => button(page, "Previous matchup week").click()], ["Current week", () => currentWeek(page)], ["the week list", () => list("1")],
-    ["typed dates", async () => { if (await page.locator("#rso-custom-dates input").first().isHidden()) await dates.click(); await typeDate(page, 0, "10122026"); await typeDate(page, 1, "10182026", "click"); }]];
+    ["typed dates", async () => { await typeDate(page, 0, "10122026"); await typeDate(page, 1, "10182026", "click"); }]];
   for (const [name, back] of ways) await test.step(`from next week: ${name}`, async () => { await button(page, "Next matchup week").click(); await onWeek(page, later); await back(); await onWeek(page, after); });
   for (const [name, back] of [["Next", () => button(page, "Next matchup week").click()], ways[1], ways[2]] as typeof ways) await test.step(`from last week: ${name}`, async () => { await button(page, "Previous matchup week").click(); await onWeek(page, week); await back(); await onWeek(page, after); });
   await expect(page.getByText(/couldn't be saved on this device/)).toHaveCount(0); expect(await plans(page)).toBe(before); await expect(box(page, 0)).toBeChecked();
 });
 
 test("an edit that doesn't fit holds the week against the arrow and a typed date, and goes along once it fits", async ({ page }) => {
-  await open(page, after, "2026-10-14T14:00:00Z"); await tickThree(page); await page.getByRole("button", { name: "Custom dates" }).filter({ visible: true }).first().click(); expect(await fill(page)).toBe("QuotaExceededError"); const before = await plans(page); await untick(page, 0);
+  await open(page, after, "2026-10-14T14:00:00Z"); await tickThree(page); await openSetting(page, "dates"); await closeSettings(page); expect(await fill(page)).toBe("QuotaExceededError"); const before = await plans(page); await untick(page, 0);
   await button(page, "Next matchup week").click(); await staysWith(page, after, 0, before, "Oct 12–18"); await expect(page.locator("#rso-week-kept")).toContainText("Free up browser storage, then try again.");
   if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/arrow-stays.png` });
   await typeDate(page, 0, "10132026"); await staysWith(page, after, 0, before, "Oct 12–18");
@@ -119,6 +118,5 @@ test("a reload with a week in its address that is over goes to this week once th
   await page.evaluate(({ key, pointer, value }) => { localStorage.removeItem(key); localStorage.removeItem(`${key}:undo`); localStorage.setItem(pointer, value); }, { key: own(week), pointer: workspaceStorageKey(null), value: old! });
   expect(await fill(page)).toBe("QuotaExceededError"); const before = await plans(page); await page.goto(`/roster-schedule-optimizer?week=${week.startDate}`); await expect(box(page, 0)).toBeAttached();
   await page.waitForTimeout(800); await onWeek(page, week); expect(await plans(page)).toBe(before); await expect(warning(page, "Oct 5–11")).toBeVisible(); await expect(box(page, 0)).toBeChecked(); await expect.poll(address).toBe(week.startDate); await shot("reload-full");
-  // Planner Setup is folded after a reload, so the button in the week's own note is the one in sight.
   await free(page); await button(page, "Go to current week").click(); await onWeek(page, after); expect(JSON.parse((await stored(page, week))!)).toEqual(JSON.parse(old!)); await expect.poll(address).toBe(after.startDate);
 });

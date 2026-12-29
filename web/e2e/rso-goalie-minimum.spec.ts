@@ -3,7 +3,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { manualLineupConfirmation } from "../lib/rosterScheduleOptimizer/inputReadiness";
 import { compactWorkspace, fixtureForecast, fixtureGame, fixturePlayer, isolateNetwork, seedWorkspace } from "./fixtures/rso-continuity";
-import { installPlanningClock, routeCurrentPlanning } from "./roster-schedule-optimizer-fixtures";
+import { closeSettings, installPlanningClock, routeCurrentPlanning } from "./roster-schedule-optimizer-fixtures";
 
 test.use({ timezoneId: "America/New_York" });
 const days = [5, 6, 7, 8, 9, 10, 11].map(day => `2026-10-${String(day).padStart(2, "0")}`), at = "2026-10-06T19:00:00Z", LABEL = "if you reach your goalie minimum";
@@ -48,6 +48,6 @@ for (const width of [1440, 390]) test(`gains that need the goalie minimum say so
   expect(await browser.locator("dd").evaluateAll(cells => { const panel = cells[0].closest("section[aria-label='Candidate browser']")!.getBoundingClientRect(); return cells.filter(cell => cell.getBoundingClientRect().right > panel.right + 1 || cell.scrollWidth > cell.clientWidth + 1).length; }), "no gain is cut off").toBe(0); expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   await week("Plan"); await expect(page.getByRole("group", { name: "Plan against Hold" })).toContainText(LABEL); await shot(page, `week-plan-${width}`);
   // The prompt leads to the field. None played yet is an answer too: the real gains, ranked together, without the words.
-  await tab("Candidates"); await ask.getByRole("button", { name: "Enter starts so far" }).first().click(); const field = page.getByLabel("Played so far"); await expect(field).toBeFocused(); await field.fill("0"); await page.waitForTimeout(2500);
+  await tab("Candidates"); await ask.getByRole("button", { name: "Enter starts so far" }).first().click(); const field = page.getByLabel("Played so far"); await expect(field).toBeFocused(); await field.fill("0"); await closeSettings(page); await page.waitForTimeout(2500);
   await tab("Candidates"); await expect(browser.getByText(LABEL)).toHaveCount(0, { timeout: 30_000 }); await expect(apart).toHaveCount(0); await shot(page, `today-entered-${width}`);
 });
