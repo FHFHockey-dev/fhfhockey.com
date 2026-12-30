@@ -30,13 +30,7 @@ import { enrichHomepageGames } from "lib/homepageGameAnalytics";
 import { resolveHomepageSeason } from "lib/homepageSeason";
 import Fetch from "lib/cors-fetch";
 import supabaseServer from "lib/supabase/server";
-import {
-  buildTeamStatusDirectory,
-  fetchBellMediaInjuries,
-  fetchCurrentHomepagePlayerStatuses,
-  mapPlayerStatusRowsToHomepageRows,
-  normalizeBellMediaInjuryRows,
-} from "lib/sources/injuryStatusIngestion";
+import { loadHomepageInjuries } from "lib/homepageInjuries";
 
 // Import our chart component
 import TeamStandingsChart from "components/TeamStandingsChart/TeamStandingsChart";
@@ -80,6 +74,7 @@ const Home: NextPage<HomeProps> = ({
   noGamesToday,
   standingsLoadError,
   injuriesLoadError,
+  injuryListReadAt,
   latestNews,
   recentTransactions,
   recentInjuryNews,
@@ -181,10 +176,8 @@ const Home: NextPage<HomeProps> = ({
             },
             {
               label: "Injuries",
-              value: Array.isArray(initialInjuries)
-                ? String(initialInjuries.length)
-                : "0",
-              caption: "current updates",
+              value: injuriesLoadError ? "—" : String(initialInjuries.length),
+              caption: injuriesLoadError ? "unavailable" : "current updates",
             },
           ]}
           pulsePoints={homepagePulsePoints}
@@ -318,6 +311,7 @@ const Home: NextPage<HomeProps> = ({
         <HomepageStandingsInjuriesSection
           standings={initialStandings}
           injuries={initialInjuries}
+          injuryListReadAt={injuryListReadAt}
           recentTransactions={recentTransactions}
           recentInjuryNews={recentInjuryNews}
           snapshotGeneratedAt={homepageSnapshotGeneratedAt}
@@ -376,51 +370,6 @@ export async function getServerSideProps({ req, res }) {
         games: [],
         weeklyGames: [],
         failed: true,
-      };
-    }
-  };
-
-  const fetchInjuries = async () => {
-    try {
-      const persistedStatuses = await fetchCurrentHomepagePlayerStatuses({
-        supabase: supabaseServer,
-      });
-      if (persistedStatuses !== null) {
-        return {
-          data: persistedStatuses.sort((a, b) =>
-            moment(b.date).diff(moment(a.date)),
-          ),
-          error: null,
-        };
-      }
-
-      const rawTeams = await fetchBellMediaInjuries();
-      const normalizedRows = normalizeBellMediaInjuryRows({
-        rawTeams,
-        snapshotDate: moment().utc().format("YYYY-MM-DD"),
-        directory: buildTeamStatusDirectory(),
-        rosterByTeam: new Map(),
-      });
-
-      return {
-        data: mapPlayerStatusRowsToHomepageRows(
-          normalizedRows.map((row) => ({
-            snapshot_date: row.snapshot_date,
-            player_id: row.player_id,
-            player_name: row.player_name,
-            team_abbreviation: row.team_abbreviation,
-            status_state: row.status_state,
-            raw_status: row.raw_status,
-            status_detail: row.status_detail,
-          })),
-        ).sort((a, b) => moment(b.date).diff(moment(a.date))),
-        error: null,
-      };
-    } catch (error) {
-      console.error("Error fetching injuries: ", error.message);
-      return {
-        data: [],
-        error: "Injury updates could not be loaded.",
       };
     }
   };
@@ -523,7 +472,7 @@ export async function getServerSideProps({ req, res }) {
   // These sections do not depend on the slate or one another. Start them
   // together rather than extending the time before the first HTML response.
   const secondaryData = Promise.all([
-    fetchInjuries(),
+    loadHomepageInjuries({ supabase: supabaseServer }, builtAt),
     fetchStandings(),
     fetchNewsFeedItems({ supabase: supabaseServer, status: "published", limit: 40 })
       .catch((error) => { console.error("Error fetching homepage news cards:", error.message); return []; }),
@@ -675,6 +624,7 @@ export async function getServerSideProps({ req, res }) {
       noGamesToday,
       standingsLoadError: standingsResult.error,
       injuriesLoadError: injuriesResult.error,
+      injuryListReadAt: injuriesResult.readAt,
       latestNews,
       recentTransactions,
       recentInjuryNews,

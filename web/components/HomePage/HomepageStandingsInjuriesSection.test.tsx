@@ -199,6 +199,45 @@ describe("HomepageStandingsInjuriesSection", () => {
     ).toBeTruthy();
   });
 
+  const injury = { date: "2026-09-11", team: "OTT", player: { id: null, displayName: "River Moss" },
+    status: "Out", statusState: "injured", description: "Upper body" };
+  const panel = { standings: [], standingsError: null, injuriesError: null,
+    snapshotGeneratedAt: "2026-11-11T04:05:00.000Z", injuries: [injury] };
+
+  it("uses the list read clock for Bell and shows each calendar date without local timezone shifts", () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse(panel.snapshotGeneratedAt));
+    const live = { ...panel, injuryListReadAt: panel.snapshotGeneratedAt };
+    render(<HomepageStandingsInjuriesSection {...live} />);
+    expect(screen.getByText("List read at 11:05 PM ET")).toBeTruthy();
+    expect(screen.getByText("9/11/26")).toBeTruthy();
+    expect(screen.getByText("Sep 11")).toBeTruthy();
+    expect(screen.queryByText("Injury updates may be out of date.")).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Transactions" }));
+    expect(screen.queryByText(/List read at/)).toBeNull();
+  });
+
+  it("warns on the stored list's age despite fresh news and a freshly rendered page", () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse(panel.snapshotGeneratedAt));
+    render(<HomepageStandingsInjuriesSection {...panel} injuries={[{ ...injury, date: "2026-11-09" }]}
+      recentInjuryNews={[{ id: "fresh", category: "INJURY", headline: "Club report",
+        blurb: "Published separately.", published_at: panel.snapshotGeneratedAt, players: [] } as any]} />);
+    expect(screen.getByText("Injury updates may be out of date.")).toBeTruthy();
+    expect(screen.getAllByText("Published separately.").length).toBeGreaterThan(0);
+  });
+
+  it("gives one unavailable message, without a second empty caption, and leaves transactions alone", () => {
+    const message = "Injury updates aren't available right now";
+    render(<HomepageStandingsInjuriesSection {...panel} injuries={[]} injuriesError={message} />);
+    for (const name of ["All updates", "Injuries"]) {
+      fireEvent.click(screen.getByRole("tab", { name }));
+      expect(screen.getAllByText(message)).toHaveLength(1);
+      expect(screen.queryByText(/No recent updates|No recent injury updates/)).toBeNull();
+    }
+    fireEvent.click(screen.getByRole("tab", { name: "Transactions" }));
+    expect(screen.queryByText(message)).toBeNull();
+    expect(screen.getByText("No published transaction updates are available right now.")).toBeTruthy();
+  });
+
   it("shows structured status messaging when upstream standings data fails", () => {
     render(
       <HomepageStandingsInjuriesSection

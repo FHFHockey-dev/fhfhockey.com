@@ -4,14 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ season: vi.fn(), injuries: vi.fn(), bell: vi.fn(), news: vi.fn(), pulse: vi.fn(), accuracy: vi.fn(), bracket: vi.fn() }));
 vi.mock("lib/NHL/server", () => ({ getCurrentSeason: mocks.season }));
 vi.mock("lib/NHL/server/playoffBracket", () => ({ getPlayoffBracket: mocks.bracket }));
-vi.mock("lib/newsFeed", () => ({ fetchNewsFeedItems: mocks.news }));
+vi.mock("lib/newsFeed", async original => ({
+  ...await original<typeof import("lib/newsFeed")>(), fetchNewsFeedItems: mocks.news,
+}));
 vi.mock("components/NewsFeed/NewsCard", () => ({ default: () => null }));
 vi.mock("lib/homepagePulse", () => ({ fetchHomepagePulse: mocks.pulse, fetchHomepageAccuracyPoints: mocks.accuracy }));
 vi.mock("lib/homepageGameAnalytics", () => ({ enrichHomepageGames: async ({ games }: any) => games }));
-vi.mock("lib/sources/injuryStatusIngestion", () => ({
-  fetchCurrentHomepagePlayerStatuses: mocks.injuries,
-  fetchBellMediaInjuries: mocks.bell, buildTeamStatusDirectory: vi.fn(),
-  mapPlayerStatusRowsToHomepageRows: vi.fn(() => []), normalizeBellMediaInjuryRows: vi.fn(() => []),
+vi.mock("lib/sources/injuryStatusIngestion", async original => ({
+  ...await original<typeof import("lib/sources/injuryStatusIngestion")>(),
+  fetchCurrentHomepagePlayerStatuses: mocks.injuries, fetchBellMediaInjuries: mocks.bell,
 }));
 vi.mock("lib/supabase/server", () => ({ default: { from: (table: string) => {
   const q: any = { select: () => q, gte: () => q, order: () => q, limit: () => q,
@@ -23,6 +24,7 @@ import Home, { getServerSideProps } from "../../pages/index";
 import { isSerializableProps } from "next/dist/lib/is-serializable-props";
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.bell.mockReset();
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-11-10T12:00:00Z"));
   mocks.season.mockResolvedValue({ seasonId: 20262027, regularSeasonStartDate: "2026-10-01", regularSeasonEndDate: "2027-04-15", seasonEndDate: "2027-06-30", lastRegularSeasonEndDate: "2026-04-15" });
@@ -104,13 +106,144 @@ describe("homepage loading", () => {
     expect((await run()).props).toMatchObject({ noGamesToday: false, nextGameDate: "2026-11-10", initialGames: [] });
     vi.restoreAllMocks();
   });
-  it("does not refill a closed injury list from Bell, but still falls back for an empty feed", async () => {
+  const unavailable = "Injury updates aren't available right now";
+  // Same shape as the public list. No position, start or result belongs in Home's injury data.
+  const feed = (lists = 30) => Array.from({ length: 61 }, (_, i) => ({
+    competitor: { shortName: "Ottawa" },
+    ...(i < lists ? { playerInjuries: [{
+      player: { displayName: i === 0 ? "River Moss" : `Roster ${i}`, position: "G", startChance: 88 },
+      status: "Out", description: "Upper body", date: i === 1 ? "2026-11-08" : "2026-07-01",
+    }] } : {}),
+  }));
+
+  async function newServer() {
+    vi.resetModules();
+    const page = await import("../../pages/index");
+    return () => page.getServerSideProps({ req: {}, res: { setHeader: vi.fn() } });
+  }
+
+  function injuryCount(props: Awaited<ReturnType<typeof run>>["props"]) {
+    const html = renderToStaticMarkup(createElement(Home, props));
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    return Array.from(doc.querySelectorAll("[data-slate-metric]"))
+      .find(card => card.textContent?.includes("Injuries"))?.querySelector("strong")?.textContent;
+  }
+
+  it("keeps days 0 to 2 from one UTC render day, discards invalid and future dates and never reselects", async () => {
+    vi.setSystemTime(new Date("2026-11-10T23:59:59.999Z"));
+    mocks.injuries.mockImplementationOnce(async () => {
+      vi.setSystemTime(new Date("2026-11-11T00:00:00Z"));
+      return ["2026-11-08", "2026-11-07", "", "2026-11-11", "2026-11-10",
+        "2026-11-09", "2026-11-31", "2026-11-9", null].map(date => ({ date }));
+    });
+    const { props } = await run();
+    expect(props.initialInjuries.map(row => row.date)).toEqual(["2026-11-10", "2026-11-09", "2026-11-08"]);
+    expect(injuryCount(props)).toBe("3");
+    expect(mocks.injuries).toHaveBeenCalledTimes(1);
+    expect(mocks.bell).not.toHaveBeenCalled();
+  });
+
+  it("keeps confirmed closures empty but treats an empty Bell response as unavailable", async () => {
     mocks.bell.mockResolvedValue([]);
     mocks.injuries.mockResolvedValueOnce([]).mockResolvedValueOnce(null);
-    expect((await run()).props).toMatchObject({ initialInjuries: [], injuriesLoadError: null });
+    const { props } = await run();
+    expect(props).toMatchObject({ initialInjuries: [], injuriesLoadError: null });
+    expect(injuryCount(props)).toBe("0");
     expect(mocks.bell).not.toHaveBeenCalled();
-    expect((await run()).props).toMatchObject({ initialInjuries: [], injuriesLoadError: null });
+    const failed = await run();
+    expect(failed.props).toMatchObject({ initialInjuries: [], injuriesLoadError: unavailable });
+    expect(injuryCount(failed.props)).toBe("—");
     expect(mocks.bell).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains actual report dates and namesakes at exactly 20 lists and 90% usable, even across midnight", async () => {
+    const request = await newServer();
+    const answer = feed(20);
+    answer[2].playerInjuries![0].date = "2026-02-29";
+    answer[3].playerInjuries![0].player.displayName = "  ";
+    answer[4].playerInjuries![0].player.displayName = "River Moss";
+    vi.setSystemTime(new Date("2026-11-10T23:59:59Z"));
+    mocks.injuries.mockResolvedValue([{ date: "2026-11-07" }]);
+    mocks.bell.mockImplementationOnce(async () => {
+      vi.setSystemTime(new Date("2026-11-11T00:00:01Z"));
+      return answer;
+    });
+    const { props } = await request();
+    expect(mocks.bell).toHaveBeenCalledTimes(1);
+    expect(props).toMatchObject({ injuriesLoadError: null, injuryListReadAt: "2026-11-11T00:00:01.000Z" });
+    expect(props.initialInjuries).toHaveLength(19);
+    expect(props.initialInjuries[0].date).toBe("2026-11-08");
+    expect(props.initialInjuries[1]).toEqual({
+      player: { id: null, displayName: "River Moss" }, team: "OTT", status: "Out",
+      description: "Upper body", date: "2026-07-01", statusState: "injured",
+    });
+    expect(props.initialInjuries.filter(row => row.player.displayName === "River Moss")).toHaveLength(2);
+    expect(props.initialInjuries.at(-1)?.date).toBe("");
+    expect(injuryCount(props)).toBe("19");
+  });
+
+  it.each(["19 lists", "under 90%", "no usable rows", "not an array", "HTTP", "JSON"])(
+    "rejects %s without stale data, retries or feed text in the log", async failure => {
+      const request = await newServer();
+      const answer = feed(failure === "19 lists" ? 19 : 30);
+      if (failure === "under 90%") for (const item of answer.slice(0, 4)) item.playerInjuries![0].date = "";
+      if (failure === "no usable rows") for (const item of answer) if (item.playerInjuries) item.playerInjuries = [];
+      const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      try {
+        mocks.injuries.mockResolvedValue(null);
+        if (failure === "HTTP" || failure === "JSON") mocks.bell.mockRejectedValueOnce(new Error("private response body"));
+        else mocks.bell.mockResolvedValueOnce(failure === "not an array" ? {} : answer);
+        expect((await request()).props).toMatchObject({ initialInjuries: [], injuriesLoadError: unavailable });
+        expect(mocks.bell).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(log.mock.calls)).not.toContain("private response body");
+      } finally { log.mockRestore(); }
+    },
+  );
+
+  it("shares a successful read across null, stale and concurrent visits for ten minutes", async () => {
+    const request = await newServer();
+    mocks.injuries.mockResolvedValueOnce(null).mockResolvedValue([{ date: "2026-11-07" }]);
+    mocks.bell.mockResolvedValue(feed());
+    const [first, second] = await Promise.all([request(), request()]);
+    expect(first.props.initialInjuries).toHaveLength(30);
+    expect(second.props.initialInjuries).toEqual(first.props.initialInjuries);
+    vi.setSystemTime(new Date("2026-11-10T12:09:59.999Z"));
+    expect((await request()).props).toMatchObject({ injuryListReadAt: "2026-11-10T12:00:00.000Z" });
+    expect(mocks.bell).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(new Date("2026-11-10T12:10:00Z"));
+    await request();
+    expect(mocks.bell).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops waiting at five seconds, shares the failure and ignores a late response", async () => {
+    const request = await newServer();
+    vi.useRealTimers();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-10T12:00:00Z"));
+    mocks.injuries.mockResolvedValue(null);
+    let finish!: (rows: ReturnType<typeof feed>) => void;
+    mocks.bell.mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValue(feed());
+    const done = vi.fn();
+    const pending = request().then(({ props }) => done(props.injuriesLoadError));
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(done).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(done).toHaveBeenCalledWith(unavailable);
+    finish(feed());
+    await pending;
+    await vi.advanceTimersByTimeAsync(119999);
+    expect((await request()).props.injuriesLoadError).toBe(unavailable);
+    expect(mocks.bell).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(480001);
+    expect((await request()).props.initialInjuries).toHaveLength(30);
+    expect(mocks.bell).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a failed history read unknown without contacting Bell", async () => {
+    mocks.injuries.mockRejectedValueOnce(new Error("synthetic database error"));
+    const { props } = await run();
+    expect(props).toMatchObject({ initialInjuries: [], injuriesLoadError: unavailable });
+    expect(mocks.bell).not.toHaveBeenCalled();
   });
   it("starts independent sections while injuries are still pending", async () => {
     let resolve!: (rows: any[]) => void;

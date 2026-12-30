@@ -33,15 +33,21 @@ type HomepageStandingsInjuriesSectionProps = {
   snapshotGeneratedAt: string | null;
   standingsError: string | null;
   injuriesError: string | null;
+  injuryListReadAt?: string | null;
 };
 
 const HOMEPAGE_UPDATES_PER_PAGE = 10;
 const SHOW_PIPELINE_TIMES = process.env.NODE_ENV !== "production";
 const HOMEPAGE_TIME_ZONE = "America/New_York";
 
-export function formatHomepageDate(value: string | null | undefined): string {
+// Calendar-only report dates must keep their day in every server and visitor timezone.
+function parseUpdateDate(value: string, reportDay: boolean) {
+  return parseMomentLike(reportDay && /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T12:00:00Z` : value);
+}
+
+export function formatHomepageDate(value: string | null | undefined, reportDay = false): string {
   if (!value) return "N/A";
-  const parsed = parseMomentLike(value);
+  const parsed = parseUpdateDate(value, reportDay);
   if (!parsed) return "N/A";
   const parts = zonedParts(parsed, HOMEPAGE_TIME_ZONE);
   return `${parts.month}/${parts.day}/${String(parts.year).slice(-2)}`;
@@ -49,16 +55,16 @@ export function formatHomepageDate(value: string | null | undefined): string {
 
 // Phones show "Nov 15" instead of "11/15/26": every row is recent, and the
 // short form leaves room for the update text.
-export function formatHomepageShortDate(value: string | null | undefined): string {
+export function formatHomepageShortDate(value: string | null | undefined, reportDay = false): string {
   if (!value) return "N/A";
-  const parsed = parseMomentLike(value);
+  const parsed = parseUpdateDate(value, reportDay);
   if (!parsed) return "N/A";
   return formatMonthDay(zonedParts(parsed, HOMEPAGE_TIME_ZONE));
 }
 
-export function formatHomepageTimestamp(value: string | null | undefined): string {
+export function formatHomepageTimestamp(value: string | null | undefined, reportDay = false): string {
   if (!value) return "";
-  const parsed = parseMomentLike(value);
+  const parsed = parseUpdateDate(value, reportDay);
   if (!parsed) return "";
   const hasTime = /T\d{2}:\d{2}/.test(value);
   const parts = zonedParts(parsed, HOMEPAGE_TIME_ZONE);
@@ -141,6 +147,7 @@ export default function HomepageStandingsInjuriesSection({
   snapshotGeneratedAt,
   standingsError,
   injuriesError,
+  injuryListReadAt,
 }: HomepageStandingsInjuriesSectionProps) {
   // Phones show the top 16 until asked (TJ, 2026-11-15); desktop shows all.
   const [showAllStandings, setShowAllStandings] = useState(false);
@@ -263,11 +270,12 @@ export default function HomepageStandingsInjuriesSection({
     emptyMessage: "Standings are unavailable right now.",
     staleMessage: "Standings may be out of date.",
   });
+  const showInjuries = activeUpdatesTab !== "transactions";
   const injuriesPresentation = buildHomepageModulePresentation({
     source: "homepage-injuries",
     error: injuriesError,
     isEmpty: injuryUpdates.length === 0 && !injuriesError,
-    timestamp: snapshotGeneratedAt,
+    timestamp: injuryListReadAt ?? injuries[0]?.date ?? null,
     maxAgeHours: 18,
     emptyMessage: "No recent injury updates found.",
     staleMessage: "Injury updates may be out of date.",
@@ -421,7 +429,12 @@ export default function HomepageStandingsInjuriesSection({
           </button>
         </div>
 
-        {activeUpdatesTab !== "transactions" && injuriesPresentation.panelState ? (
+        {showInjuries && injuryListReadAt ? (
+          <time dateTime={injuryListReadAt} style={{ padding: "6px 12px", fontSize: "0.875rem" }}>
+            List read at {formatClock(zonedParts(new Date(injuryListReadAt), HOMEPAGE_TIME_ZONE))} ET
+          </time>
+        ) : null}
+        {showInjuries && injuriesPresentation.panelState ? (
           <PanelStatus
             state={injuriesPresentation.panelState}
             message={injuriesPresentation.message ?? ""}
@@ -461,6 +474,7 @@ export default function HomepageStandingsInjuriesSection({
               <tbody>
                 {currentPageUpdates.map((injury) => {
                   const teamAbbrev = injury.team?.toUpperCase() ?? "NHL";
+                  const reportDay = injury.kind === "injury" && !injury.newsTimestamp;
                   const playerId = injury.player?.id;
                   const rowClassName =
                     injury.statusState === "returning"
@@ -487,10 +501,10 @@ export default function HomepageStandingsInjuriesSection({
                       <tr className={summaryRowClassName}>
                         <td className={styles.dateColumn}>
                           <span className={styles.dateLong}>
-                            {formatHomepageDate(injury.date)}
+                            {formatHomepageDate(injury.date, reportDay)}
                           </span>
                           <span className={styles.dateShort}>
-                            {formatHomepageShortDate(injury.date)}
+                            {formatHomepageShortDate(injury.date, reportDay)}
                           </span>
                         </td>
                         <td className={styles.teamColumn}>
@@ -569,7 +583,7 @@ export default function HomepageStandingsInjuriesSection({
                               ? SHOW_PIPELINE_TIMES
                                 ? `Published ${formatHomepageTimestamp(injury.date) || "unavailable"} · Observed ${formatHomepageTimestamp(injury.observedAt) || "unavailable"}`
                                 : formatHomepageTimestamp(injury.observedAt ?? injury.date) || "Time unavailable"
-                              : formatHomepageTimestamp(injury.date)}
+                              : formatHomepageTimestamp(injury.date, reportDay)}
                             {injury.sourceAttribution
                               ? ` · ${injury.sourceAttribution}`
                               : " · Source unavailable"}
@@ -581,7 +595,7 @@ export default function HomepageStandingsInjuriesSection({
                 })}
               </tbody>
             </table>
-          ) : <p className={styles.inlineEmptyState}>
+          ) : showInjuries && injuriesPresentation.panelState ? null : <p className={styles.inlineEmptyState}>
             {activeUpdatesTab === "transactions" ? "No published transaction updates are available right now." : "No recent updates are available right now."}
           </p>}
         </div>
