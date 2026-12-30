@@ -119,6 +119,76 @@ describe("Today's moves", () => {
           expect([result.matchup, result.tonight]).toEqual([[], []]);
       });
     });
+    describe("a pickup idle on the date of the reset", () => {
+      const scheduled = (list: (Row & { hours: number[] })[], zone: string, slots: Slots, bench = 0, adds = 1) => {
+        const snapshot = week(list, slots, bench, adds, { rules: { acquisitionTiming: "next_day", waivers: { mode: "priority", remainingBudget: null } } });
+        snapshot.context.timeZone = zone;
+        for (const row of list) row.on.forEach((day, index) => {
+          const game = snapshot.games.find(item => item.id === `${row.id}-${day}`)!;
+          game.startsAt = new Date(Date.parse(WEEK[day] + "T00:00:00Z") + row.hours[index] * 3600000).toISOString();
+          game.date = localDate(game.startsAt, zone);
+          const forecast = snapshot.forecasts.find(item => item.gameId === game.id)!;
+          forecast.expiresAt = forecast.issuedContext!.scheduledAt = game.startsAt;
+        });
+        return snapshot;
+      };
+      const later = (hour: number, clearsAt?: string) => [
+        { id: "Rowan", own: true, on: [0], hours: [hour], value: 6 },
+        { id: "Lee", own: true, on: [1], hours: [23], value: 2 },
+        { id: "Kit", on: [2], hours: [23], value: 4, clearsAt },
+      ];
+      it.each(goals)("keeps Rowan's start and adds Kit only to the matchup under %s", goal => {
+        for (const [zone, hour] of [["America/St_Johns", 26.5], ["America/Halifax", 27], ["America/New_York", 26.5]] as const) {
+          for (const ms of [-1, 0, 1]) for (const reverse of [false, true]) {
+            const list = later(hour + ms / 3600000);
+            const snapshot = scheduled(reverse ? list.reverse() : list, zone, { C: 2, G: 0 });
+            const { today, next } = rank(snapshot, goal, ["Lee"]);
+            expect(today).toBeNull();
+            expect(next!.day).toBe(WEEK[1]);
+            expect(rows(next!.matchup), `${zone} ${ms} ${reverse}`).toEqual([["Kit", "Rowan", 0, 0, 1, 4]]);
+            expect(next!.tonight).toEqual([]);
+            expect(next!.matchup[0]).toMatchObject({ budgetVerified: true, effectiveAt: "2026-10-27T07:00:00.000Z" });
+          }
+        }
+      });
+      it("keeps the actual claim time and refuses claims at or after Tuesday's first lock", () => {
+        const claim = (at: string) => rank(scheduled(later(26.5, at), "America/St_Johns", { C: 2, G: 0 }), "outcome", ["Lee"]).next!;
+        const clears = "2026-10-27T22:59:59.999Z";
+        expect(claim(clears).matchup).toMatchObject([{ playerId: "Kit", dropPlayerId: "Rowan", claim: true, effectiveAt: clears, matchup: { games: 1, points: 4 } }]);
+        for (const at of ["2026-10-27T23:00:00Z", "2026-10-27T23:00:00.001Z"])
+          expect(claim(at)).toMatchObject({ tonight: [], matchup: [] });
+      });
+      it("compares a drop at reset even when the same player was tried on reserve at request time", () => {
+        const [rowan, lee, kit] = later(26.5);
+        const snapshot = scheduled([{ ...rowan, reserve: ["IR"] }, lee, { ...kit, value: 8 }], "America/St_Johns", { C: 2, G: 0, IR: 1 });
+        const moves = rank(snapshot, "outcome", ["Lee"]).next!;
+        // Reserve would lose six points at midnight. A drop at 07:00Z preserves all six.
+        expect(moves.matchup).toMatchObject([{ playerId: "Kit", dropPlayerId: "Rowan", reserve: null, matchup: { games: 1, points: 8 } }]);
+        expect(moves.tonight).toEqual([]);
+      });
+      it("keeps the better legal drop when the pickup first plays after local midnight on the next slate (London 35/206)", () => {
+        // Hours past UTC midnight of each schedule day. Games beyond the league's last date are excluded.
+        const snapshot = scheduled([
+          { id: "own0", own: true, positions: ["C", "D"], on: [0, 1, 4, 5], hours: [26, 26.5, 23, 26.5], value: 3.7 },
+          { id: "own1", own: true, positions: ["C", "D"], on: [0, 1, 3, 4, 6], hours: [23, 23, 26.5, 24, 17], value: 1.7, reserve: ["IR"] },
+          { id: "own2", own: true, on: [1, 2, 3], hours: [26.5, 24, 24], value: 6.1 },
+          { id: "own3", own: true, on: [1, 4], hours: [17, 26], value: 6.9 },
+          { id: "own4", own: true, on: [2, 3, 4], hours: [23, 24, 27.5], value: 3.9 },
+          { id: "free0", positions: ["D"], on: [0, 3, 5], hours: [26.5, 26, 17], value: 1.7 },
+          { id: "free1", on: [0, 2, 4, 5], hours: [26, 17, 23, 26.5], value: 3.7 },
+          { id: "free2", positions: ["C", "D"], on: [1, 5, 6], hours: [24, 17, 23], value: 4.6 },
+          { id: "free3", on: [0, 6], hours: [17, 17], value: 4.7 },
+          { id: "free4", on: [0, 3, 4], hours: [26.5, 23, 24], value: 4.2 },
+          { id: "gown", own: true, goalie: true, on: [0, 3, 4, 5], hours: [27.5, 17, 27.5, 27], value: 3.4 },
+          { id: "gfree", goalie: true, on: [3, 4], hours: [27, 27.5], value: 3.2 },
+        ], "Europe/London", { C: 2, D: 1, G: 1 }, 2, 2);
+        const moves = rank(snapshot, "agp").next!;
+        for (const list of [moves.matchup, moves.tonight]) {
+          expect(list).toMatchObject([{ playerId: "free2", dropPlayerId: "own4", day: { games: 1, points: 4.6 }, matchup: { games: 1 } }]);
+          expect(list[0].matchup.points).toBeCloseTo(3.8, 8);
+        }
+      });
+    });
     it.each(goals)("so his game tonight costs nothing, under %s", goal => {
       const { day, matchup, tonight: first } = next([tonight, tomorrow], goal);
       expect([day, rows(matchup), rows(first)]).toEqual([WEEK[1], found, found]);
