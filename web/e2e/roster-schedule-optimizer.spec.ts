@@ -2933,7 +2933,7 @@ async function expectReadablePlanTags(plan: import("@playwright/test").Locator) 
   expect(clipped).toEqual([]);
 }
 
-async function openPlanGrid(page: import("@playwright/test").Page, rows: PlanRow[], slots: Record<string, number>, adds: number, chances: Record<string, (day: number) => number | null> = {}) {
+async function openPlanGrid(page: import("@playwright/test").Page, rows: PlanRow[], slots: Record<string, number>, adds: number, chances: Record<string, (day: number) => number | null> = {}, labels: "full" | "short" = "full") {
   const { workspace: base } = compactWorkspace(2), day = (index: number) => `2026-10-${String(5 + index).padStart(2, "0")}`;
   const players = rows.map(([name, team, position, rostered, , , droppable], index) => ({ ...continuity.fixturePlayer(index + 1, name, team), eligiblePositions: [position], playerClass: position === "G" ? "goalie" as const : "skater" as const,
     availability: rostered ? "rostered" as const : "free_agent" as const, canDrop: true, ownership: rostered && !droppable ? 60 : 5 }));
@@ -2950,7 +2950,25 @@ async function openPlanGrid(page: import("@playwright/test").Page, rows: PlanRow
   await page.goto("/roster-schedule-optimizer");
   await page.getByRole("button", { name: "Plan", exact: true }).first().click();
   const plan = page.getByRole("region", { name: "Suggested plan" });
-  await expect(plan).toContainText("ADD 1");
+  if (labels === "short") {
+    const move = plan.locator('[data-stream="1"][data-move]');
+    const count = move.locator("[data-strip]");
+    await expect(count).toBeVisible();
+    await expect(count).toHaveText("1/2");
+    await expect(move).toHaveAccessibleName(/Streaming spot 1: add 1 of 2, add Finley First, drop Hollis Hold,/);
+    const drop = move.getByText("Hold", { exact: true });
+    await expect(drop).toBeVisible();
+    const badge = await count.evaluate(el => el.getBoundingClientRect().toJSON());
+    const name = await drop.evaluate(el => el.getBoundingClientRect().toJSON());
+    expect(badge.right).toBeLessThanOrEqual(name.left);
+    expect(Math.abs(badge.y + badge.height / 2 - name.y - name.height / 2)).toBeLessThan(2);
+    const held = plan.locator('[data-stream="1"]:not([data-move])').first();
+    await expect(held.locator("[data-strip]")).toBeVisible();
+    await expect(held.locator("[data-strip]")).toHaveText("S1");
+    await expect(held).toHaveAccessibleName(/Finley First.*Streaming spot 1: held/);
+  } else {
+    await expect(plan).toContainText("ADD 1");
+  }
   await expectReadablePlanTags(plan);
   return plan;
 }
@@ -3022,7 +3040,7 @@ test("choosing a plan says so on phones and tablets, even with no other notice s
 test("the Plan grid keeps projected goalie starts apart from active games and names a goalie with no known chance", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const plan = await openPlanGrid(page, [["Riley Rock", "NJD", "C", true, [1, 3, 5], 4], ["Pax Glover", "NYI", "G", true, [1], 5], ["Hollis Hold", "BUF", "C", true, [], 0, true], ["Devin Dunn", "ANA", "C", true, [], 0, true], ["Finley First", "TOR", "C", false, [0, 2, 6], 2], ["Gale Guard", "MTL", "G", false, [0, 2, 3, 6], 4]], { C: 1, G: 1, BN: 2 }, 2,
-    { "Pax Glover": () => .8, "Gale Guard": day => day === 3 ? null : .35 });
+    { "Pax Glover": () => .8, "Gale Guard": day => day === 3 ? null : .35 }, "short");
   await expect(plan.getByRole("group", { name: "Plan against Hold" }).locator("[data-net]")).toContainText("+3 AGP, +1.05 proj. G starts");
   await expect(plan.getByText("Partial: start chance not known for Gale Guard.")).toBeVisible();
   const nets = plan.getByRole("row", { name: /^Change that day/ }).getByRole("cell");
