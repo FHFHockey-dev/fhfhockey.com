@@ -1,0 +1,398 @@
+// @vitest-environment jsdom
+import { cleanup, render, within } from "@testing-library/react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+import type { ContextualRankingComparisonResponse } from "lib/rankings/comparison";
+import { getDefaultMatrixMetricColumns, getMatrixMetricColumn, MATRIX_METRIC_GROUPS } from "lib/rankings/matrixMetricRegistry";
+import type { PlayerMatrixMetricCell, PlayerMatrixResponse, PlayerMatrixRow } from "lib/rankings/playerMatrix";
+
+import ComparisonSummaryPanel from "./ComparisonSummaryPanel";
+import PlayerMatrixTable from "./PlayerMatrixTable";
+import PlayerSnapshotPanel from "./PlayerSnapshotPanel";
+
+const metric = "points_per_60";
+const column = getMatrixMetricColumn(metric)!;
+const date = "2091-01-14";
+const groupText = {
+  ev: "Each skater is ranked against all skaters in the league in the same spot in their last game, such as first line or second pair",
+  pp: "Each skater is ranked against his power-play unit",
+  pk: "Each skater is ranked against his penalty-kill group",
+  all: "Each skater is ranked against all skaters",
+  forward: "Each skater is ranked against forwards",
+  defense: "Each skater is ranked against defensemen",
+  unknown: "Ranking group unavailable",
+  mixed: "Each skater is ranked against his own group; it can differ by column",
+  snapshotMixed: "Ranked with his own group; it can differ by column",
+  comparisonMixed: "Ranking groups can differ by skater or column",
+};
+
+const partialGroup = "; for some values the group isn't known";
+const shortLine = "Ranked league-wide with first lines of the last game";
+
+function skater(key: string, id = 701): PlayerMatrixRow {
+  const isDefense = key === "P2" || key === "defense" || key === "D";
+  const scope = { rank: 3, percentile: 75, qualifiedPeerCount: 9, peerGroupKey: key };
+  const cell: PlayerMatrixMetricCell = {
+    ...column, metricKey: metric, rawValue: 2.5, formattedValue: "2.50", rank: 3,
+    percentile: 75, qualifiedPeerCount: 9, availabilityState: "available",
+    availabilityReason: null, sampleConfidence: "high", sourceQualityFlags: [], warnings: [], snapshotDate: date,
+    rankScopes: { overall: scope, deployment: scope },
+  };
+  return {
+    entity: { id, name: id === 701 ? "Ivo Alder" : "Kit Wren", position: isDefense ? "D" : "C",
+      positionGroup: isDefense ? "defense" : "forward", imageUrl: null },
+    team: { id: 8100, name: "Harbor Lanterns", abbreviation: "HLN" },
+    deployment: { ev: isDefense ? "P2" : "L1", pp: "PP1", pk: "PK1", confidence: "medium" },
+    peerGroup: { key, type: key.startsWith("all") ? "all_skaters" : ["F","D","forward","defense"].includes(key) ? "position" : "deployment" },
+    sample: { gamesPlayed: 10, toiSeconds: 8000, toiPerGameSeconds: 800, minimumSampleMet: true, confidence: "high" },
+    sort: { metricKey: metric, rank: 3, percentile: 75, rankScopes: cell.rankScopes },
+    composite: null, metrics: { [metric]: cell }, tags: [], warnings: [],
+  };
+}
+
+function matrix(rows: PlayerMatrixRow[]): PlayerMatrixResponse {
+  return {
+    success: true, rows, selectedPlayerId: 701,
+    request: { entity: "skaters", season: 20902091, asOfDate: date, window: "last10",
+      position: "F", deployment: "L1", strength: "5v5", minGp: 3, minToiSeconds: 300,
+      teamId: null, search: null, peerGroupType: "deployment", sortMetric: metric,
+      sortDirection: "desc", sampleConfidence: "all", page: 1, pageSize: 10,
+      selectedPlayerId: 701, rankingSourcePreference: "entity_metric_rankings" },
+    meta: { generatedAt: date, rowCount: rows.length, totalRankedRows: rows.length, page: 1, pageSize: 10,
+      pageCount: 1, sortMetric: metric, sortDirection: "desc", metricGroups: MATRIX_METRIC_GROUPS,
+      metricColumns: [column], plannedMetrics: [], unavailableMetrics: [], colorScaleBands: [],
+      activePeerGroupDescription: "L1", snapshotDate: date, latestAvailableSnapshotDate: date,
+      snapshotUpdatedAt: date, snapshotSelectionReason: null, sourceTable: "entity_metric_rankings", message: null },
+  };
+}
+
+function readerViews(rows: PlayerMatrixRow[], mode: "overall" | "deployment", payload = matrix(rows)) {
+  const comparison: ContextualRankingComparisonResponse = {
+    success: true, version: "contextual_ranking_comparison_v1", status: "available",
+    request: { entity: "skaters", season: 20902091, window: "last10", metric, subjectCount: rows.length },
+    metricColumns: [{metricKey: metric, label: "Points/60", lowerIsBetter: false, source: "invented"}], source: null,
+    subjects: rows.map(row => ({key: String(row.entity.id), label: row.entity.name!, row,
+      status: "available", reason: null, caveats: []})), caveats: [],
+  };
+  return [
+    <PlayerMatrixTable payload={payload} selectedPlayerId={701} isLoading={false}
+      rankMode={mode} onPageChange={vi.fn()} onPageSizeChange={vi.fn()} onSelectPlayer={vi.fn()} onSortMetric={vi.fn()} />,
+    <PlayerSnapshotPanel payload={payload} selectedPlayerId={701} rankMode={mode} rankContext={payload.request} />,
+    <ComparisonSummaryPanel payload={comparison} isLoading={false} rankContext={payload.request} />,
+  ];
+}
+
+function draw(rows: PlayerMatrixRow[], mode: "overall" | "deployment" = "deployment", payload = matrix(rows)) {
+  return readerViews(rows, mode, payload).map(view => renderToStaticMarkup(view));
+}
+
+function expectLabels(markup: string[], words: string[]) {
+  markup.forEach((html, i) => {
+    expect(html.replaceAll("&#x27;", "\'").split(">"+words[i]+"<").length - 1).toBe(1);
+    expect(html).not.toMatch(/Last \d+ team games:| · mixed| · steady/);
+  });
+}
+
+describe("skater rank basis on the existing three readers", () => {
+  it.each([
+    ["L1", groupText.ev, "Ranked league-wide with first lines of the last game"],
+    ["P2", groupText.ev, "Ranked league-wide with second pairs of the last game"],
+    ["PP1", groupText.pp, "Ranked with his power-play unit"],
+    ["PK1", groupText.pk, "Ranked with his penalty-kill group"],
+    ["all", groupText.all, "Ranked with all skaters"],
+    ["all_skaters", groupText.all, "Ranked with all skaters"],
+    ["forward", groupText.forward, "Ranked with forwards"],
+    ["D", groupText.defense, "Ranked with defensemen"],
+    ["unknown", groupText.unknown, groupText.unknown],
+  ])("names returned group %s even if a control suggests another scope", (key, long, short) => {
+    expectLabels(draw([skater(key)]), [long, short, long]);
+  });
+
+  it("combines lines and pairs once across two skaters", () => {
+    expectLabels(draw([skater("L1"), skater("P2",702)]),
+      [groupText.ev, "Ranked league-wide with first lines of the last game", groupText.ev]);
+  });
+
+  it("keeps the Snapshot sentence inside its existing fact without nesting another fact card", () => {
+    const [, snapshot] = draw([skater("L1")]);
+    expect(snapshot).not.toMatch(/<dd>[^<]*<div[^>]*>Ranked with/);
+  });
+
+  it("explains different known groups across two subjects", () => {
+    expectLabels(draw([skater("all"), skater("PP1",702)]),
+      [groupText.mixed, "Ranked with all skaters", groupText.comparisonMixed]);
+  });
+
+  it("follows the actual scoped numbers and Comparison's separate raw number", () => {
+    const row = skater("forward");
+    const scopes = {overall: {rank: 8, percentile: 60, qualifiedPeerCount: 18, peerGroupKey: "all"},
+      deployment: {rank: 1, percentile: 100, qualifiedPeerCount: 4, peerGroupKey: "L1"}};
+    row.sort.rankScopes = row.metrics[metric].rankScopes = scopes;
+    const before = JSON.stringify(row);
+    expectLabels(draw([row]), [groupText.ev, "Ranked league-wide with first lines of the last game", groupText.forward]);
+    const html = draw([row],"overall");
+    expectLabels(html, [groupText.all,"Ranked with all skaters",groupText.forward]);
+    expect(html[0]).toContain("Overall Rank 8");
+    expect(html[2]).toContain("rank 3 of 9");
+    expect(JSON.stringify(row)).toBe(before);
+  });
+
+  it("uses the raw position pool for absent scopes, even in deployment mode", () => {
+    const row = skater("defense");
+    delete row.sort.rankScopes;
+    delete row.metrics[metric].rankScopes;
+    expectLabels(draw([row]), [groupText.defense,"Ranked with defensemen",groupText.defense]);
+  });
+
+  it("identifies mixed groups if rank and percentile use different pools", () => {
+    const row = skater("all");
+    const partial = {rank: 1, percentile: null, peerGroupKey: "L1", qualifiedPeerCount: 7};
+    row.sort.rankScopes = row.metrics[metric].rankScopes = {overall: null, deployment: partial};
+    expectLabels(draw([row]), [groupText.mixed,groupText.snapshotMixed,groupText.all]);
+  });
+
+  it("treats an unlabelled scoped value as unknown, without matching by number", () => {
+    const row = skater("L1");
+    row.metrics[metric].rankScopes!.deployment!.peerGroupKey = null;
+    expectLabels(draw([row]), [groupText.unknown,groupText.unknown,groupText.ev]);
+  });
+
+  it("does not invent a last-game role from a conflicting EV badge", () => {
+    const row = skater("L1"); row.deployment.ev = "L3";
+    expectLabels(draw([row]), [groupText.unknown,groupText.unknown,groupText.unknown]);
+  });
+
+  it("makes no group claim for a skater without any ranked value", () => {
+    const row = skater("L1");
+    row.sort = {...row.sort, rank: null, percentile: null, rankScopes: undefined};
+    row.metrics[metric] = {...row.metrics[metric], rank: null, percentile: null, rankScopes: undefined};
+    expectLabels(draw([row]), [groupText.unknown,groupText.unknown,groupText.unknown]);
+  });
+
+  it("checks the other visible metric groups, independent of the selected sort", () => {
+    const row = skater("L1");
+    row.metrics.goals_per_60 = {...row.metrics[metric], metricKey: "goals_per_60",
+      rankScopes: {overall: null, deployment: {rank: 2, percentile: 70, qualifiedPeerCount: 8, peerGroupKey: "all"}}};
+    expectLabels(draw([row]), [groupText.ev, groupText.snapshotMixed, groupText.ev]);
+    const page = matrix([row]);
+    page.meta.metricColumns.push(getMatrixMetricColumn("goals_per_60")!);
+    const html = renderToStaticMarkup(<PlayerMatrixTable payload={page} selectedPlayerId={701} isLoading={false}
+      rankMode="deployment" onPageChange={vi.fn()} onPageSizeChange={vi.fn()} onSelectPlayer={vi.fn()} onSortMetric={vi.fn()} />);
+    expect(html).toContain(">"+groupText.mixed+"<");
+  });
+
+  it("keeps an earlier metric fallback from borrowing the current game's line", () => {
+    const row = skater("L1");
+    row.metrics.goals_per_60 = {...row.metrics[metric], metricKey: "goals_per_60",
+      rankScopes: undefined, snapshotDate: "2091-01-11"};
+    expectLabels(draw([row]), [groupText.ev, shortLine+partialGroup, groupText.ev]);
+  });
+  it("retains a common basis with one unknown skater in ten", () => {
+    const rows = Array.from({length: 10}, (_, i) => skater(i === 9 ? "unknown" : "L1", 701+i));
+    expectLabels(draw(rows), [groupText.ev+partialGroup, shortLine, groupText.ev+partialGroup]);
+  });
+
+  it.each(["PP1", "PK1"] as const)("names the actual even-strength pool under the %s deployment filter", unit => {
+    const row = skater(unit);
+    const isDefense = unit === "PK1";
+    if (isDefense) {
+      row.entity.positionGroup = "defense";
+      row.entity.position = "D";
+      row.deployment.ev = "P2";
+    }
+    const scopes = {overall: null, deployment: {rank: 1, percentile: 100, qualifiedPeerCount: 4, peerGroupKey: row.deployment.ev}};
+    row.sort.rankScopes = row.metrics[metric].rankScopes = scopes;
+    const page = matrix([row]);
+    page.request.deployment = unit;
+    expectLabels(draw([row], "deployment", page), [
+      "Each skater is ranked against the same even-strength line or pair as in his last game",
+      isDefense ? "Ranked with the even-strength pair of his last game" : "Ranked with the even-strength line of his last game",
+      isDefense ? groupText.pk : groupText.pp,
+    ]);
+  });
+
+  it.each(["pp", "pk"] as const)("uses the raw EV group in Comparison under %s strength", strength => {
+    const row = skater("L1");
+    const unit = strength === "pp" ? "PP1" : "PK1";
+    const scopes = {overall: null, deployment: {rank: 2, percentile: 60, qualifiedPeerCount: 4, peerGroupKey: unit}};
+    row.sort.rankScopes = row.metrics[metric].rankScopes = scopes;
+    const page = matrix([row]);
+    page.request.deployment = "all";
+    page.request.strength = strength;
+    expectLabels(draw([row], "deployment", page), [
+      strength === "pp" ? groupText.pp : groupText.pk,
+      strength === "pp" ? "Ranked with his power-play unit" : "Ranked with his penalty-kill group",
+      "Each skater is ranked against the same even-strength line or pair as in his last game",
+    ]);
+  });
+
+  it("retains the common basis when one of twelve visible metric dates is older", () => {
+    const row = skater("L1");
+    const page = matrix([row]);
+    const columns = getDefaultMatrixMetricColumns({strength: "5v5"}).filter(c => c.groupKey !== "overall_context").slice(0,12);
+    expect(columns).toHaveLength(12);
+    expect(columns.some(c => c.metricKey === metric)).toBe(true);
+    const older = columns.find(c => c.metricKey !== metric)!.metricKey;
+    for (const c of columns) {
+      row.metrics[c.metricKey] = {...row.metrics[metric], metricKey: c.metricKey, groupKey: c.groupKey,
+        snapshotDate: c.metricKey === older ? "2091-01-11" : date};
+    }
+    page.meta.metricColumns = columns;
+    expect(Object.values(row.metrics).filter(c => c.snapshotDate !== date)).toHaveLength(1);
+    expectLabels(draw([row], "deployment", page), [groupText.ev+partialGroup, shortLine+partialGroup, groupText.ev]);
+  });
+
+  it("keeps the mixed wording when one other skater has an unknown group", () => {
+    expectLabels(draw([skater("all"), skater("PP1",702), skater("unknown",703)]),
+      [groupText.mixed, "Ranked with all skaters", groupText.comparisonMixed]);
+  });
+
+  it("keeps the original sentence for all known rows and the unavailable sentence for none", () => {
+    const keys = ["L1", "unknown"];
+    for (const key of keys) {
+      const rows = Array.from({length: 10}, (_, i) => skater(key, 701+i));
+      expectLabels(draw(rows), key === "L1" ? [groupText.ev, shortLine, groupText.ev] : Array(3).fill(groupText.unknown));
+    }
+  });
+
+  it("replaces a known label on a filter switch in all three mounted readers", () => {
+    const known = [skater("L1")], next = [skater("unknown")];
+    const after = matrix(next);
+    after.request = {...after.request, position: "D", deployment: "all", peerGroupType: "position"};
+    const updated = readerViews(next, "deployment", after);
+    const mounts = readerViews(known, "deployment").map(view => render(view));
+    try {
+      mounts.forEach((mount, index) => {
+        const ui = within(mount.container);
+        const previous = index === 1 ? shortLine : groupText.ev;
+        expect(ui.getByText(previous)).toBeTruthy();
+        mount.rerender(updated[index]);
+        expect(ui.queryByText(previous)).toBeNull();
+        expect(ui.getByText(groupText.unknown)).toBeTruthy();
+      });
+    } finally {
+      cleanup();
+    }
+  });
+
+});
+
+const ratings = ["offense_rating", "defense_rating", "mcm_score"] as const;
+const ratingClause = "; Off, Def and MCM are ranked against all skaters";
+const teamSpot = "Each skater is ranked against skaters on his team in the same spot in their last game, such as first line or second pair";
+
+function seasonPage(rows: PlayerMatrixRow[], ratingKeys: readonly typeof ratings[number][] = []) {
+  const page = matrix(rows);
+  page.request = {...page.request, window: "season", deployment: "all", position: "all", peerGroupType: "all_skaters"};
+  for (const key of ratingKeys) {
+    const definition = getMatrixMetricColumn(key)!;
+    page.meta.metricColumns.push(definition);
+    for (const row of rows) {
+      row.metrics[key] = {...row.metrics[metric], ...definition, sourceQualityFlags: [...definition.sourceQualityFlags], rankScopes: {overall: null, deployment: null}};
+    }
+  }
+  return page;
+}
+
+function withSpot(rawKey: string, id = 701) {
+  const row = skater(rawKey, id);
+  const spot = {rank: 1, percentile: 100, qualifiedPeerCount: 24, peerGroupKey: row.deployment.ev};
+  row.sort.rankScopes = row.metrics[metric].rankScopes = {...row.sort.rankScopes!, deployment: spot};
+  return row;
+}
+
+describe("league and team pools of the displayed skater numbers", () => {
+  it.each([["F", "forwards"], ["D", "defensemen"]] as const)("names both team and %s in all three readers", (position, noun) => {
+    const row = skater("8100");
+    row.entity.positionGroup = position === "D" ? "defense" : "forward";
+    const page = seasonPage([row]); Object.assign(page.request, {teamId: 8100, position, peerGroupType: "team"});
+    const long = "Each skater is ranked against his team's "+noun;
+    expectLabels(draw([row], "overall", page), [long, "Ranked with his team's "+noun, long]);
+  });
+
+  it("separates the team's full Overall stats from ratings and raw Comparison restricted to its first line", () => {
+    const row = withSpot("8100");
+    row.metrics[metric].rankScopes!.overall!.qualifiedPeerCount = 20;
+    const page = seasonPage([row], ratings);
+    Object.assign(page.request, {teamId: 8100, deployment: "L1", peerGroupType: "team"});
+    const clause = "; Off, Def and MCM are ranked against his team's first line";
+    expectLabels(draw([row], "overall", page), [
+      "Each skater is ranked against his teammates"+clause,
+      "Ranked with his teammates"+clause,
+      "Each skater is ranked against his team's first line",
+    ]);
+    expectLabels(draw([row], "deployment", page), [teamSpot+clause,
+      "Ranked with his team's first line of the last game"+clause, "Each skater is ranked against his team's first line"]);
+  });
+
+  it("uses TJ's exact season sentence and the ratings actually visible", () => {
+    const row = withSpot("all"); const page = seasonPage([row], ratings);
+    expectLabels(draw([row], "deployment", page), [groupText.ev+ratingClause, shortLine+ratingClause, groupText.all]);
+    page.meta.metricColumns = page.meta.metricColumns.filter(c => c.metricKey === metric || c.metricKey === "offense_rating");
+    expectLabels(draw([row], "deployment", page), [groupText.ev+"; Off is ranked against all skaters", shortLine+ratingClause, groupText.all]);
+    page.meta.metricColumns = [column];
+    expectLabels(draw([row], "deployment", page), [groupText.ev, shortLine+ratingClause, groupText.all]);
+  });
+
+  it("omits the ratings clause for unpublished last-ten ratings", () => {
+    const row = withSpot("all"); const page = seasonPage([row], ratings);
+    page.request.window = "last10";
+    for (const k of ratings) Object.assign(row.metrics[k], {availabilityState:"unavailable", rawValue:null, rank:null, percentile:null});
+    expectLabels(draw([row], "deployment", page), [groupText.ev, shortLine, groupText.all]);
+  });
+
+  it("names a missing spot only when the displayed statistic really falls back", () => {
+    const unplaced = skater("all",702); unplaced.deployment.ev = null;
+    unplaced.sort.rankScopes = unplaced.metrics[metric].rankScopes = {overall:null, deployment:null};
+    const placed = withSpot("all"); const rows=[placed,unplaced]; const page=seasonPage(rows,ratings);
+    const before=JSON.stringify(rows);
+    expectLabels(draw(rows,"deployment",page), [groupText.ev+ratingClause+"; skaters without a spot are ranked against all skaters",
+      shortLine+ratingClause, groupText.all]);
+    expect(JSON.stringify(rows)).toBe(before);
+    const one=seasonPage([unplaced]); one.selectedPlayerId=unplaced.entity.id;
+    const only = renderToStaticMarkup(<PlayerSnapshotPanel payload={one} selectedPlayerId={unplaced.entity.id} rankMode="deployment" />);
+    expect(only).toContain("No last-game spot; ranked with all skaters");
+    unplaced.peerGroup.key="unknown";
+    expectLabels(draw(rows,"deployment",page), [groupText.ev+ratingClause+partialGroup, shortLine+ratingClause, groupText.all+partialGroup]);
+  });
+
+  it("uses the team's actual pool when no deployment spot exists", () => {
+    const placed=withSpot("8100"), missing=skater("8100",702);
+    missing.deployment.ev=null; missing.sort.rankScopes=missing.metrics[metric].rankScopes={overall:null,deployment:null};
+    const page=seasonPage([placed,missing],ratings); Object.assign(page.request,{teamId:8100,position:"F",peerGroupType:"team"});
+    const clause="; Off, Def and MCM are ranked against his team's forwards";
+    expectLabels(draw([placed,missing],"deployment",page), [teamSpot+clause+"; skaters without a spot are ranked against their team's forwards",
+      "Ranked with his team's first line of the last game"+clause,"Each skater is ranked against his team's forwards"]);
+  });
+
+  it("keeps the narrower raw group when the Overall scope is genuinely missing", () => {
+    const row=skater("8100"); row.metrics[metric].rankScopes=row.sort.rankScopes={overall:null,deployment:null};
+    const page=seasonPage([row]); Object.assign(page.request,{teamId:8100,position:"F",deployment:"L1",peerGroupType:"team"});
+    const str="Each skater is ranked against his team's first line";
+    expectLabels(draw([row],"overall",page),[str,"Ranked with his team's first line",str]);
+  });
+});
+
+it("withholds contradictory team and position evidence, including a cached card", () => {
+  const row=skater("8100");
+  const page=seasonPage([row]);
+  Object.assign(page.request,{teamId:8100,position:"D",peerGroupType:"team"});
+  expectLabels(draw([row],"overall",page),Array(3).fill(groupText.unknown));
+});
+
+it("keeps the position restriction for a proven special-teams unit on the selected team", () => {
+  const row=skater("PP1"); const page=seasonPage([row]);
+  Object.assign(page.request,{teamId:8100,position:"F",deployment:"PP1"});
+  const pool="forwards in his team's first power-play unit";
+  expectLabels(draw([row],"deployment",page),["Each skater is ranked against "+pool,"Ranked with "+pool,"Each skater is ranked against "+pool]);
+});
+
+it("withholds an indistinguishable team Overall fallback while naming the raw first-line pool", () => {
+  const row = skater("8100");
+  const page = seasonPage([row]);
+  Object.assign(page.request, {teamId: 8100, deployment: "L1", peerGroupType: "team"});
+  expectLabels(draw([row], "overall", page), [
+    groupText.unknown, groupText.unknown, "Each skater is ranked against his team's first line",
+  ]);
+});

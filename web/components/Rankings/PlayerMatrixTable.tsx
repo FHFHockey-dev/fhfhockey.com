@@ -19,6 +19,7 @@ import {
 import { formatCaveats } from "./caveatLabels";
 import ScoreText from "./ScoreText";
 import ScrollRegion from "./ScrollRegion";
+import { matrixRankBasis } from "./skaterRankBasis";
 
 import styles from "styles/Rankings.module.scss";
 
@@ -529,6 +530,11 @@ export default function PlayerMatrixTable({
 
   return (
     <section className={styles.matrixSection}>
+      {payload && !isLoading && !errorMessage && payload.rows.length > 0 && (
+        <p className={styles.snapshotMuted}>
+          {matrixRankBasis(payload.rows, activeRankMode, payload.meta.metricColumns.map(column => column.metricKey), payload.request)}
+        </p>
+      )}
       {payload?.meta.unavailableMetrics.length ? (
         <div className={styles.inlineNotice}>
           Some requested metrics are unavailable in this context:{" "}

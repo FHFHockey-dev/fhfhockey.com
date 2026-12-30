@@ -21,6 +21,7 @@ import {
 } from "lib/rankings/skaterCompositeMethodology";
 
 import { getScoreTileTone } from "./matrixScoreFormatting";
+import { snapshotRankBasis, type SkaterRankContext } from "./skaterRankBasis";
 
 import styles from "styles/Rankings.module.scss";
 
@@ -32,6 +33,7 @@ type PlayerSnapshotPanelProps = {
   snapshotRow?: PlayerMatrixRow | null;
   label?: string;
   rankMode?: SnapshotRankMode;
+  rankContext?: SkaterRankContext;
 };
 
 const SNAPSHOT_METRICS = [
@@ -306,6 +308,7 @@ export default function PlayerSnapshotPanel({
   snapshotRow,
   label = "Player snapshot",
   rankMode = "overall",
+  rankContext,
 }: PlayerSnapshotPanelProps) {
   const row = selectedRow(payload, selectedPlayerId, snapshotRow);
 
@@ -355,7 +358,10 @@ export default function PlayerSnapshotPanel({
       <dl className={styles.snapshotFacts}>
         <div>
           <dt>Deployment</dt>
-          <dd>{formatDeploymentLabel(row.deployment)}</dd>
+          <dd>
+            {formatDeploymentLabel(row.deployment)}
+            <p className={styles.snapshotMuted}>{snapshotRankBasis(row, rankMode, rankContext ?? payload?.request)}</p>
+          </dd>
         </div>
         <div>
           <dt>GP</dt>

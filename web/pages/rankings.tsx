@@ -2045,6 +2045,7 @@ export default function RankingsPage() {
                 </button>
               ) : null}
                 <PlayerSnapshotPanel
+                  rankContext={filters}
                   payload={matrixData ?? null}
                   selectedPlayerId={selectedPlayerId}
                   snapshotRow={selectedSkaterSnapshotRow}
@@ -2052,6 +2053,7 @@ export default function RankingsPage() {
                   rankMode={rankMode}
                 />
                 <ComparisonSummaryPanel
+                  rankContext={filters}
                   payload={comparisonData ?? null}
                   isLoading={comparisonLoading}
                   errorMessage={

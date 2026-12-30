@@ -3,6 +3,7 @@ import { formatPercentile, formatSampleConfidence, formatSampleMinimums, formatT
 import type { TrendingResponse } from "lib/rankings/trending";
 
 import { formatCaveat, formatCaveats } from "./caveatLabels";
+import { comparisonRankBasis, type SkaterRankContext } from "./skaterRankBasis";
 
 import styles from "styles/Rankings.module.scss";
 
@@ -22,6 +23,7 @@ type ComparisonSummaryPanelProps = {
   isLoading: boolean;
   errorMessage?: string;
   opportunityRows?: TrendingResponse["rows"];
+  rankContext?: SkaterRankContext;
 };
 
 function metricsFor(row: ComparisonRow | null) {
@@ -121,6 +123,7 @@ export default function ComparisonSummaryPanel({
   isLoading,
   errorMessage,
   opportunityRows = [],
+  rankContext,
 }: ComparisonSummaryPanelProps) {
   const primaryMetricKey = payload?.request.metric ?? null;
   const primaryColumn = payload?.metricColumns.find(
@@ -136,6 +139,11 @@ export default function ComparisonSummaryPanel({
             ? `${payload.request.subjectCount} subject${payload.request.subjectCount === 1 ? "" : "s"} against the same filters`
             : "Selected row against the current filters"}
         </p>
+        {payload?.request.entity === "skaters" && !isLoading && !errorMessage && payload.subjects.length > 0 && (
+          <p>{comparisonRankBasis(payload.subjects.map(({ row }) =>
+            row && "deployment" in row ? row : null
+          ), payload.request.metric, rankContext)}</p>
+        )}
       </header>
 
       {isLoading ? <p className={styles.snapshotMuted}>Loading comparison...</p> : null}
