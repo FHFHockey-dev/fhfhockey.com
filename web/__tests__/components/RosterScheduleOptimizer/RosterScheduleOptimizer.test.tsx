@@ -2548,7 +2548,21 @@ describe("RosterScheduleOptimizer workspace", () => {
     await act(async () => {});
     const step = nextSteps();
     expect(step.getByText(/It already holds 1 player and keeps its name; check they are this team's before you add more\./)).toBeTruthy();
-    fireEvent.click(step.getByRole("button", { name: "Use Manual roster" }));
+    const scrollDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scrollIntoView });
+    try {
+      fireEvent.click(step.getByRole("button", { name: "Use Manual roster" }));
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const rosterInput = screen.getByRole("searchbox", { name: "Find a player" });
+      expect(document.activeElement).toBe(rosterInput);
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(scrollIntoView.mock.contexts[0]).toBe(rosterInput);
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    } finally {
+      if (scrollDescriptor) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", scrollDescriptor);
+      else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+    }
     await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!).context).toMatchObject({ provider: "manual", teamId: "manual", leagueId: "fx-league" }));
     expect(JSON.parse(window.localStorage.getItem(activeKey())!).roster).toEqual(workspace.roster);
   });
