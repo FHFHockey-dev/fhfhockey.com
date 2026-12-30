@@ -939,8 +939,19 @@ for (const width of [1440, 520]) test(`Game Grid UI corrections keep info readab
     await readable();
   }
   await page.screenshot({ path: testInfo.outputPath(`game-grid-help-short-${width}.png`), fullPage: false });
+  const formula = dialog.locator('details');
+  const calculation = formula.locator('summary');
+  await expect(formula).toHaveJSProperty('open', false);
+  await expect(dialog.getByText("This is a schedule guide, not a projection of player starts. Opponents and win odds don't count.",
+    { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(calculation).toHaveText("How it's calculated");
+  await expect(calculation).toBeInViewport();
+  await calculation.click();
+  await expect(formula).toHaveJSProperty('open', true);
   await dialog.evaluate(node => { node.scrollTop = node.scrollHeight; });
-  await expect(dialog.getByText(/not a fantasy projection\.$/)).toBeInViewport();
+  await expect(dialog.getByText("Each extra game costs more on a busy night. A busier average can still win. " +
+    "In the week of November 23, 2026, Montréal (7, 13, 14) ranks ahead of Boston (2, 14, 15). " +
+    "Both have three games and one off-night.", { exact: true })).toBeInViewport({ ratio: 1 });
   await dialog.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(help).toBeFocused();
