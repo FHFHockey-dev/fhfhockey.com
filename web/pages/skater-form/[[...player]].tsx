@@ -1,4 +1,4 @@
-import type { GetStaticPaths, GetStaticProps } from "next";
+import type { GetServerSideProps } from "next";
 import { NextSeo } from "next-seo";
 import { useRouter } from "next/router";
 import React from "react";
@@ -9,18 +9,17 @@ import NameSearchBar from "components/WiGO/NameSearchBar";
 import type { SkaterForm as Form } from "lib/skaterForm/skaterForm";
 
 type Props = { form: Form | null };
-const HOUR = 3600;
 
-export const getStaticPaths: GetStaticPaths = async () => ({ paths: [], fallback: "blocking" });
-
-/** One answer per skater, kept for an hour: the numbers change once a night. */
-export const getStaticProps: GetStaticProps<Props> = async ({ params }) => {
-  const parts = params?.player;
+/** The network keeps an answer for an hour and then asks again. A static page would first show the old answer, however old, and "last five games" would be wrong. */
+export const getServerSideProps: GetServerSideProps<Props> = async ({ params, res }) => {
+  const keep = (seconds: number) => res.setHeader("Cache-Control", `public, s-maxage=${seconds}`), parts = params?.player;
+  keep(3600);
   if (!parts || parts.length === 0) return { props: { form: null } };
   if (!Array.isArray(parts) || parts.length !== 1 || !/^[1-9]\d{6}$/.test(parts[0])) return { notFound: true };
   const { readSkaterForm } = await import("lib/skaterForm/skaterForm.server");
   const form = await readSkaterForm(Number(parts[0]));
-  return form ? { props: { form }, revalidate: form.status === "unavailable" ? 60 : HOUR } : { notFound: true, revalidate: HOUR };
+  if (form?.status === "unavailable") keep(60);
+  return form ? { props: { form } } : { notFound: true };
 };
 
 export default function SkaterFormPage({ form }: Props) {

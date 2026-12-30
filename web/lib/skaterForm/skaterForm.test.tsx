@@ -131,14 +131,19 @@ describe("what a visitor sees", () => {
 });
 
 describe("the page", () => {
+  const ask = (page: typeof import("../../pages/skater-form/[[...player]]")) => async (player?: string[]): Promise<any> => { let kept: unknown; const answer = await page.getServerSideProps({ params: { player }, res: { setHeader: (name: string, value: unknown) => { if (name === "Cache-Control") kept = value; } } } as any); return { ...answer, kept }; };
   const load = async () => { vi.resetModules(); const read = vi.fn(async (id: number) => id === ID ? form(season(21)) : id === 9009999 ? { status: "unavailable" as const, player: null } : null);
     vi.doMock("lib/skaterForm/skaterForm.server", () => ({ readSkaterForm: read })); return { read, page: await import("../../pages/skater-form/[[...player]]") }; };
-  it("reads only for a well-formed skater number, and keeps the answer for an hour", async () => {
-    const { read, page } = await load(), get = (player?: string[]) => page.getStaticProps({ params: { player } } as any) as Promise<any>;
+  it("reads only for a well-formed skater number", async () => {
+    const { read, page } = await load(), get = ask(page);
     expect(await get()).toMatchObject({ props: { form: null } }); for (const bad of [["x"], ["0900123"], ["9001234", "2"], ["1"], ["90012345"]]) expect(await get(bad)).toMatchObject({ notFound: true }); expect(read).not.toHaveBeenCalled();
-    expect(await get([String(ID)])).toMatchObject({ props: { form: { status: "available" } }, revalidate: 3600 }); expect(await get(["9000001"])).toMatchObject({ notFound: true, revalidate: 3600 }); expect(await get(["9009999"])).toMatchObject({ props: { form: { status: "unavailable" } }, revalidate: 60 });
-    expect(JSON.parse(JSON.stringify(await get([String(ID)])))).toEqual(await get([String(ID)])); // Next refuses undefined
-    expect(await page.getStaticPaths({} as any)).toEqual({ paths: [], fallback: "blocking" });
+    expect(await get([String(ID)])).toMatchObject({ props: { form: { status: "available" } } }); expect(await get(["9000001"])).toMatchObject({ notFound: true }); expect(await get(["9009999"])).toMatchObject({ props: { form: { status: "unavailable" } } }); expect(read).toHaveBeenCalledTimes(3);
+    const { kept: _, ...answer } = await get([String(ID)]); expect(JSON.parse(JSON.stringify(answer))).toEqual(answer); // Next refuses undefined
+  });
+  it("keeps an answer for an hour and never serves an older one, a failed read for a minute", async () => {
+    const { page } = await load(), get = ask(page), hour = "public, s-maxage=3600";
+    for (const [player, kept] of [[undefined, hour], [["x"], hour], [[String(ID)], hour], [["9000001"], hour], [["9009999"], "public, s-maxage=60"]] as const) expect([player, (await get(player as string[])).kept]).toEqual([player, kept]);
+    expect(page).not.toHaveProperty("getStaticProps"); // that way an old page is shown first, however old, and refreshed only after it
   });
   it("is open to search engines through its entry page only, and leaves both old pages closed", async () => {
     const web = join(__dirname, "../.."), text = (f: string) => readFileSync(join(web, f), "utf8");
