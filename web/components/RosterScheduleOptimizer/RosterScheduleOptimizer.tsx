@@ -2272,6 +2272,9 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const repeats = (item: string) => /^Check .*adds/.test(item) ? issueShown("budget") : confirmableNote(item) && (issueShown("inferred-timing") || issueShown("weekly-reset"));
   const toKnow = (item: string) => item === timeZoneItem || item.endsWith("so plans count no games for him.");
   const firstMove = suggestedChain?.steps.find(step => step.type === "add"), moveWords = (step: PlanStep) => <>add <b>{nameOf(step.playerId)}</b>{step.dropPlayerId && <>, drop <b>{nameOf(step.dropPlayerId)}</b></>}</>;
+  const rulesStep = setupSteps.find(step => step.id === "rules");
+  const setupPrompt = (step: SetupStep, text = step.status) => <><span>{text}</span>
+    {step.action?.onSelect && <button type="button" disabled={step.action.disabled} onClick={step.action.onSelect}>{step.action.label}</button>}</>;
   const waitingSteps: Waiting[] = [
     ...stayWarning ? [{ id: "kept", kind: "storage" as const, content: <div id="rso-week-kept">{stayWarning}</div> }] : [],
     ...storageNotice ? [{ id: "storage", kind: "storage" as const, content: notice }] : [],
@@ -2290,7 +2293,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     ...(activeProposal?.issues.length) ? [{ id: "repair", kind: "question" as const, content: <>Provider refresh found {activeProposal.issues.length} item(s) to review. Selected moves were kept. {activeProposal.issues.map((issue, index) => <span key={`${issue.stepId}-${index}`}>{issue.message} </span>)}{activeProposal.suggestedSteps && <button disabled={readOnlySaved || !!expiredPlanning} onClick={() => { const steps = activeProposal.suggestedSteps; if (!steps || !guardPlanSelection()) return; editIntent((intent) => ({ ...intent, steps })); setProposal(null); }}>Accept suggested repair</button>}</> }] : [],
     ...(supplemented?.conflicts.length) ? [{ id: "conflicts", kind: "question" as const, content: <>{conflictSummary(supplemented.conflicts, providerName)}{!readOnlySaved && hasSettingConflicts(supplemented.conflicts) && <> <button type="button" onClick={() => edit(current => ({ ...current, managerRuleOverrides: withoutConflicts(current.managerRuleOverrides ?? {}, supplemented.conflicts) }))}>Clear what I entered</button></>}</> }] : [],
     ...ask && !leagueStep.done && leagueStep.action ? [{ id: "league", kind: "question" as const, content: <>{leagueStep.status} {leagueStep.action.href ? <Link href={leagueStep.action.href}>{leagueStep.action.label}</Link> : <button type="button" disabled={leagueStep.action.disabled} onClick={leagueStep.action.onSelect}>{leagueStep.action.label}</button>}</> }] : [],
-    ...ask ? acquisitionIssues.filter(issue => issue.id !== "load" && issue.id !== "provider").map(issue => ({ id: `issue-${issue.id}`, kind: "question" as const, content: issue.id === "budget" ? <div className={styles.checkFix}><span>{issue.message}</span>{workspace.context.provider !== "yahoo" && rules.acquisitionCost === null && <label>Adds used per pickup<CommitNumber value={null} onCommit={raw => updateRules(current => ({ ...current, acquisitionCost: raw ? Number(raw) : null }))} /></label>}{addsLeftField}<button type="button" onClick={() => reachIssue(issue)}>More add rules</button></div> : inputQuestions([issue]) })) : [],
+    ...ask ? acquisitionIssues.filter(issue => issue.id !== "load" && issue.id !== "provider").map(issue => ({ id: `issue-${issue.id}`, kind: "question" as const, content: issue.id === "budget" ? <div className={styles.checkFix}><span>{issue.message}</span>{workspace.context.provider !== "yahoo" && rules.acquisitionCost === null && <label>Adds used per pickup<CommitNumber value={null} onCommit={raw => updateRules(current => ({ ...current, acquisitionCost: raw ? Number(raw) : null }))} /></label>}{addsLeftField}<button type="button" onClick={() => reachIssue(issue)}>More add rules</button></div>
+      : issue.id === "scoring" && rulesStep ? setupPrompt(rulesStep, issue.message) : inputQuestions([issue]) })) : [],
     ...ask ? leagueChecks.filter(item => actionableCheck(item) && !toKnow(item) && !repeats(item)).map(item => ({ id: `check-${item}`, kind: "question" as const, content: <><span>{item}</span>{checkFix(item)}</> })) : [],
     ...(expiredPlanningNotice) ? [{ id: "expired", kind: "out_of_date" as const, content: <>{expiredPlanningNotice}{/* Why nothing newer came stands with it. */}{planningError && !turnFailed && !currentData && ` ${planningError}`}{!viewingSaved && <button type="button" disabled={loadingData || networkSuspended || planHeld} onClick={reloadSharedInputs}>{turnFailed || expiredPlanning?.boundary ? "Recalculate" : "Reload projections"}</button>}</> }] : [],
     ...ask && forecastUpdateProblem && result && roster.length ? [{ id: "forecasts", kind: "out_of_date" as const, content: <>Today&apos;s forecast update {forecastUpdateProblem === "failed" ? "failed" : "couldn't be checked"}. Check the plan before you make moves.</> }] : [],
@@ -2299,14 +2303,14 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     ...ask && firstMove && !workspace.intent.steps.length && !trial && !planChoice ? [{ id: "suggested", kind: "suggested_move" as const, content: <>look at the week plan&apos;s first move: {moveWords(firstMove)}, from {dayText(planningDay(firstMove.effectiveAt))}. <button type="button" aria-label={moveName("Preview", [nameOf(firstMove.playerId)], firstMove.dropPlayerId ? [nameOf(firstMove.dropPlayerId)] : [])} onClick={() => trySwap([firstMove], !swapUnavailable)}>Preview</button></> }] : []];
   // A plan that counts games only says so, also when nothing else waits.
   const projections = setupSteps.find(step => step.id === "projections"), notReady = ask && !!roster.length && !!snapshot?.games.length && !loadingData && !planningLoading && projections && !projections.done && projections.status;
-  // Missing scoring or lineup slots, which no question above asks for.
-  const rulesStep = setupSteps.find(step => step.id === "rules"), rulesOpen = ask && !!roster.length && !waitingSteps.some(step => step.kind === "question") && rulesStep && !rulesStep.done && rulesStep.status;
+  // Keep a way into rules when no specific question is open.
+  const rulesOpen = ask && !!roster.length && !waitingSteps.some(step => step.kind === "question") && rulesStep && !rulesStep.done && rulesStep.status;
   const goodToKnow: Note[] = [
     ...scheduleWarning && !showDiagnostics ? [{ id: "schedule", content: "The game schedule may be out of date. Check game status before you set your lineup." }] : [],
     ...(snapshot && result && !scheduleComplete) ? [{ id: "schedule-part", content: <>Some team schedules for these dates aren&apos;t confirmed yet, so a few game counts are estimates.</> }] : [],
     ...forecastNote ? [{ id: "forecast", content: forecastNote }] : [],
-    ...rulesOpen ? [{ id: "rules", content: rulesOpen }] : [],
-    ...notReady ? [{ id: "projections", content: notReady }] : [],
+    ...rulesOpen ? [{ id: "rules", content: setupPrompt(rulesStep) }] : [],
+    ...notReady ? [{ id: "projections", content: setupPrompt(projections) }] : [],
     ...leagueChecks.filter(toKnow).map(item => ({ id: item, content: <><span>{item}</span>{ask && checkFix(item)}</> })),
     ...(carriedShown.length > 0) ? [{ id: "carried", content: <>Already confirmed for this league in an earlier week: {carriedShown.map(item => item.label).join("; ")}. <button type="button" onClick={() => reachInput("roster", "#rso-rule-settings")}>Change in League rules</button></> }] : [],
     ...(supersededSummary(prunedWeekKeys, providerName)) ? [{ id: "superseded", content: <>{supersededSummary(prunedWeekKeys, providerName)}</> }] : [],

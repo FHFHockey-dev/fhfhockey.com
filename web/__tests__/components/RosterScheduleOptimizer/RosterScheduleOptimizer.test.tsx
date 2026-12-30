@@ -1996,6 +1996,46 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(screen.getByText(/Projected progress including credited results: selected 0.4; with Goalie 1/)).toBeTruthy();
     expect(screen.getByText(/Expected starts or appearances do not establish a satisfied minimum/)).toBeTruthy();
   });
+  it.each([
+    ["Review rules", "rso-rule-settings", "missing scoring"],
+    ["Review rules", "rso-rule-settings", "no question"],
+    ["See matchup", "rso-matchup-heading", "games only"],
+  ])("links missing inputs to %s (%s, %s) within the one next step", async (label, targetId, state) => {
+    pinMidweek();
+    const workspace = defaultWorkspace();
+    workspace.manualPlayers = [player];
+    workspace.roster = [{ playerId: player.id, position: "active" }];
+    workspace.rules = { ...workspace.rules, rosterSlots: { C: 1, BN: 1 }, acquisitionTiming: "same_day", acquisitionCost: 1,
+      periods: [{ id: "Week", start: workspace.context.startDate + "T00:00:00Z", end: workspace.context.endDate + "T23:59:59Z", remaining: 2, source: "manager" }],
+      scoring: { mode: "points", weights: {}, categories: [] } };
+    if (state === "no question") {
+      const add = { ...player, id: "fhfh:2", nhlId: 2, name: "Bravo Center", availability: "manager_available" as const };
+      const at = new Date(Date.now() + 86_400_000).toISOString();
+      workspace.manualPlayers.push(add);
+      workspace.rules.scoring.weights = { GOALS: 1 };
+      workspace.rules.periods[0].remaining = 0;
+      workspace.intent.steps = [{ id: "add", type: "add", playerId: add.id, at, effectiveAt: at, conditional: true, dependsOn: [] }];
+    }
+    window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    const games: PlanningData["games"] = [{ id: "missing-inputs", date: workspace.context.endDate,
+      startsAt: workspace.context.endDate + "T23:00:00Z", teamAbbreviation: "CAR", opponent: "NYR", home: true, status: "scheduled" }];
+    planningState.evaluate = (snapshot, intent) => planRoster(snapshot, intent, { maxSteps: 0 });
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: url.includes("/data?"),
+      json: async () => ({ success: true, data: { ...data, games } }) })));
+    render(<RosterScheduleOptimizer />);
+    await screen.findByRole("button", { name: /^Settings/ });
+    await waitFor(() => expect(nextSteps().getAllByText(/Plans count games only/).length).toBeGreaterThan(0));
+    if (state === "no question") {
+      fireEvent.click(nextSteps().getByRole("button", { name: "Confirm manual lineup settings" }));
+      await waitFor(() => expect(nextSteps().getAllByText(/Some league rules are missing/).length).toBeGreaterThan(1));
+    }
+    const line = nextSteps();
+    const button = line.getByRole("button", { name: label });
+    const target = document.getElementById(targetId)!;
+    target.scrollIntoView = vi.fn();
+    fireEvent.click(button);
+    await waitFor(() => expect(document.activeElement).toBe(target));
+  });
   it("guides an empty manual workspace to existing inputs without implying acquisition readiness", async () => {
     const workspace = defaultWorkspace();
     const games: PlanningData["games"] = [{ id: "empty-roster-game", date: workspace.context.startDate,
@@ -2033,6 +2073,8 @@ describe("RosterScheduleOptimizer workspace", () => {
     // With the rules in, nothing about them waits any more.
     await waitFor(() => expect(screen.queryByText(/^Check your league/)).toBeNull());
     expect(screen.queryByText(/Some league rules are missing/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Review rules" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "See matchup" })).toBeNull();
   });
   it("remembers manual lineup confirmation through unrelated edits without certifying missing scoring or budgets", async () => {
     // Mid-week clock: "tomorrow" must stay inside the current Mon–Sun week (it does not on Sundays).
