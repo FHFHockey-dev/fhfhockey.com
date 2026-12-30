@@ -12,10 +12,21 @@ type Recorded = { status: number; text: string };
 /** Reads every unit of one claim repeats (the whole games table). Lives for one claim, so it is never older than it. */
 export type SharedReads = Map<string, Promise<Recorded>>;
 type Scope =
-  | { kind: "record"; shared: SharedReads; own: Map<string, Recorded>; sharedKeys: Set<string>; signal: AbortSignal }
+  | { kind: "record"; shared: SharedReads; own: Map<string, Recorded>; sharedKeys: Set<string>; conflict?: string; signal: AbortSignal }
   | { kind: "replay"; reads: Map<string, string> };
 
 export class RecordedInputError extends Error {}
+function reordered(first: string, second: string): boolean {
+  try {
+    const rows = (text: string) => {
+      const value = JSON.parse(text);
+      return Array.isArray(value) ? value.map(row => JSON.stringify(row)).sort() : null;
+    };
+    const a = rows(first), b = rows(second);
+    return !!a && !!b && a.length === b.length && a.every((row, i) => row === b[i]);
+  } catch { return false; }
+}
+
 const scope = new AsyncLocalStorage<Scope>();
 const INSTALLED = Symbol.for("fhfh.rollingCatchup.inputRecorder");
 const WRAPPED = Symbol.for("fhfh.rollingCatchup.inputRecorder.wrapped");
@@ -60,7 +71,14 @@ export function installInputRecorder(): void {
       return respond(result);
     }
     const result = await read();
-    if (result.status === 200) active.own.set(key, result);
+    if (result.status === 200) {
+      const first = active.own.get(key);
+      if (!first) active.own.set(key, result);
+      else if (first.text !== result.text) {
+        active.conflict ??= reordered(first.text, result.text) ? "repeat_input_reordered" : "repeat_input_changed";
+        throw new RecordedInputError(active.conflict);
+      }
+    }
     return respond(result);
   };
   globalThis.fetch = Object.assign(wrapped, { [WRAPPED]: true }) as typeof fetch;
@@ -72,7 +90,12 @@ export type Recording = { own: [string, string][]; shared: [string, string][] };
 export async function recordInputs<T>(options: { shared: SharedReads; signal: AbortSignal }, work: () => Promise<T>): Promise<{ value: T; recording: Recording }> {
   installInputRecorder();
   const active: Scope = { kind: "record", shared: options.shared, own: new Map(), sharedKeys: new Set(), signal: options.signal };
-  const value = await scope.run(active, work);
+  const value = await scope.run(active, work).catch(error => {
+    if (active.conflict) throw new RecordedInputError(active.conflict);
+    throw error;
+  });
+  // A producer can catch a read failure. Never pack or save that unit.
+  if (active.conflict) throw new RecordedInputError(active.conflict);
   const shared = await Promise.all([...active.sharedKeys].sort().map(async (key) => [key, (await options.shared.get(key)!).text] as [string, string]));
   return { value, recording: { own: [...active.own].map(([key, read]) => [key, read.text] as [string, string]).sort(([a], [b]) => (a < b ? -1 : 1)), shared } };
 }

@@ -47,7 +47,7 @@ export function assessCatchupDays(receipts: CatchupReceipt[], now: Date): Catchu
       : day === now.toISOString().slice(0, 10) && slotOpen ? "in_progress" : "carried";
 
     const waiting = [["deferredK1", "waiting for the Rankings cutoff"], ["needsApproval", "need approval"],
-      ["absorbedWithoutApproval", "absorbed without approval"], ["unitsFailedState", "failed"]]
+      ["absorbedWithoutApproval", "absorbed without approval"], ["parkedReads", "parked after inconsistent reads"], ["unitsFailedState", "failed"]]
       .flatMap(([key, label]) => (number(key) ? [`${number(key)} ${label}`] : []));
     const remaining = `${left ?? "an unknown number of"} left in the queue${waiting.length ? ` (${waiting.join(", ")})` : ""}`;
     const at = `${new Date(Date.parse(last.time)).toISOString().slice(11, 16)}Z`;

@@ -392,6 +392,16 @@ export const defineTickSuite = (label: string, stampTriggers: boolean) => descri
   });
 
   describe("errors", () => {
+    it("uses the bounded retry path for inconsistent repeated reads", async () => {
+      await correct();
+      const broken = { compute: async () => { throw new Error("repeat_input_reordered"); } };
+      const first = await world.tick(broken);
+      expect(first.telemetry).toMatchObject({ reorderedReads: 2, changedReads: 0, rowsWritten: 0 });
+      await world.nextDay();
+      expect((await world.tick(broken)).telemetry).toMatchObject({ reorderedReads: 1, parkedReads: 1, unitsFailedState: 1 });
+      expect(await unit(CORRECTED.player)).toMatchObject({ state: "failed", errors: 3 });
+    });
+
     it("retries once more the same day, then the next day, and fails visibly after three", async () => {
       await correct();
       const broken = { compute: async () => { throw new Error("boom"); } };

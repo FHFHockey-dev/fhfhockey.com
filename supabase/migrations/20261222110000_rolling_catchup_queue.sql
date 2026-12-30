@@ -392,6 +392,8 @@ begin
   select jsonb_object_agg(s, coalesce(n, 0)) into by_state
   from unnest(array['pending', 'claimed', 'deferred_k1', 'needs_approval', 'absorbed_without_approval', 'failed', 'shadow_done']) s
     left join (select state, count(*) n from rolling_catchup.units where state not in ('done', 'skipped_noop') group by 1) u on u.state = s;
+  by_state := by_state || jsonb_build_object('parked_reads', (select count(*) from rolling_catchup.units
+    where state = 'failed' and last_error in ('repeat_input_changed', 'repeat_input_reordered')));
   -- shadow_done is recorded work, not caught-up work, once writes are on.
   select count(*) into unresolved from rolling_catchup.units
     where state not in ('done', 'skipped_noop') and not (state = 'shadow_done' and mode_now = 'shadow');

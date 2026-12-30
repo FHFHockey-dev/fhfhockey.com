@@ -80,3 +80,16 @@ describe("the catch-up contract", () => {
     } finally { globalThis.fetch = original; delete (globalThis as any)[installed]; }
   });
 });
+
+it.each([["[2,1]", "reordered"], ["[1,3]", "changed"], ["[1,2]", "same"]])("repeated read %s is %s", async (second, kind) => {
+  const original = global.fetch;
+  try {
+    const answers = ["[1,2]", second];
+    global.fetch = async () => new Response(answers.shift());
+    const task = recordInputs({ signal: new AbortController().signal, shared: new Map() }, async () => {
+      for (let i = 0; i < 2; i++) await fetch("http://127.0.0.1:1/fixture").catch(() => undefined);
+    });
+    if (kind === "same") expect((await task).recording.own).toEqual([["/fixture", second]]);
+    else await expect(task).rejects.toThrow("repeat_input_" + kind);
+  } finally { global.fetch = original; }
+});
