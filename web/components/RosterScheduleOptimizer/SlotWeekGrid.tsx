@@ -101,7 +101,7 @@ function Logo({ abbr }: { abbr: string | null }) {
 }
 
 // Five stream rows need 4px of clearance. Below 1483px the points comparison uses one extra line.
-const shortWindow = "(max-height: 840px), (max-width: 1482px) and (max-height: 856px)";
+const shortWindow = "(min-width: 1101px) and (max-width: 1279px), (max-height: 840px), (max-width: 1482px) and (max-height: 856px)";
 function watchWindowHeight(update: () => void) {
   const query = window.matchMedia?.(shortWindow);
   query?.addEventListener?.("change", update);
