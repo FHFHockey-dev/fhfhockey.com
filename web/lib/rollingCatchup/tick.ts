@@ -85,7 +85,13 @@ export async function runCatchupTick(options: TickOptions): Promise<TickResult> 
           notAfterMs: options.hardStopAt, inputs: packed.inputs });
         if (result.outcome === "stale_commit_rejected") { telemetry.staleCommits += 1; return; }
         if (result.outcome === "input_drift_rejected") { telemetry.driftRejections += 1; return; }
-        if (result.outcome === "gate_held") { if (result.reason === "hard_stop") timeUp = "hard_stop"; held ??= result.reason; resume ??= `${unit.playerId}@${unit.start}`; return; }
+        if (result.outcome === "gate_held") {
+          // Opening refusal already returned the unit in SQL.
+          if (result.reason === "hard_stop") timeUp = "hard_stop";
+          else held ??= result.reason;
+          resume ??= `${unit.playerId}@${unit.start}`;
+          return;
+        }
         if (options.mode === "shadow") {
           telemetry.rowsWouldWrite += result.written;
           telemetry.rowsWouldDelete += result.deleted;

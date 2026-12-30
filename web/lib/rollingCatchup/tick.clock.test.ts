@@ -16,7 +16,7 @@ const counts: QueueCounts = { mode: "write", by_state: {}, unresolved: 1, runnab
 const unit = (id: number): ClaimedUnit => ({ unitId: id, playerId: 8470000 + id, token: 1, start: "2026-12-01", reasons: [] });
 
 /** Consume number i ends at consumeEnds[i]; every one but the last says there is more. Each claim hands out the same players. */
-async function run(consumeEnds: number[], options: { players?: number; hardStopAt?: number; computeMs?: number; commit?: CatchupStore["commit"] } = {}) {
+async function run(consumeEnds: number[], options: { lastTick?: boolean; players?: number; hardStopAt?: number; computeMs?: number; commit?: CatchupStore["commit"] } = {}) {
   let clock = 0, consumes = 0, prunes = 0;
   const claims: { at: number; limit: number; lease: number }[] = [], computed: number[] = [], released: number[] = [];
   const store: CatchupStore = {
@@ -40,7 +40,7 @@ async function run(consumeEnds: number[], options: { players?: number; hardStopA
     prune: async () => { prunes += 1; return 0; }, status: async () => counts,
     finish: async ({ outcome, stopReason }) => ({ ...counts, recorded: { outcome, stopReason } }),
   };
-  const result = await runCatchupTick({ runId: "run", mode: "write", season: 20262027, gitSha: "a", closureSha256: "b", hardStopAt: options.hardStopAt ?? 600_000, store, now: () => clock,
+  const result = await runCatchupTick({ lastTick: options.lastTick, runId: "run", mode: "write", season: 20262027, gitSha: "a", closureSha256: "b", hardStopAt: options.hardStopAt ?? 600_000, store, now: () => clock,
     compute: async ({ playerId }) => { computed.push(playerId); clock += options.computeMs ?? 0; return { metrics: [], support: [] }; } });
   return { result, claims, computed, released, prunes };
 }
@@ -97,4 +97,15 @@ describe("once time is up, the tick hands its players back and ends", () => {
     const { claims } = await run([0], { players: 1, computeMs: 50_000 });
     expect(claims.map((claim) => claim.at)).toEqual([0, 50_000, 100_000, 150_000]);
   });
+});
+
+it.each([true, false])("stops at opening and closing without a second release, last tick %s", async lastTick => {
+  for (const opening of [true, false]) {
+    const { result, released } = await run([0], { players: 1, lastTick, commit: async () => {
+      if (opening) return { outcome: "gate_held", reason: "hard_stop" };
+      throw Error("ROLLING_CATCHUP_HARD_STOP");
+    } });
+    expect(result).toMatchObject({ outcome: "continued", telemetry: { stopReason: "hard_stop" } });
+    expect(released.length).toBe(opening ? 0 : 1);
+  }
 });

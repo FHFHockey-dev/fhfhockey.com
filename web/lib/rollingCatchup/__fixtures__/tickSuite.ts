@@ -364,8 +364,10 @@ export const defineTickSuite = (label: string, stampTriggers: boolean) => descri
             return result;
           } catch (error) { answers.push(String(error)); throw error; }
         };
-        const tick = await world.tick({ runId, hardStopAt, maxPairs: 10, concurrency: 1, store: { ...store, commit } });
+        const tick = await world.tick({ runId, hardStopAt, lastTick: true, maxPairs: 10, concurrency: 1, store: { ...store, commit } });
         expect(new Set(asked)).toEqual(new Set([hardStopAt])); // the tick gives every batch its own limit
+        expect(tick.outcome).toBe("continued");
+        expect(inside ? answers[1].includes("ROLLING_CATCHUP_HARD_STOP") : answers[1] === "hard_stop").toBe(true);
         expect(answers[0]).toBe("committed");
         expect(answers).toHaveLength(2); // one refusal ends the tick, also when the worker's own clock is slow
         // A machine that stalls for two seconds may be refused at the opening check instead of the closing one.
