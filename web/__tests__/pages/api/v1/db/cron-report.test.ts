@@ -2387,7 +2387,7 @@ ${JSON.stringify(jobs)}
       const { status, body } = tickResponse({ outcome, error: null, telemetry: { runId: "r", mode: "write", gitSha: "g", closureSha256: "c", inputHighWater: "1",
         changesConsumed: 0, unitsEnqueued: 0, unitsClaimed: 0, playersProcessed: 0, playersRemaining: done ? 0 : 3, playersAbandoned: 0, rowsWritten: 40, rowsNoop: 0, rowsDeleted: 0, unitErrors: 0,
         rowsWouldWrite: telemetry.mode === "shadow" ? 40 : 0, rowsWouldDelete: 0, changedReads: 0, reorderedReads: 0,
-        parkedReads: 0, lateSaveAcks: 0, releaseOwnershipLost: 0,
+        parkedReads: 0, non200Reads: 0, parkedNon200Reads: 0, lateSaveAcks: 0, releaseOwnershipLost: 0,
         staleCommits: 0, driftRejections: 0, sweepCompared: 0, sweepMismatched: 0, otherWriterPlayers: 0, killedTicks: 0, deferredK1: 0, needsApproval: 0, absorbedWithoutApproval: 0,
         unitsFailedState: 0, resumePosition: "none", coverage: "complete", coverageReasons: "none", caughtUp: done, runnableExhausted: done, stopReason: done ? "caught_up" : "budget", ...telemetry } });
       vi.setSystemTime(at);
@@ -2417,6 +2417,15 @@ ${JSON.stringify(jobs)}
           .sort((a: any, b: any) => a.jobName.localeCompare(b.jobName)), body: res.body, counts: res.body.counts,
         html: renderToStaticMarkup(createElement(CronAuditEmail, props)), subject: resendSendMock.mock.calls.at(-1)![0].subject as string };
     }
+
+    it("shows rejected non-200 successes and newly parked units even after recovery", async () => {
+      const { html, body } = await report(await wholeDay((_, i) => i === 0 ? { non200Reads: 1 } :
+        i === 1 ? { outcome: "failure", non200Reads: 1, parkedNon200Reads: 1, stopReason: "failed_units:1" } : { outcome: "success" }));
+      const notice = "Rejected 2 attempts after non-200 success responses. Parked 1 unit today.";
+      expect(body.rollingCatchup[0].text).toContain(notice);
+      expect(body.rollingCatchup[0].result).toBe("alarm");
+      expect(html).toContain(notice);
+    });
 
     it("lists a day of planned stops as continued, not unknown, and says it is not caught up", async () => {
       const { rows, counts, body, html, subject } = await report(await wholeDay(() => ({ stopReason: "deferred_k1", deferredK1: 3 })));

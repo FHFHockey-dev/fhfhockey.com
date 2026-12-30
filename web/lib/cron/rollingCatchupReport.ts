@@ -69,9 +69,15 @@ export function assessCatchupDays(receipts: CatchupReceipt[], now: Date): Catchu
       ? ' Shadow ticks wrote 0 rows and would write ' + shadow.reduce((sum, t) => sum + Number(t.telemetry?.rowsWouldWrite), 0) + '.' : "";
     const peakParked = Math.max(0, ...ticks.map(t => typeof t.telemetry?.parkedReads === "number" ? t.telemetry.parkedReads : 0));
     const parked = peakParked ? " Peak: " + peakParked + " parked after inconsistent reads." : "";
+    // These are events per tick, unlike the parkedReads queue snapshot above.
+    const rejected = ticks.reduce((n, t) => n + (typeof t.telemetry?.non200Reads === "number" ? t.telemetry.non200Reads : 0), 0);
+    const newlyParked = ticks.reduce((n, t) => n + (typeof t.telemetry?.parkedNon200Reads === "number" ? t.telemetry.parkedNon200Reads : 0), 0);
+    const unsupported = rejected
+      ? ` Rejected ${rejected} attempt${rejected === 1 ? "" : "s"} after non-200 success responses. Parked ${newlyParked} unit${newlyParked === 1 ? "" : "s"} today.`
+      : "";
     const earlierFailures = ticks.slice(0, -1).filter(t => t.outcome === "failure");
     const alarm = earlierFailures.length ? " ALARM earlier today: " + earlierFailures.map(t =>
       new Date(t.time).toISOString().slice(11, 16) + "Z " + String(t.telemetry?.stopReason ?? "failed")).join(", ") + "." : "";
-    return { day, result: earlierFailures.length ? "alarm" as const : result, text: `Rolling catch-up ${day}${mode}: ${headline}. ${ticks.length} tick(s) seen: ${counted.join(", ")}.${hypothetical}${parked}${alarm}` };
+    return { day, result: earlierFailures.length ? "alarm" as const : result, text: `Rolling catch-up ${day}${mode}: ${headline}. ${ticks.length} tick(s) seen: ${counted.join(", ")}.${hypothetical}${parked}${unsupported}${alarm}` };
   });
 }

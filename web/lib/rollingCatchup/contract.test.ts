@@ -1,5 +1,8 @@
 // @vitest-environment node
-import { createCatchupStore } from "./store";
+import { PostgrestClient } from "@supabase/postgrest-js";
+import type { QueueCounts } from "./contract";
+import { runCatchupTick } from "./tick";
+import { createCatchupStore, type CatchupStore } from "./store";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -69,6 +72,7 @@ describe("the catch-up contract", () => {
       await expect(recordInputs({ shared, signal }, () => fetch("http://db/rest/v1/games", { method: "POST" }))).rejects.toThrow(/tried to send POST/);
       const { inputs, shared: parts } = packRecording(first.recording, "2026-09-01");
       const buffer = (part: { sha256: string; body: string }) => ({ sha256: part.sha256, body: Buffer.from(part.body, "base64") });
+      expect(inputs.recorder).toBe("rolling-catchup-input-recorder-v2");
       const back = unpackRecording(buffer(inputs), parts.map(buffer));
       expect(back).toEqual(first.recording);
       expect(() => packRecording({ own: [], shared: first.recording.shared }, "2026-09-01")).toThrow(/not recorded/);
@@ -117,4 +121,78 @@ it("rejects omitted state counters rather than treating missing data as zero", a
     coverage: {status: "complete", reasons: []}, caught_up: true, held_yesterday: false };
   const store = createCatchupStore({rpc: async () => ({data, error: null})}, "test", 20002001);
   await expect(store.status()).rejects.toThrow("unexpected answer");
+});
+
+it.each([
+  [200, 206, "[2,3]", "input_non_200_success"],
+  [206, 200, "[2,3]", "input_non_200_success"],
+  [206, 206, "[2,3]", "input_non_200_success"],
+  [200, 200, "[2,3]", "repeat_input_changed"],
+  [200, 200, "[2,1]", "repeat_input_reordered"],
+  [200, 200, "[1,2]", "equal"],
+] as const)("paginated %i then %i returning %s: %s", async (first, second, answer, reason) => {
+  const original = global.fetch;
+  const errors: string[] = [];
+  const events: string[] = [];
+  const counts: QueueCounts = { mode: "write", by_state: {}, unresolved: 1, runnable: 1, unconsumed_changes: 0, runnable_exhausted: false,
+    caught_up: false, progressed_today: false, held_yesterday: false, killed_ticks: 0, coverage: { status: "complete", reasons: [] } };
+  let page = 0, remaining = reason === "equal" ? 1 : 2;
+  const store: CatchupStore = {
+    begin: async () => ({ started: true, reason: null, day: "2026-12-01", highWater: "1", killedFound: 0, counts }),
+    consume: async () => { events.push("consume"); return { consumed: 0, net_zero: 0, enqueued: 0, absorbed: 0, more: false }; },
+    claim: async () => remaining-- > 0 ? { held: null, cutoff: "2026-12-01", taken: 1,
+      units: [{ unitId: 1, playerId: 1, token: 1, start: "2026-12-01", reasons: [] }] } : { held: "gate:test", units: [] },
+    keepShared: async () => { events.push("retain"); return true; }, retainShared: async () => true,
+    commit: async ({ inputs }) => { events.push("commit", inputs.recorder); return { outcome: "committed", written: 0, deleted: 0, noop: 0, state: "done" }; },
+    fail: async (_, __, error) => errors.push(error) === 3 ? "failed" : "pending",
+    release: async () => true, prune: async () => 0, status: async () => counts,
+    checkOutputs: async () => ({ otherWriter: 0, unverified: 0 }), sweep: async () => { throw Error("unexpected sweep"); },
+    finish: async ({ outcome, stopReason }) => ({ ...counts, recorded: { outcome, stopReason } }),
+  };
+  try {
+    global.fetch = async input => {
+      if (!String(input).includes("/page?")) return new Response("[]");
+      return page++ % 2 ? new Response(answer, { status: second }) : new Response("[1,2]", { status: first });
+    };
+    const tick = () => runCatchupTick({ runId: "test", mode: "write", season: 20262027, gitSha: "a", closureSha256: "b",
+      hardStopAt: Date.now() + 600_000, store, compute: async () => {
+        events.push("compute");
+        const client = new PostgrestClient("http://fixture/rest/v1");
+        await client.from("games").select("id");
+        await client.from("private").select("id");
+        for (let i = 0; i < 2; i++) await client.from("page").select("id").range(0, 1);
+        return { metrics: [], support: [] };
+      } });
+    const today = await tick();
+    if (reason === "equal") {
+      expect(events).toContain("rolling-catchup-input-recorder-v2");
+      expect(errors).toEqual([]);
+      expect(today.telemetry.playersProcessed).toBe(1);
+      return;
+    }
+    remaining = 1;
+    const tomorrow = await tick();
+    expect(events[0]).toBe("consume");
+    expect(events).not.toContain("commit");
+    expect(events).not.toContain("retain");
+    expect(page).toBe(6);
+    expect(errors).toEqual(Array(3).fill(reason));
+    const counter = reason === "repeat_input_changed" ? "changedReads" : reason === "repeat_input_reordered" ? "reorderedReads" : "non200Reads";
+    expect(today.telemetry).toMatchObject({ [counter]: 2, parkedNon200Reads: 0, unitErrors: 2 });
+    expect(tomorrow.telemetry).toMatchObject({ [counter]: 1, parkedNon200Reads: Number(counter === "non200Reads"), rowsWritten: 0 });
+  } finally { global.fetch = original; }
+});
+
+it.each([201, 202, 204, 205, 206, 299])("latches HTTP %i for each shared waiter and permits a fresh retry", async status => {
+  const original = global.fetch;
+  let calls = 0;
+  try {
+    global.fetch = async () => ++calls === 1 ? new Response(null, { status }) : new Response("[]");
+    const options = { shared: new Map(), signal: new AbortController().signal };
+    const read = () => recordInputs(options, () => fetch("http://fixture/rest/v1/games?select=id").catch(() => undefined));
+    const results = await Promise.allSettled([read(), read()]);
+    expect(results.map(r => r.status === "rejected" && r.reason.message)).toEqual(Array(2).fill("input_non_200_success"));
+    expect((await read()).recording.shared).toEqual([["/rest/v1/games?select=id", "[]"]]);
+    expect(calls).toBe(2);
+  } finally { global.fetch = original; }
 });

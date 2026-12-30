@@ -33,7 +33,7 @@ export type TickTelemetry = {
   runId: string; mode: string; gitSha: string; closureSha256: string; inputHighWater: string;
   changesConsumed: number; unitsEnqueued: number; unitsClaimed: number; playersProcessed: number; playersRemaining: number; playersAbandoned: number;
   rowsWouldWrite: number; rowsWouldDelete: number; rowsWritten: number; rowsNoop: number; rowsDeleted: number; unitErrors: number;
-  lateSaveAcks: number; releaseOwnershipLost: number; changedReads: number; reorderedReads: number; parkedReads: number;
+  lateSaveAcks: number; releaseOwnershipLost: number; changedReads: number; reorderedReads: number; non200Reads: number; parkedNon200Reads: number; parkedReads: number;
   staleCommits: number; driftRejections: number; sweepCompared: number; sweepMismatched: number; otherWriterPlayers: number; killedTicks: number;
   deferredK1: number; needsApproval: number; absorbedWithoutApproval: number; unitsFailedState: number;
   resumePosition: string; coverage: string; coverageReasons: string; caughtUp: boolean; runnableExhausted: boolean; stopReason: string;

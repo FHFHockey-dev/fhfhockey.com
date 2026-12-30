@@ -750,7 +750,7 @@ export const defineTickSuite = (label: string, stampTriggers: boolean) => descri
       await scenario(6).mutate(world.db.owner);
       await world.drain();
       const [kept] = await world.sql("select r.recorder, r.git_sha, r.closure_sha, r.read_snapshot is not null as snapshot, u.rows_written as written from rolling_catchup.retained_inputs r join rolling_catchup.units u using (unit_id) where u.player_id = $1 order by r.created_at desc limit 1", [PLAYERS.bostonRegular]);
-      expect(kept).toEqual({ recorder: "rolling-catchup-input-recorder-v1", git_sha: "a".repeat(40), closure_sha: "b".repeat(64), snapshot: true, written: 0 });
+      expect(kept).toEqual({ recorder: "rolling-catchup-input-recorder-v2", git_sha: "a".repeat(40), closure_sha: "b".repeat(64), snapshot: true, written: 0 });
       const before = await world.pairs("true");
       await correct();
       lab.shim.before = async ({ path }) => (path.endsWith("rolling_catchup_retain_shared") ? { status: 500, body: { message: "store down" } } : undefined);

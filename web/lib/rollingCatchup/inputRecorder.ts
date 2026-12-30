@@ -7,7 +7,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import type { RetainedInputs } from "./contract";
 
 /** Stamped on every retained input: the producer closure hash does not cover this file, so a change here needs a new version. */
-export const INPUT_RECORDER_VERSION = "rolling-catchup-input-recorder-v1";
+export const INPUT_RECORDER_VERSION = "rolling-catchup-input-recorder-v2";
 type Recorded = { status: number; text: string };
 /** Reads every unit of one claim repeats (the whole games table). Lives for one claim, so it is never older than it. */
 export type SharedReads = Map<string, Promise<Recorded>>;
@@ -30,6 +30,7 @@ function reordered(first: string, second: string): boolean {
 const scope = new AsyncLocalStorage<Scope>();
 const INSTALLED = Symbol.for("fhfh.rollingCatchup.inputRecorder");
 const WRAPPED = Symbol.for("fhfh.rollingCatchup.inputRecorder.wrapped");
+const unsupportedSuccess = (status: number) => status > 200 && status < 300;
 const isShared = (key: string) => /\/rest\/v1\/games\?/.test(key);
 
 function requestOf(input: RequestInfo | URL, init?: RequestInit): { method: string; key: string } {
@@ -56,7 +57,18 @@ export function installInputRecorder(): void {
     }
     const read = async (): Promise<Recorded> => {
       const response = await original(input, { ...init, signal: active.signal });
+      if (unsupportedSuccess(response.status)) {
+        // Do not read a partial body. Each waiter must latch the rejection in its own scope.
+        void response.body?.cancel?.().catch(() => undefined);
+        return { status: response.status, text: "" };
+      }
       return { status: response.status, text: await response.text() };
+    };
+    const requireFullSuccess = (result: Recorded) => {
+      if (unsupportedSuccess(result.status)) {
+        active.conflict ??= "input_non_200_success";
+        throw new RecordedInputError(active.conflict);
+      }
     };
     if (isShared(key)) {
       let pending = active.shared.get(key);
@@ -67,10 +79,12 @@ export function installInputRecorder(): void {
         pending.then((result) => { if (result.status !== 200) active.shared.delete(key); }, () => active.shared.delete(key));
       }
       const result = await pending;
+      requireFullSuccess(result);
       if (result.status === 200) active.sharedKeys.add(key);
       return respond(result);
     }
     const result = await read();
+    requireFullSuccess(result);
     if (result.status === 200) {
       const first = active.own.get(key);
       if (!first) active.own.set(key, result);

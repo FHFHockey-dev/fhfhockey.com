@@ -31,7 +31,7 @@ export async function runCatchupTick(options: TickOptions): Promise<TickResult> 
   const telemetry: TickTelemetry = {
     runId, mode: options.mode, gitSha: options.gitSha, closureSha256: options.closureSha256, inputHighWater: "none",
     changesConsumed: 0, unitsEnqueued: 0, unitsClaimed: 0, playersProcessed: 0, playersRemaining: 0, playersAbandoned: 0,
-    rowsWouldWrite: 0, rowsWouldDelete: 0, rowsWritten: 0, rowsNoop: 0, rowsDeleted: 0, unitErrors: 0, lateSaveAcks: 0, releaseOwnershipLost: 0, changedReads: 0, reorderedReads: 0, parkedReads: 0, staleCommits: 0, driftRejections: 0, sweepCompared: 0, sweepMismatched: 0, otherWriterPlayers: 0, killedTicks: 0,
+    rowsWouldWrite: 0, rowsWouldDelete: 0, rowsWritten: 0, rowsNoop: 0, rowsDeleted: 0, unitErrors: 0, lateSaveAcks: 0, releaseOwnershipLost: 0, changedReads: 0, reorderedReads: 0, non200Reads: 0, parkedNon200Reads: 0, parkedReads: 0, staleCommits: 0, driftRejections: 0, sweepCompared: 0, sweepMismatched: 0, otherWriterPlayers: 0, killedTicks: 0,
     deferredK1: 0, needsApproval: 0, absorbedWithoutApproval: 0, unitsFailedState: 0,
     resumePosition: "none", coverage: "unknown", coverageReasons: "not_read", caughtUp: false, runnableExhausted: false, stopReason: "none",
   };
@@ -113,6 +113,13 @@ export async function runCatchupTick(options: TickOptions): Promise<TickResult> 
       }
       telemetry.playersProcessed += 1;
     } catch (error) {
+      // A latched partial success is a rejected unit even if the deadline passed during the read.
+      if (message(error) === "input_non_200_success") {
+        telemetry.non200Reads++;
+        telemetry.unitErrors++;
+        if (await store.fail(unit.unitId, unit.token, message(error)) === "failed") telemetry.parkedNon200Reads++;
+        return;
+      }
       // The deadline is a planned stop. So is running into the hard stop inside a commit, which rolled back whole.
       if (/ROLLING_CATCHUP_HARD_STOP/.test(message(error))) return release(true);
       if (error instanceof ComputeDeadlineError || abort.signal.aborted || now() >= deadlineAt) return release();
