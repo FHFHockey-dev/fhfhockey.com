@@ -114,8 +114,9 @@ export default function TeamDetails({
   const headingId = `game-grid-team-heading-${teamId}`;
   const [infoOpen, setInfoOpen] = useState(false);
   const endLabel = isValid(selectedStart) ? format(parseISO(weekEnd), "EEE, MMM d") : weekEnd;
-  const missing = !coverageComplete || (coveredDates && cards.some(card => !coveredDates.includes(card.date)));
-  const incomplete = missing || !today || remaining < selected.length;
+  const uncovered = (card: { date: string }) => coveredDates && !coveredDates.includes(card.date);
+  const missing = !coverageComplete || cards.some(uncovered);
+  const incomplete = !coverageComplete || !today || remaining < selected.length || selected.some(uncovered);
   const countLabel = incomplete && !remaining ? "Games left unknown"
     : `${incomplete ? "At least " : ""}${remaining} ${remaining === 1 ? "game" : "games"} left`;
 
