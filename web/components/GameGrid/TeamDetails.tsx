@@ -194,12 +194,14 @@ export default function TeamDetails({
 
 function TenDayWindow({ start, end, excludedDays }: { start: Date; end: Date; excludedDays: readonly EXTENDED_DAY_ABBREVIATION[] }) {
   const label = start.getFullYear() === end.getFullYear() ? "MMM d" : "MMM d, yyyy";
-  const dates = EXTENDED_DAYS.map((_, i) => format(addDays(start, i), "EEE, MMM d"));
-  const excluded = dates.filter((_, i) => excludedDays.includes(EXTENDED_DAYS[i]));
+  const dates = EXTENDED_DAYS.map((_, i) => addDays(start, i));
+  const nextWeek = dates[DAYS.length];
+  const excluded = dates.filter((_, i) => excludedDays.includes(EXTENDED_DAYS[i]))
+    .map((date, i, days) => format(date, date.getMonth() === days[i - 1]?.getMonth() ? "d" : "MMM d"));
   return <p>
-    <strong>Remaining selected 10-day window</strong> {format(start, label)} – {format(end, label)}
-    {" · "}Next week {dates.slice(DAYS.length).join(" / ")}
-    {excluded.length > 0 && <> · Excluded {excluded.join(" / ")}</>}
+    <strong>10-day window</strong> {format(start, label)}–{format(end, start.getMonth() === end.getMonth() ? "d" : label)}
+    {nextWeek && <> · next week from {format(nextWeek, "EEE, MMM d")}</>}
+    {excluded.length > 0 && <> · {new Intl.ListFormat("en-US").format(excluded)} excluded</>}
   </p>;
 }
 

@@ -228,31 +228,36 @@ describe("Game Grid team previews", () => {
     expect(screen.getByText("1 game left through Sun, Oct 11")).toBeTruthy();
   });
 
-  it("names the selected ten-day window and every next-week date even without a game", () => {
+  it("names the ten-day window, next week and separate exclusions even without a game", () => {
     const all = [...dates, "2026-10-12", "2026-10-13", "2026-10-14"];
     const { rerender } = render(<TeamDetails {...defaults} extended coveredDates={all}
       schedule={forecastSchedule} excludedDays={["THU", "nTUE"]} forecasts={ready(totals(1), totals(2))} />);
-    const window = screen.getByText("Remaining selected 10-day window").closest("p")!;
-    expect(window.textContent).toContain("Oct 5 – Oct 14");
-    expect(window.textContent).toContain("Next week");
-    expect(window.textContent).toContain("Mon, Oct 12");
-    expect(window.textContent).toContain("Tue, Oct 13");
-    expect(window.textContent).toContain("Wed, Oct 14");
-    expect(window.textContent).toContain("Excluded");
-    expect(window.textContent).toContain("Thu, Oct 8");
+    expect(screen.getByText("10-day window").closest("p")!.textContent)
+      .toBe("10-day window Oct 5–14 · next week from Mon, Oct 12 · Oct 8 and 13 excluded");
     expect(screen.getByText("1 game left through Sun, Oct 11")).toBeTruthy();
     rerender(<TeamDetails {...defaults} schedule={forecastSchedule} />);
-    expect(screen.queryByText("Remaining selected 10-day window")).toBeNull();
+    expect(screen.queryByText("10-day window")).toBeNull();
+  });
+
+  it("shortens consecutive dates and drops the exclusion clause when none are excluded", () => {
+    const { rerender } = render(<TeamDetails {...defaults} extended excludedDays={["MON", "TUE"]} />);
+    const line = () => screen.getByText("10-day window").closest("p")!.textContent;
+    expect(line()).toBe("10-day window Oct 5–14 · next week from Mon, Oct 12 · Oct 5 and 6 excluded");
+    rerender(<TeamDetails {...defaults} extended />);
+    expect(line()).toBe("10-day window Oct 5–14 · next week from Mon, Oct 12");
+  });
+
+  it("keeps both months and labels exclusions on either side of the month boundary", () => {
+    render(<TeamDetails {...defaults} startDate="2026-10-26" extended excludedDays={["MON", "WED", "nTUE"]} />);
+    expect(screen.getByText("10-day window").closest("p")!.textContent)
+      .toBe("10-day window Oct 26–Nov 4 · next week from Mon, Nov 2 · Oct 26, 28, and Nov 3 excluded");
   });
 
   it("shows the selected ten-day dates across New Year independently of coverage and game state", () => {
     render(<TeamDetails {...defaults} startDate="2028-12-25" asOf="2028-12-26T12:00:00Z" extended
       coveredDates={[]} scheduleCoverage={{ known: 0, expected: 7 }} />);
-    const window = screen.getByText("Remaining selected 10-day window").closest("p")!;
-    expect(window.textContent).toContain("Dec 25, 2028 – Jan 3, 2029");
-    expect(window.textContent).toContain("Mon, Jan 1");
-    expect(window.textContent).toContain("Tue, Jan 2");
-    expect(window.textContent).toContain("Wed, Jan 3");
+    expect(screen.getByText("10-day window").closest("p")!.textContent)
+      .toBe("10-day window Dec 25, 2028–Jan 3, 2029 · next week from Mon, Jan 1");
     expect(screen.getByText(/Schedule unavailable.*Retry/)).toBeTruthy();
   });
 
