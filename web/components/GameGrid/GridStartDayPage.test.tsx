@@ -171,7 +171,12 @@ it("shows the short Week Score guide before the formula", async () => {
   ]);
   expect(page.getByText("One very busy night can outweigh a quiet one, so a team with a quieter average can still rank lower.")).toBeTruthy();
   expect(page.getByText("This is a schedule guide, not a projection of player starts. Opponents and win odds don't count.")).toBeTruthy();
-  expect(page.getByText("- = no games. No rank while the schedule is incomplete.")).toBeTruthy();
+  const dash = page.getByText("– = no games.");
+  expect(dash.getAttribute("aria-hidden")).toBe("true");
+  const spoken = page.getByText("A dash means no games.");
+  expect(spoken.closest('[aria-hidden="true"]')).toBeNull();
+  expect(dash.parentElement).toBe(page.getByText("No rank while the schedule is incomplete."));
+  expect(spoken.parentElement).toBe(dash.parentElement);
 });
 
 it("keeps the Week Score v5 calculation closed until requested", async () => {

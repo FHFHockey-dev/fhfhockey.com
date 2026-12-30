@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { GridScore } from "./utils/scheduleSummary";
+import gridStyles from "./GameGrid.module.scss";
 import styles from "./WeekScore.module.scss";
 
 export const SCORE_TITLE = "Week Score · Schedule guide";
@@ -17,7 +18,10 @@ export function ScoreMethod() {
     </div>
     <p>One very busy night can outweigh a quiet one, so a team with a quieter average can still rank lower.</p>
     <p>This is a schedule guide, not a projection of player starts. Opponents and win odds don&apos;t count.</p>
-    <p>- = no games. No rank while the schedule is incomplete.</p>
+    <p>
+      <span aria-hidden="true">– = no games.</span>
+      <span className={gridStyles.srOnly}>A dash means no games.</span> No rank while the schedule is incomplete.
+    </p>
     <details>
       <summary>How it&apos;s calculated</summary>
       <strong>Week Score v5</strong>
