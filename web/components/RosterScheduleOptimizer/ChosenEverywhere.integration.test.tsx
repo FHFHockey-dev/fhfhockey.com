@@ -22,7 +22,11 @@ async function choose() {
 
 it("stands once over every view of the week, before and after choosing, and never during Preview", async () => {
   await page(); await settled(() => expect(strips()).toEqual([NONE]));
-  for (const name of VIEWS) { view(name); expect([name, strips()]).toEqual([name, [NONE]]); }
+  for (const name of VIEWS) {
+    view(name);
+    expect([name, strips()]).toEqual([name, [name === "Plan" ? "Not saved yet" : NONE]]);
+    if (name === "Plan") expect(screen.getByRole("button", { name: `Not saved yet. ${NONE}` })).toBeTruthy();
+  }
   fireEvent.click(within(browser()).getAllByRole("button", { name: /^Preview this move: Useful pickup in/ })[0]); await screen.findByRole("region", { name: "Preview" }); expect(strips()).toEqual([]); fireEvent.click(screen.getByRole("button", { name: "Go back" }));
   await choose(); for (const name of VIEWS) { view(name); await settled(() => { expect(strips()).toHaveLength(1); expect(strips()[0], name).toMatch(/^CHOSEN, saved on this deviceAdd Useful pickup, drop /); }); }
   fireEvent.click(screen.getByRole("button", { name: "Take it back" })); await settled(() => expect(strips()).toEqual([NONE]));

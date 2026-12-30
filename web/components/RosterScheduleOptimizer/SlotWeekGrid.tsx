@@ -351,6 +351,8 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
     return player && game ? [{ playerClass: player.playerClass, value: pointsFor(player.id, game.id).expected }] : [];
   }));
   const row = (key: string, children: ReactNode) => <tr key={key} role="row" className={styles.row} data-lane={laid?.lanes.has(key) || undefined}>{children}</tr>;
+  const planView = plan && !planFrom;
+  const netLegend = plan && <>Change that day, then total so far ({plan.facts.days.some(day => day.totalStarts || day.starts) ? "starts, G: projected goalie starts" : "starts"}{plan.pointsLeague && " · pts"}){(plan.pointsLeague && plan.facts.partial.length > 0 || plan.facts.days.some(day => day.totalStarts?.unknownPlayerIds.length)) && <> · <b className={styles.partial}>*</b> partial</>}{plan.pointsLeague && plan.facts.conditional && <> · † {IF_MINIMUM_REACHED}</>}{plan.pointsLeague && <>{plan.partialText([]) && <> · <span className={styles.partial}>{plan.partialText([])}</span></>}</>}</>;
   const compact = Boolean(plan) || fit, folded = compact && !benchOpen;
   const foldButton = (label: string) => compact ? <button type="button" className={styles.fold} aria-expanded={benchOpen} aria-label={`${benchOpen ? "Fold" : "Show"} bench and reserves`} onClick={() => setBenchOpen(!benchOpen)}>{label}</button> : <span>{label}</span>;
   const nameList = (list: Array<{ player: PlanningPlayer }>) => list.map(item => item.player.name).join(", ");
@@ -363,9 +365,16 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
             <td role="cell" className={styles.sliderCell}><PlanFromSlider days={dates} {...planFrom} /></td>
           </tr>}
           <tr role="row" className={`${styles.row} ${styles.headRow}`}>
-            <th scope="col" role="columnheader" className={styles.corner}><InfoTooltip label="About the lineup grid"><span className={styles.legend}>Numbers are each player&apos;s projected fantasy points for that game, using your league&apos;s scoring: <span className={styles.points} data-tier="high">high</span> <span className={styles.points} data-tier="mid">mid</span> <span className={styles.points} data-tier="low">low</span> for your lineup this week. Goalie expected FP includes participation probability; if-starts FP assumes a start. These are alternative views of the same game, not values to add. — means complete approved scoring inputs are unavailable. <b>✓</b> confirmed starter · <b>✗</b> not starting (Yahoo) · <b>~</b> likely starter · <span className={styles.dust} aria-hidden="true" /> game on the bench · grey: no game that night. Injured and listed out (IR, O): <span className={styles.points} data-excluded="">0.0</span> counted while out. The tooltip shows his underlying projection. “If dressed” gives projected points when participation is unconfirmed. Day-to-day players still count. Past days show the lineup Yahoo recorded and each player&apos;s <span className={styles.points} data-actual="">actual</span> points.</span></InfoTooltip></th>
+            <th scope="col" role="columnheader" className={styles.corner}><InfoTooltip label="About the lineup grid"><span className={styles.legend}>{planView && <>{netLegend}. </>}Numbers are each player&apos;s projected fantasy points for that game, using your league&apos;s scoring: <span className={styles.points} data-tier="high">high</span> <span className={styles.points} data-tier="mid">mid</span> <span className={styles.points} data-tier="low">low</span> for your lineup this week. Goalie expected FP includes participation probability; if-starts FP assumes a start. These are alternative views of the same game, not values to add. — means complete approved scoring inputs are unavailable. <b>✓</b> confirmed starter · <b>✗</b> not starting (Yahoo) · <b>~</b> likely starter · <span className={styles.dust} aria-hidden="true" /> game on the bench · grey: no game that night. Injured and listed out (IR, O): <span className={styles.points} data-excluded="">0.0</span> counted while out. The tooltip shows his underlying projection. “If dressed” gives projected points when participation is unconfirmed. Day-to-day players still count. Past days show the lineup Yahoo recorded and each player&apos;s <span className={styles.points} data-actual="">actual</span> points.</span></InfoTooltip></th>
             {dates.map(date => {
               const { weekday, label } = dateParts(date);
+              if (planView) {
+                const full = `${weekday} ${label}`, day = Number(date.slice(8));
+                const showMonth = day === 1 && dates[0].slice(0, 7) !== date.slice(0, 7);
+                return <th key={date} scope="col" role="columnheader" {...columnAttrs(date)} className={styles.planDate} title={full} aria-label={full}>
+                  <span className={styles.weekday}>{weekday}</span> <span className={styles.date}>{day}{showMonth && ` ${MONTHS[Number(date.slice(5, 7)) - 1]}`}</span>
+                </th>;
+              }
               return <th key={date} scope="col" role="columnheader" {...columnAttrs(date)}>
                 <span className={styles.weekday}>{weekday}</span> <span className={styles.date}>{label}</span>
                 <span className={styles.count}>{gameCount.get(date)} NHL</span>
@@ -374,7 +383,9 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
           </tr>
           {/* Kept with the dates while the rows scroll: what each day gains over holding, and the total so far. */}
           {plan && <tr role="row" className={`${styles.row} ${styles.netRow}`}>
-            <th scope="row" role="rowheader" className={styles.netTitle}>Change that day, then total so far ({plan.facts.days.some(day => day.totalStarts || day.starts) ? "starts, G: projected goalie starts" : "starts"}{plan.pointsLeague && " · pts"}){(plan.pointsLeague && plan.facts.partial.length > 0 || plan.facts.days.some(day => day.totalStarts?.unknownPlayerIds.length)) && <> · <b className={styles.partial}>*</b> partial</>}{plan.pointsLeague && plan.facts.conditional && <> · † {IF_MINIMUM_REACHED}</>}{plan.pointsLeague && <>{plan.partialText([]) && <> · <span className={styles.partial}>{plan.partialText([])}</span></>}</>}</th>
+            <th scope="row" role="rowheader" className={planView ? styles.lineNames : styles.netTitle}>{planView ? <>
+              <span className={styles.srOnly}>{netLegend}</span><span aria-hidden="true">Day</span><span aria-hidden="true">All</span>
+            </> : netLegend}</th>
             {dates.map(date => {
               const day = plan.days.get(date), sign = (value: number | null) => !value ? undefined : value > 0 ? "up" : "down", nameOf = (id: string) => playerById.get(id)?.name ?? id;
               const missing = (points: number | null, partial: string[], starts?: StartsNet) => (plan.pointsLeague && points !== null && partial.length > 0 || starts?.unknownPlayerIds.length) ? plan.partialText(plan.pointsLeague && points !== null ? partial : null, starts?.unknownPlayerIds) : null;

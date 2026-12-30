@@ -227,6 +227,9 @@ $tag-height: 16px;
   .grid [data-stream]:not([data-move]) :is(.opp, .noGameTag) { font-size: s.$text-micro; letter-spacing: -.03em; }
   .grid [data-stream]:not([data-move]) .forecastPoints .points { padding-inline: 1px; font-size: s.$text-xs; }
 }
+.headRow .planDate { flex-wrap: nowrap; }
+.headRow:has(.planDate) .corner button { width: 24px; height: 24px; min-height: 24px; }
+.netRow .lineNames { position: absolute; left: 0; display: grid; color: s.$ink-muted; font-size: s.$text-xs; line-height: 14px; }
 .netRow { padding-left: calc(var(--band) + 3px); padding-block: 0; row-gap: 0; }
 .netRow .netTitle { grid-column: 1 / -1; padding-inline: v.$space-xxs; color: s.$ink-muted; font-size: s.$text-micro; font-weight: s.$weight-medium; line-height: 13px; }
 .net { display: block; padding-inline: v.$space-xxs; overflow: hidden; color: s.$ink-muted; font: s.$text-xs v.$font-family-numbers; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }

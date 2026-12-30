@@ -7,8 +7,9 @@ import type { PlanCheckRequest } from "lib/rosterScheduleOptimizer/planCheck";
 import type { PlanCheck } from "lib/rosterScheduleOptimizer/planning";
 import type { PlanStep, StreamingChain, StreamingLeg } from "lib/rosterScheduleOptimizer/planningTypes";
 import type { StartsNet } from "lib/rosterScheduleOptimizer/planFacts";
-import { START_TOLERANCE, unknownBetween } from "lib/rosterScheduleOptimizer/startCounts";
-import { partialNetText, startsNet, startsTotal, type PlanGrid, type PlanMove } from "./planGrid";
+import { START_TOLERANCE, goalieStartsText, signedStarts, unknownBetween } from "lib/rosterScheduleOptimizer/startCounts";
+import { partialNetText, startsNet, type PlanGrid, type PlanMove } from "./planGrid";
+import InfoTooltip from "./InfoTooltip";
 import styles from "./StreamingItinerary.module.scss";
 import { plainPlanNote } from "./PlanNotes";
 
@@ -101,7 +102,7 @@ function goalieStatus(minimum: StreamingGoalieMinimumDetail, chain: StreamingCha
  * `confirm` contains the relevant input questions beside the disabled reason. */
 const REVIEW_RULES = "Review Acquisitions.";
 
-export default function StreamingItinerary({ check, dropFacts, plan, dates, from, through, today, nameOf, teamOf, selectDisabled, confirm, onSelect, onReviewRules, defaultOpen = true, title = "Streaming plan", collapsible = true, noAddLimit = false, grid, timeZone = "America/New_York", chosen, pointsLeague = true, addPeriodAt, goalieRuleConfirmed = false, askStarts, suggestedAsked = 0, partialText = (ids, goalies) => partialNetText(ids, nameOf, undefined, null, goalies) }: {
+export default function StreamingItinerary({ check, dropFacts, plan, dates, from, through, today, nameOf, teamOf, selectDisabled, confirm, onSelect, onReviewRules, defaultOpen = true, title = "Streaming plan", collapsible = true, noAddLimit = false, grid, timeZone = "America/New_York", chosen, emptyStatus, pointsLeague = true, addPeriodAt, goalieRuleConfirmed = false, askStarts, suggestedAsked = 0, partialText = (ids, goalies) => partialNetText(ids, nameOf, undefined, null, goalies) }: {
   plan: StreamingPlanWithAlternatives | undefined; dates: string[]; from?: string; through?: string; today: string; nameOf: (id: string) => string;
   teamOf: (id: string) => string | null; selectDisabled: string | null; confirm?: ReactNode; onSelect: (steps: PlanStep[]) => void;
   /** The evaluator's verdict on a whole edited plan (TJ #308), from the inputs this plan was computed from. Run only after
@@ -125,6 +126,7 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
   partialText?: (playerIds: string[] | null, goalieIds?: string[]) => string | null;
   /** The manager's chosen steps: the plan they match opens first, so a new read never puts another plan in its place. */
   chosen?: PlanStep[];
+  emptyStatus?: ReactNode;
   /** Opens the Acquisitions tab when the empty state asks for an acquisition rules review (TJ 2026-12-19, #229). */
   onReviewRules?: () => void;
   /** The league has no weekly add limit (Yahoo reports none): adds read "No add limit", not the planning bound. */
@@ -250,7 +252,7 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
   const tradeoffs = chains.flatMap((option, index) => { const text = pointsTradeoff(option, chains[0]); return text ? [{ index, text }] : []; });
   const sameFirstDrop = (option: StreamingChain) => firstDrops(option).sort().join() === firstDrops(chains[0]).sort().join();
   const unplanned = (date: string) => Boolean((from && date < from) || (through && date > through));
-  const optionName = (option: StreamingChain, index: number) => [index >= plan.chains.length ? `Alternative${goalsOf(option) ? ` · ${goalsOf(option)}` : ""} · ${firstDrops(option).length ? `drop ${firstDrops(option).map(nameOf).join(" + ")}` : "no drop"}` : `${["One", "Two", "Three", "Four"][option.spots - 1] ?? option.spots} spot${(option.spots as number) === 1 ? "" : "s"}`, ` · ${startsNet(option.netGames, startsOf(option))}${startsOf(option)?.unknownPlayerIds.length ? ` partial (start chance not known: ${startsOf(option)!.unknownPlayerIds.map(nameOf).join(", ")})` : ""}`, index >= plan.chains.length && winsOf(option).includes("points") ? ` · ${signed(option.netPoints)} FPts${option.netPoints !== null && partialText((option as StreamingChainDetail).facts?.partial ?? []) ? ` partial${(option as StreamingChainDetail).facts?.partial?.length ? ` (no projection: ${(option as StreamingChainDetail).facts!.partial.map(nameOf).join(", ")})` : ""}` : ""}` : "", plan.goalieMinimum ? ` · projected to ${meets(option) ? "meet" : "miss"} G min` : "", index === 0 ? " · suggested" : "", index === chosenIndex ? " · selected" : "", losesToHold(option) ? " · loses to holding" : ""].join("");
+  const optionName = (option: StreamingChain, index: number) => [index >= plan.chains.length ? `Alternative${goalsOf(option) ? ` · ${goalsOf(option)}` : ""} · ${firstDrops(option).length ? `drop ${firstDrops(option).map(nameOf).join(" + ")}` : "no drop"}` : `${grid ? option.spots : ["One", "Two", "Three", "Four"][option.spots - 1] ?? option.spots} spot${(option.spots as number) === 1 ? "" : "s"}`, ` · ${startsNet(option.netGames, startsOf(option))}${startsOf(option)?.unknownPlayerIds.length ? ` partial (start chance not known: ${startsOf(option)!.unknownPlayerIds.map(nameOf).join(", ")})` : ""}`, index >= plan.chains.length && winsOf(option).includes("points") ? ` · ${signed(option.netPoints)} FPts${option.netPoints !== null && partialText((option as StreamingChainDetail).facts?.partial ?? []) ? ` partial${(option as StreamingChainDetail).facts?.partial?.length ? ` (no projection: ${(option as StreamingChainDetail).facts!.partial.map(nameOf).join(", ")})` : ""}` : ""}` : "", plan.goalieMinimum ? ` · projected to ${meets(option) ? "meet" : "miss"} G min` : "", index === 0 ? " · suggested" : "", index === chosenIndex ? " · selected" : "", losesToHold(option) ? " · loses to holding" : ""].join("");
   const remarks = <>
     {alternative && <p className={styles.note}>{sameFirstDrop(chain) ? "Alternative with the same first drop and more projected points, not the suggested plan."
       : `Alternative with a different first drop, not the suggested plan.${bestFor(chain) ? ` Of the other first drops, it is the best for ${bestFor(chain)}.` : ""}`} Its totals are its own checked plan.</p>}
@@ -298,8 +300,8 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
     </li>)}</ol>;
   const use = <>
     {blocked && <div className={styles.gate}><small id="rso-streaming-reason" role="status">{blocked}</small>{selectDisabled && confirm}</div>}
-    <button className={styles.use} disabled={Boolean(blocked)} aria-describedby={blocked ? "rso-streaming-reason" : undefined}
-      onClick={() => { update({}); onSelect(swapped ?? chain.steps); }}>Use this streaming plan</button>
+    <button className={styles.use} aria-label={grid ? "Use this streaming plan" : undefined} disabled={Boolean(blocked)} aria-describedby={blocked ? "rso-streaming-reason" : undefined}
+      onClick={() => { update({}); onSelect(swapped ?? chain.steps); }}>{grid ? "Use plan" : "Use this streaming plan"}</button>
   </>;
   if (grid) {
     const streamers: PlanGrid["streamers"] = new Map(), byDay = new Map<string, PlanMove[]>();
@@ -313,21 +315,39 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
         effectiveAt: step.effectiveAt, number, limit: period.limit, claim: Boolean(optionFor(index)?.waiverClearsOn), recheck: step.conditional, addedHere: Boolean(lost?.addedHere), widelyRostered: lost?.widelyRostered ? lost.ownership : null }]);
     }
     const shown = facts && !problem ? facts : null, all = [...byDay.values()].flat(), warned = shown ? all.filter(move => move.addedHere && move.dropPlayerId) : [];
-    const totalsOf = (value: NonNullable<typeof facts>["hold"]) => <>{value.goalieStarts ? <b title={startsTotal(value.games, value.goalieStarts).full}><span aria-hidden="true">{startsTotal(value.games, value.goalieStarts).shown}</span><span className={styles.srOnly}>{startsTotal(value.games, value.goalieStarts).full}</span></b> : <b>{startsTotal(value.games, 0).shown}</b>}{value.unknownStarts?.length > 0 && <>{" "}<em title={`Start chance not known for ${value.unknownStarts.map(nameOf).join(", ")}, so those games are not counted.`}>partial</em></>}{pointsLeague && <> · {value.points === null ? "FPts unknown" : `${value.points.toFixed(1)} FPts`}{" "}
-      {value.points !== null && value.unpriced.length > 0 && <em title={`No projection for ${value.unpriced.map(nameOf).join(", ")}, so those starts add no points here.`}>partial</em>}</>}</>;
+    const totalNotes = (label: string, value: NonNullable<typeof facts>["hold"]) => {
+      const reason = partialText(pointsLeague && value.points !== null && value.unpriced.length ? value.unpriced : null, value.unknownStarts);
+      return reason ? `${label}: ${reason}.` : null;
+    };
+    const missing = shown ? [partial && `${partial}.`, totalNotes("Hold", shown.hold), totalNotes("Plan", shown.plan)].filter(Boolean) : [];
+    const starts = (hold: NonNullable<typeof facts>["hold"], plan: NonNullable<typeof facts>["plan"]) => {
+      const delta = signedStarts(total.starts?.skaterGames ?? total.games);
+      const games = `AGP ${hold.games} → ${plan.games} (${delta})`;
+      if (!hold.goalieStarts && !plan.goalieStarts && !total.starts?.unknownPlayerIds.length) return games;
+      const goalies = (value: typeof hold) => !value.goalieStarts && value.unknownStarts.length ? "?" : goalieStartsText(value.goalieStarts).replace(/ projected goalie starts?$/, "");
+      // Equal known starts omit the optional net. Missing chances must still read as unknown.
+      const change = total.starts?.goalieStarts;
+      const goalieDelta = change ? signedStarts(change) : total.starts?.unknownPlayerIds.length || hold.goalieStarts !== plan.goalieStarts ? "?" : "0";
+      return <><span aria-hidden="true">{games} · Proj. G starts {goalies(hold)} → {goalies(plan)} ({goalieDelta})</span>
+        <span className={styles.srOnly}>Hold {hold.games} AGP, {goalies(hold)} projected goalie starts. Plan {plan.games} AGP, {goalies(plan)} projected goalie starts. Net gain {startsNet(total.games, total.starts)}</span></>;
+    };
+    const pts = (value: number | null, net = false) => value === null ? "?" : (net ? signed(value) : number(value)).replace(/\.0$/, "");
     const sizes = [...new Set(chains.map(option => option.spots))].sort((a, b) => a - b), named = (spots: number) => `${spots} ${spots === 1 ? "spot" : "spots"}`;
-    const picker = chains.length > 1 && <label className={styles.picker}><span className={styles.srOnly}>Plan</span><select value={state.chain} onChange={event => update({ chain: Number(event.target.value), overrides: {} })}>
-      {sizes.map(size => <optgroup key={size} label={named(size)}>{chains.map((option, index) => option.spots === size && <option key={index} value={index}>{optionName(option, index)}</option>)}</optgroup>)}</select></label>;
     const counts = sizes.map(size => `${named(size)} (${chains.filter(option => option.spots === size).length})`).join(" · ");
+    const picker = chains.length > 1 && <label className={styles.picker}><span className={styles.srOnly}>Plan. {counts}</span><select value={state.chain} onChange={event => update({ chain: Number(event.target.value), overrides: {} })}>
+      {sizes.map(size => <optgroup key={size} label={named(size)}>{chains.map((option, index) => option.spots === size && <option key={index} value={index}>{optionName(option, index)}</option>)}</optgroup>)}</select></label>;
     const browsing = chosenIndex >= 0 && state.chain !== chosenIndex;
     const lost = shown?.days.flatMap(day => day.displaced.map(row => `${weekday(day.date)} ${nameOf(row.playerId)}${row.points === null ? "" : ` ${row.points.toFixed(1)}`}`)) ?? [];
     return <section className={styles.itinerary} aria-label={title} data-fixed="">
-      <div className={styles.planBar}><h3><span className={styles.srOnly}>{title}. </span>Plans: {counts}</h3>{picker}{use}</div>
+      <div className={styles.planBar}><h3 className={picker ? styles.srOnly : undefined}>{picker ? title : optionName(chain, 0)}</h3>{picker}{use}{emptyStatus}</div>
       {browsing && <p className={styles.note}>You are looking at another plan. Your selected plan has not changed. <button type="button" onClick={() => update({ chain: chosenIndex, overrides: {} })}>Show my selected plan</button></p>}
       <div className={styles.against} role="group" aria-label="Plan against Hold">
-        {shown ? <><p><span>Hold</span> {totalsOf(shown.hold)}</p><p><span>Plan</span> {totalsOf(shown.plan)}</p><p data-net=""><span>Net gain</span> <b>{startsNet(total.games, total.starts)}</b>{pointsLeague && ` · ${signed(total.points)} FPts`}{partialMark}</p></>
-          : <p><span>Net gain</span> {checking ? "checking…" : problem ? "no totals for this mix" : `${startsNet(total.games, total.starts)} · ${signed(total.points)} FPts`}</p>}
-        <p><span>Adds</span> <b>{noAddLimit ? `${chain.addsUsed} · no limit` : `${chain.addsUsed} of ${chain.addsAvailable}`}</b></p>
+        <p data-net="">
+          {shown ? <>{starts(shown.hold, shown.plan)}{pointsLeague && <> · Pts {pts(shown.hold.points)} → {pts(shown.plan.points)} ({pts(total.points, true)}){ifReached}</>}</>
+            : <>Net gain {checking ? "checking…" : problem ? "no totals for this mix" : <>{startsNet(total.games, total.starts)}{pointsLeague && ` · ${total.points === null ? "?" : signed(total.points)} FPts`}</>}</>}
+          {" · Adds "}{chain.addsUsed}{noAddLimit ? " · no limit" : `/${chain.addsAvailable ?? "?"}`}
+          {missing.length > 0 && <> · <em>partial</em> <InfoTooltip label="What the partial totals leave out" text="ⓘ">{missing.join(" ")}</InfoTooltip></>}
+        </p>
         {tradeoffs.filter(({ index }) => index !== state.chain).slice(0, 1).map(({ index, text }) => <button key={index} type="button" className={styles.morePoints} title={`Another plan ${text}.`} aria-label={`See the plan with more points. It ${text}.`} onClick={() => update({ chain: index, overrides: {} })}>More points: see plan</button>)}
       </div>
       <div className={styles.aboveGrid}>{remarks}</div>{notes}
@@ -338,7 +358,7 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
       {lost.length > 0 && <p className={styles.note}>Starts this plan gives up: {lost.join(", ")}. The nets above already count them.</p>}
       {warned.map(move => { const drop = move.dropPlayerId!, day = all.find(other => other.playerId === drop);
         return move.widelyRostered !== null ? <div key={move.stepId}><p className={styles.warnDay}>{dateLabel(planningDay(move.effectiveAt))}: drop {nameOf(drop)}</p>{shortStay(drop, shown!.drops[move.stepId], detail.keep?.[move.stepId])}</div>
-          : <p key={move.stepId} className={styles.note}>{dateLabel(planningDay(move.effectiveAt))} drops {nameOf(drop)}, whom this plan adds{day ? ` on ${weekday(planningDay(day.effectiveAt))}` : ""}. You may not get that player back.</p>; })}
+          : <p key={move.stepId} className={styles.note}>{weekday(planningDay(move.effectiveAt))} drops {nameOf(drop)}, added{day ? ` ${weekday(planningDay(day.effectiveAt))}` : " by this plan"}. You may not get that player back.</p>; })}
       <details className={styles.moveList} open={details} onToggle={event => setDetails(event.currentTarget.open)}><summary>Move details and other pickups</summary>{list}</details>
       {plan.bestFound && <p className={styles.note}>Best plan found. Not every possible sequence was checked.</p>}
     </section>;

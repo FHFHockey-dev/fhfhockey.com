@@ -230,9 +230,9 @@ describe("SlotWeekGrid", () => {
 describe("a streaming move in the day's cell (TJ #355)", () => {
   const timed = games.map(game => ({ ...game, startsAt: `${game.date}T23:00:00Z` }));
   const held = { date: dates[0], netGames: 0, netPoints: 0, totalGames: 0, totalPoints: 0, benched: [], gained: [], displaced: [], roster: ["c", "g"], netGoalieStarts: 0, totalGoalieStarts: 0, partial: [] as string[], totalPartial: [] as string[] };
-  const show = (effectiveAt: string, assignments: PlanningAssignment[], move = {}, points?: Parameters<typeof SlotWeekGrid>[0]["pointsFor"], day = held) => { const plan: PlanGrid = { facts: { days: [day], drops: {}, plan: { games: 0, goalieStarts: 0, unknownStarts: [], points: 0, unpriced: [] }, hold: { games: 0, goalieStarts: 0, unknownStarts: [], points: 0, unpriced: [] }, partial: day.partial, assignments }, days: new Map([[dates[0], day]]),
+  const show = (effectiveAt: string, assignments: PlanningAssignment[], move = {}, points?: Parameters<typeof SlotWeekGrid>[0]["pointsFor"], day = held, planDates = [dates[0]]) => { const plan: PlanGrid = { facts: { days: [day], drops: {}, plan: { games: 0, goalieStarts: 0, unknownStarts: [], points: 0, unpriced: [] }, hold: { games: 0, goalieStarts: 0, unknownStarts: [], points: 0, unpriced: [] }, partial: day.partial, assignments }, days: new Map([[dates[0], day]]),
       moves: new Map([[dates[0], [{ stepId: "s", spot: 0, playerId: "c", dropPlayerId: "b", effectiveAt, number: 1, limit: 3, claim: false, recheck: false, addedHere: false, widelyRostered: null, ...move }]]]), streamers: new Map([[dates[0], new Map([["c", 0]])]]), spots: 1, timeZone: "America/New_York", pointsLeague: true, partialText: ids => partialNetText(ids, id => players.find(player => player.id === id)!.name) };
-    render(<SlotWeekGrid dates={[dates[0]]} slots={slots} assignments={assignments} games={timed} players={players} roster={roster} plan={plan} pointsFor={points} />); return document.querySelector("[data-move]")!; };
+    render(<SlotWeekGrid dates={planDates} slots={slots} assignments={assignments} games={timed} players={players} roster={roster} plan={plan} pointsFor={points} />); return document.querySelector("[data-move]")!; };
   const starts: PlanningAssignment[] = [{ date: dates[0], playerId: "c", gameId: "3", slotId: "C1", locked: false }];
   it("reads as a diff: who comes in and the opponent, who goes out, and which add it is; no ADD, DROP or time in the lines", () => {
     const cell = show(`${dates[0]}T11:00:00Z`, starts);
@@ -252,6 +252,18 @@ describe("a streaming move in the day's cell (TJ #355)", () => {
     expect(pill.textContent).toBe("2.4"); expect(pill.firstElementChild!.getAttribute("data-tier")).toBe("low"); expect(pill.getAttribute("title")).toBe("Jack Hughes's projected points: 2.4");
     expect(cell.getAttribute("title")).toContain("Jack Hughes's projected points: 2.4"); cleanup();
     expect(show(`${dates[0]}T11:00:00Z`, starts, {}, () => ({ expected: null, ifStarts: null })).querySelector("[data-diff-points]")!.getAttribute("title")).toBe("Jack Hughes's projected points: unknown. No projection for this game.");
+  });
+  it("keeps Plan dates short, marks the turn of the month and explains Day and All", () => {
+    show(`${dates[0]}T11:00:00Z`, starts, {}, undefined, held, ["2026-12-31", "2027-01-01", "2027-01-02"]);
+    const columns = screen.getAllByRole("columnheader").slice(1);
+    expect(columns.map(column => column.title)).toEqual(["Thu Dec 31", "Fri Jan 1", "Sat Jan 2"]);
+    expect(columns.map(column => column.getAttribute("aria-label"))).toEqual(columns.map(column => column.title));
+    expect(columns.map(column => column.querySelector("span:last-child")!.textContent)).toEqual(["31", "1 Jan", "2"]);
+    const title = screen.getByRole("rowheader", { name: /^Change that day, then total so far \(starts · pts\)/ });
+    expect(within(title).getByText("Day")).toBeTruthy();
+    expect(within(title).getByText("All")).toBeTruthy();
+    fireEvent.focus(screen.getByRole("button", { name: "About the lineup grid" }));
+    expect(screen.getByRole("tooltip").textContent).toContain("Change that day, then total so far (starts · pts)");
   });
   it("marks a day's net that leaves out an unprojected player's start, and names that player", () => {
     show(`${dates[0]}T11:00:00Z`, starts, {}, undefined, { ...held, partial: ["b"], totalPartial: ["b"] });

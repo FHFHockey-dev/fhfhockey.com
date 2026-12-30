@@ -311,6 +311,37 @@ describe("StreamingItinerary partial nets", () => {
   const facts = (partial: string[]) => ({ days: [{ date: "2026-11-09", netGames: 2, netPoints: 4, totalGames: 2, totalPoints: 4, partial, totalPartial: partial, benched: [], gained: [], displaced: [], roster: [] }], drops: {}, partial, assignments: [] });
   const row = (partial: string[], netPoints: number | null = 4) => ({ spots: 1, legs: [leg], steps: [step], evaluation: { goalie: { risk: false } }, netGames: 2, netPoints, addsUsed: 1, addsAvailable: 2, facts: facts(partial) });
   const show = (rows: object[], extra = {}) => { cleanup(); render(<StreamingItinerary {...props} plan={{ chains: [rows[0]], alternatives: rows.slice(1), limitations: [], recommended: 1 } as any} {...extra} />); };
+  const lineup = (games: number, points: number | null) => ({ games, points, goalieStarts: 0, unknownStarts: [], unpriced: [] });
+  const summary = () => screen.getByRole("group", { name: "Plan against Hold" });
+  it("keeps the Plan choice, counts, totals and missing starts together", () => {
+    const one = row([]), two = { ...row(["storm"], 16), spots: 2, addsUsed: 3, addsAvailable: 4, netGames: 8,
+      facts: { ...facts(["storm"]), hold: lineup(60, 285), plan: { ...lineup(68, 301), unpriced: ["storm"] } } };
+    render(<StreamingItinerary {...props} plan={{ ...plan, chains: [two, one, one], recommended: 2 }} grid={() => null} />);
+    const picker = screen.getByRole("combobox", { name: "Plan. 1 spot (2) · 2 spots (1)" }) as HTMLSelectElement;
+    expect(picker.selectedOptions[0].text).toBe("2 spots · +8 AGP · suggested");
+    expect(picker.options[1].text).toBe("1 spot · +2 AGP");
+    expect(screen.getByRole("button", { name: "Use this streaming plan" }).textContent).toBe("Use plan");
+    expect(summary().textContent).toBe("AGP 60 → 68 (+8) · Pts 285 → 301 (+16) · Adds 3/4 · partial ⓘ");
+    fireEvent.focus(within(summary()).getByRole("button"));
+    expect(screen.getByRole("tooltip").textContent).toContain("Partial: leaves out starts with no projected points: storm.");
+  });
+  it("prints whole points after rounding and names missing goalie chances without inventing a change", () => {
+    show([{ ...row([], 15.999999999999943), netGames: 8, addsUsed: 3, addsAvailable: 4, facts: { ...facts([]),
+      hold: { ...lineup(60, 285.00000000000006), unknownStarts: ["pax"] }, plan: { ...lineup(68, 301), unknownStarts: ["pax"] } } }], { grid: () => null });
+    expect(summary().textContent).toBe("AGP 60 → 68 (+8) · Pts 285 → 301 (+16) · Adds 3/4 · partial ⓘ");
+    fireEvent.focus(within(summary()).getByRole("button"));
+    expect(screen.getByRole("tooltip").textContent).toBe("Hold: Partial: start chance not known for pax. Plan: Partial: start chance not known for pax.");
+  });
+  it("preserves point precision, losses and unknown values, and omits points in category leagues", () => {
+    const compare = (points: number | null, pointsLeague = true) => show([{ ...row([], points === null ? null : -1.4),
+      facts: { ...facts([]), hold: lineup(2, 285.4), plan: lineup(4, points) } }], { grid: () => null, pointsLeague });
+    compare(284);
+    expect(summary().textContent).toBe("AGP 2 → 4 (+2) · Pts 285.4 → 284 (-1.4) · Adds 1/2");
+    compare(null);
+    expect(summary().textContent).toBe("AGP 2 → 4 (+2) · Pts 285.4 → ? (?) · Adds 1/2");
+    compare(null, false);
+    expect(summary().textContent).toBe("AGP 2 → 4 (+2) · Adds 1/2");
+  });
   it("marks the plan net and names who it leaves out", () => {
     show([row(["storm"])]);
     expect(screen.getByLabelText("Streaming totals").textContent).toContain("proj FPts partial");
