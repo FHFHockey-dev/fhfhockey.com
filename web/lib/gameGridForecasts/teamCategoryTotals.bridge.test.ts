@@ -84,6 +84,36 @@ describe("team totals: availability, reruns and reserves through the planner's b
     expect(first.ruledOut).toEqual([]);
   });
 
+  it.each([
+    ["pending", "2026-12-28T11:00:47.852144Z"],
+    ["last_good", "2026-12-27T10:15:34.168971Z"],
+    ["held", "2026-12-29T10:10:47.852999Z"],
+  ])("does not call game 1 current after a rerun of game 2 (%s)", (state, issuedAt) => {
+    const original = { ...RUN, created_at: issuedAt };
+    const failedRuns = state === "held"
+      ? [{ ...RUN, run_id: "held", created_at: "2026-12-29T12:00:00Z", holds: ["incomplete"] }] : [];
+    const rerun = { ...RUN, run_id: "other", created_at: "2026-12-29T13:00:00Z",
+      execution_scope: { mode: "selected_games", requested_game_ids: [2] } };
+    const sameDay = [games[0], { ...games[0], id: "2", teamAbbreviation: "DAL", opponent: "SEA" }];
+    const bothTeams = [...players, ...players.map(p => ({ ...p, id: p.id + "-other", nhlId: p.nhlId! + 1000,
+      nhlTeamId: 25, teamAbbreviation: "DAL" }))];
+    const other = ids.map(i => ({ ...row(i), game_id: 2, team_id: 25, player_id: 2000 + i, availability_game_id: "2" }));
+    const read = (repeat: boolean) => {
+      const skaters = [...ids.map(row), ...other, ...(repeat ? other.map(p => ({ ...p, run_id: "other" })) : [])];
+      const served = buildForgeDailyBridgeForecasts({ runs: repeat ? [rerun, original] : [original], failedRuns, skaters, goalies: [] },
+        bothTeams, sameDay, now, 20262027, forecastCalendarPolicy(14));
+      return buildTeamCategoryTotals({ now, players: bothTeams, games: sameDay, forecasts: served.forecasts,
+        editions: served.editions ?? [], runRows: skaters }).games;
+    };
+    const [before] = read(false);
+    const [after, updated] = read(true);
+    expect(updated.edition).toMatchObject({ issuedAt: "2026-12-29T13:00:00.000Z", state: "current" });
+    expect(before.edition).toMatchObject({ issuedAt, state });
+    expect(before.categories.G).toMatchObject({ status: "total", value: 2.9 });
+    expect(after.categories).toEqual(before.categories);
+    expect(after.edition).toEqual({ ...before.edition, state: "unknown" });
+  });
+
   it("follows a one-game rerun that drops a skater", () => {
     const rerun = { ...RUN, run_id: "run-rerun", created_at: "2026-12-29T13:00:00Z",
       execution_scope: { mode: "selected_games", requested_game_ids: [1] } };

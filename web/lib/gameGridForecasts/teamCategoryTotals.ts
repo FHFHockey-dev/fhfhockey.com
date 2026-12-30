@@ -105,7 +105,9 @@ export function buildTeamCategoryTotals(input: TeamCategoryInputs): TeamCategory
       return result(value, verdict);
     };
     const issuedAt = counted.map(([, line]) => line.issuedAt).sort().at(-1);
-    const state = input.editions.find(item => item.date === game.date)?.state ?? "unknown";
+    // An edition's state is per date. After a rerun of one game it speaks for that game only.
+    const newest = input.editions.find(item => item.date === game.date);
+    const state = newest?.issuedAt && issuedAt && Date.parse(newest.issuedAt) === Date.parse(issuedAt) ? newest.state : "unknown";
     return { gameId, date: game.date, startsAt: game.startsAt!, teamId, team: game.teamAbbreviation, opponent: game.opponent,
       edition: serving.size === 1 && issuedAt ? { date: game.date, issuedAt, state } : null, ruledOut,
       categories: Object.fromEntries(Object.entries(TEAM_CATEGORY_KEYS).map(([category, key]) => [category, total(key)])) as TeamGameTotals["categories"] };
