@@ -121,6 +121,7 @@ describe("POST /api/v1/db/rolling-catchup", () => {
     const { audit } = await call();
     const stored = JSON.parse(audit.details.response);
     expect(audit.details.responseTruncated).toBe(false);
+    expect(stored).toMatchObject({ non200Reads: 0, parkedNon200Reads: 0 });
     for (const field of ["playersProcessed", "playersRemaining", "playersAbandoned", "resumePosition", "gitSha", "closureSha256", "inputHighWater", "stopReason", "rowsWritten", "rowsNoop", "rowsDeleted"]) {
       expect(stored[field], field).toEqual(expect.anything());
     }

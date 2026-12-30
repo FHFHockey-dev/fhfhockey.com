@@ -69,12 +69,19 @@ export function assessCatchupDays(receipts: CatchupReceipt[], now: Date): Catchu
       ? ' Shadow ticks wrote 0 rows and would write ' + shadow.reduce((sum, t) => sum + Number(t.telemetry?.rowsWouldWrite), 0) + '.' : "";
     const peakParked = Math.max(0, ...ticks.map(t => typeof t.telemetry?.parkedReads === "number" ? t.telemetry.parkedReads : 0));
     const parked = peakParked ? " Peak: " + peakParked + " parked after inconsistent reads." : "";
-    // These are events per tick, unlike the parkedReads queue snapshot above.
-    const rejected = ticks.reduce((n, t) => n + (typeof t.telemetry?.non200Reads === "number" ? t.telemetry.non200Reads : 0), 0);
-    const newlyParked = ticks.reduce((n, t) => n + (typeof t.telemetry?.parkedNon200Reads === "number" ? t.telemetry.parkedNon200Reads : 0), 0);
-    const unsupported = rejected
-      ? ` Rejected ${rejected} attempt${rejected === 1 ? "" : "s"} after non-200 success responses. Parked ${newlyParked} unit${newlyParked === 1 ? "" : "s"} today.`
-      : "";
+    // A missing counter cannot establish zero. Sum events only within the receipts we saw.
+    const observed = (key: "non200Reads" | "parkedNon200Reads") => {
+      let total = 0, incomplete = false;
+      for (const tick of ticks) {
+        const count = tick.telemetry?.[key];
+        if (typeof count === "number" && Number.isSafeInteger(count) && count >= 0) total += count;
+        else incomplete = true;
+      }
+      if (!incomplete) return String(total);
+      return total > 0 ? `at least ${total}` : "unknown";
+    };
+    const unsupported = ` Non-200 successes across ${ticks.length} observed receipt${ticks.length === 1 ? "" : "s"}` +
+      ` — rejected attempts ${observed("non200Reads")}, newly parked units ${observed("parkedNon200Reads")}.`;
     const earlierFailures = ticks.slice(0, -1).filter(t => t.outcome === "failure");
     const alarm = earlierFailures.length ? " ALARM earlier today: " + earlierFailures.map(t =>
       new Date(t.time).toISOString().slice(11, 16) + "Z " + String(t.telemetry?.stopReason ?? "failed")).join(", ") + "." : "";

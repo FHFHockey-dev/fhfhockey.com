@@ -25,7 +25,7 @@ describe("assessCatchupDays", () => {
 
   it("says what is left and why it waits", () => {
     const { text } = day([tick("14:15", "skipped"), tick("17:00", "continued", { stopReason: "deferred_k1", playersRemaining: 5, deferredK1: 4, needsApproval: 1 })]);
-    expect(text).toBe("Rolling catch-up 2026-12-28 (write): NOT caught up at 17:00Z, 5 left in the queue (4 waiting for the Rankings cutoff, 1 need approval), last stop: deferred_k1. The work carries to the next day. 2 tick(s) seen: 1 continued, 1 skipped.");
+    expect(text).toBe("Rolling catch-up 2026-12-28 (write): NOT caught up at 17:00Z, 5 left in the queue (4 waiting for the Rankings cutoff, 1 need approval), last stop: deferred_k1. The work carries to the next day. 2 tick(s) seen: 1 continued, 1 skipped. Non-200 successes across 2 observed receipts — rejected attempts unknown, newly parked units unknown.");
   });
 
   it("reports an alarm over everything else, and unreadable evidence as unknown", () => {

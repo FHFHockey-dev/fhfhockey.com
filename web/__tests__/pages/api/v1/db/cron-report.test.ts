@@ -136,7 +136,10 @@ vi.mock("lib/cron/nhlOffSeason", () => ({
   NHL_SEASONAL_GAME_DATA: "nhl_seasonal_game_data",
 }));
 
+vi.mock("lib/rollingCatchup/tick", () => ({ runCatchupTick: vi.fn() }));
+vi.mock("lib/supabase/Upserts/fetchRollingPlayerAverages", () => ({ main: vi.fn() }));
 vi.mock("utils/adminOnlyMiddleware", () => ({
+  invokedByCron: () => true,
   default: (handler: any) => (req: any, res: any) => adminAdmissionMock()
     ? handler(req, res) : res.status(401).json({ success: false, message: "Unauthorized." }),
 }));
@@ -2379,12 +2382,13 @@ ${JSON.stringify(jobs)}
     const starts = ["14:15", "14:30", "14:45", "15:00", "15:15", "15:30", "15:45", "16:00", "16:15", "16:30", "16:45", "17:00"];
     type Tick = Partial<{ outcome: "success" | "continued" | "skipped" | "failure" } & Record<string, unknown>>;
 
-    // Each row is produced by the route's own response shape and the real audit writer.
+    // Feed synthetic telemetry through the route's own preview keys and audit insert.
     async function write(start: string, { outcome = "continued", ...telemetry }: Tick) {
-      const { tickResponse } = await vi.importActual<typeof import("pages/api/v1/db/rolling-catchup")>("pages/api/v1/db/rolling-catchup");
+      const { default: route } = await import("pages/api/v1/db/rolling-catchup");
+      const { runCatchupTick } = await import("lib/rollingCatchup/tick");
       const at = Date.parse(`2026-12-28T${start}:01.000Z`);
       const done = outcome === "success";
-      const { status, body } = tickResponse({ outcome, error: null, telemetry: { runId: "r", mode: "write", gitSha: "g", closureSha256: "c", inputHighWater: "1",
+      vi.mocked(runCatchupTick).mockResolvedValueOnce({ outcome, error: null, telemetry: { runId: "r", mode: "write", gitSha: "g", closureSha256: "c", inputHighWater: "1",
         changesConsumed: 0, unitsEnqueued: 0, unitsClaimed: 0, playersProcessed: 0, playersRemaining: done ? 0 : 3, playersAbandoned: 0, rowsWritten: 40, rowsNoop: 0, rowsDeleted: 0, unitErrors: 0,
         rowsWouldWrite: telemetry.mode === "shadow" ? 40 : 0, rowsWouldDelete: 0, changedReads: 0, reorderedReads: 0,
         parkedReads: 0, non200Reads: 0, parkedNon200Reads: 0, lateSaveAcks: 0, releaseOwnershipLost: 0,
@@ -2392,19 +2396,27 @@ ${JSON.stringify(jobs)}
         unitsFailedState: 0, resumePosition: "none", coverage: "complete", coverageReasons: "none", caughtUp: done, runnableExhausted: done, stopReason: done ? "caught_up" : "budget", ...telemetry } });
       vi.setSystemTime(at);
       cronJobAuditInsertMock.mockResolvedValueOnce({ error: null });
-      await withCronJobAudit(async (_req, res) => { vi.setSystemTime(at + 5000); res.status(status).json(body); }, { jobName: "rolling-catchup" })(
-        { method: "POST", url, headers: {} } as any, createMockRes());
-      return { ...structuredClone(cronJobAuditInsertMock.mock.calls.at(-1)![0]), run_time: new Date(at + 5000).toISOString() };
+      const mode = telemetry.mode ?? "write";
+      const response = Object.assign(createMockRes(), { setHeader: vi.fn() });
+      const before = cronJobAuditInsertMock.mock.calls.length;
+      await route({ method: "POST", url: url.replace("write", String(mode)), query: { mode }, headers: {} } as any, response);
+      expect(cronJobAuditInsertMock.mock.calls).toHaveLength(before + 1);
+      const stored = structuredClone(cronJobAuditInsertMock.mock.calls.at(-1)![0]);
+      expect(stored.details.responseTruncated).toBe(false);
+      expect(JSON.parse(stored.details.response)).toMatchObject({
+        non200Reads: response.body.non200Reads, parkedNon200Reads: response.body.parkedNon200Reads,
+      });
+      return { ...stored, run_time: new Date(at + 5000).toISOString() };
     }
     const wholeDay = async (tick: (start: string, index: number) => Tick) => {
       const rows = [];
       for (const [index, start] of starts.entries()) rows.push(await write(start, tick(start, index)));
       return rows;
     };
-    async function report(audits: unknown[], scheduled = true) {
+    async function report(audits: unknown[], scheduled = true, scheduledUrl = url) {
       vi.setSystemTime(new Date("2026-12-29T13:00:40.000Z"));
       readFileMock.mockResolvedValue("```json\n" + JSON.stringify(scheduled
-        ? entries.map(([jobname, schedule], index) => ({ jobid: 501 + index, jobname, schedule, active: true, method: "POST", route: url }))
+        ? entries.map(([jobname, schedule], index) => ({ jobid: 501 + index, jobname, schedule, active: true, method: "POST", route: scheduledUrl }))
         : [{ jobid: 9, jobname: "other", schedule: "0 12 * * *", active: true, method: "SQL", route: null }]) + "\n```");
       cronJobReportSelectMock.mockResolvedValue({ data: [], error: null });
       cronJobAuditSelectMock.mockResolvedValue({ data: audits, error: null });
@@ -2418,13 +2430,32 @@ ${JSON.stringify(jobs)}
         html: renderToStaticMarkup(createElement(CronAuditEmail, props)), subject: resendSendMock.mock.calls.at(-1)![0].subject as string };
     }
 
-    it("shows rejected non-200 successes and newly parked units even after recovery", async () => {
-      const { html, body } = await report(await wholeDay((_, i) => i === 0 ? { non200Reads: 1 } :
-        i === 1 ? { outcome: "failure", non200Reads: 1, parkedNon200Reads: 1, stopReason: "failed_units:1" } : { outcome: "success" }));
-      const notice = "Rejected 2 attempts after non-200 success responses. Parked 1 unit today.";
+    const recovery = () => wholeDay((_, i) => i === 0 ? { non200Reads: 1 } :
+      i === 1 ? { outcome: "failure", non200Reads: 1, parkedNon200Reads: 1, stopReason: "failed_units:1" } : { outcome: "success" });
+
+    it.each([
+      ["nonzero", 12, "2", "1"],
+      ["explicit zero", 12, "0", "0"],
+      ["missing parked field", 12, "2", "unknown"],
+      ["missing rejection field", 12, "at least 1", "1"],
+      ["missing receipt", 11, "1", "1"],
+      ["unreadable preview", 12, "at least 1", "unknown"],
+    ] as const)("reports non-200 successes from stored previews after recovery: %s", async (kind, seen, rejected, parked) => {
+      const audits = kind === "explicit zero" ? await wholeDay(() => ({ outcome: "success" })) : await recovery();
+      const failed = audits[1].details;
+      const preview = JSON.parse(failed.response);
+      if (kind === "missing parked field") delete preview.parkedNon200Reads;
+      if (kind === "missing rejection field") delete preview.non200Reads;
+      failed.response = kind === "unreadable preview" ? "{broken" : JSON.stringify(preview);
+      if (kind === "missing receipt") audits.shift();
+      const { html, body } = await report(audits);
+      const notice = `Non-200 successes across ${seen} observed receipts — rejected attempts ${rejected}, newly parked units ${parked}.`;
       expect(body.rollingCatchup[0].text).toContain(notice);
-      expect(body.rollingCatchup[0].result).toBe("alarm");
       expect(html).toContain(notice);
+      if (kind !== "explicit zero") {
+        expect(body.rollingCatchup[0].result).toBe("alarm");
+        expect(html).toContain("ALARM earlier today");
+      }
     });
 
     it("lists a day of planned stops as continued, not unknown, and says it is not caught up", async () => {
@@ -2466,7 +2497,7 @@ ${JSON.stringify(jobs)}
     });
 
     it("does not show rows a shadow tick only compared as affected rows", async () => {
-      const shadow = await report(await wholeDay(() => ({ mode: "shadow" })));
+      const shadow = await report(await wholeDay(() => ({ mode: "shadow" })), true, url.replace("write", "shadow"));
       expect(shadow.html).toContain("Shadow ticks wrote 0 rows and would write 480");
       expect(shadow.rows.map((row: any) => row.rowsAffected)).toEqual([0, 0, 0]);
       const real = await report(await wholeDay(() => ({})));
