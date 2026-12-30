@@ -48,3 +48,7 @@ describe("assessCatchupDays", () => {
     expect(assessCatchupDays([], REPORT)).toEqual([]);
   });
 });
+
+it("does not use a shadow success to qualify write mode", () => {
+  expect(day([tick("14:15", "success", { mode: "shadow" }), tick("17:00", "skipped", { caughtUp: true, playersRemaining: 0 })]).result).toBe("carried");
+});

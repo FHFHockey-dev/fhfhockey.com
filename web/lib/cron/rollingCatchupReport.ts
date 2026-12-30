@@ -43,7 +43,8 @@ export function assessCatchupDays(receipts: CatchupReceipt[], now: Date): Catchu
 
     const result: CatchupDay["result"] = last.outcome === "failure" ? "alarm"
       : last.telemetry === null || last.outcome === "unknown" ? "unknown"
-      : complete && last.outcome !== "continued" && ticks.some((tick) => tick.outcome === "success") ? "caught_up"
+      : complete && last.outcome !== "continued" && (told.mode === "shadow" || told.mode === "write")
+        && ticks.some((tick) => tick.outcome === "success" && tick.telemetry?.mode === told.mode) ? "caught_up"
       : day === now.toISOString().slice(0, 10) && slotOpen ? "in_progress" : "carried";
 
     const waiting = [["deferredK1", "waiting for the Rankings cutoff"], ["needsApproval", "need approval"],
