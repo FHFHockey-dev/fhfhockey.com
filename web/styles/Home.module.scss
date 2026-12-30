@@ -3702,6 +3702,12 @@
   text-transform: uppercase;
 }
 
+.injuryListReadAt {
+  padding: v.$space-xs-plus v.$mobile-space-sm;
+  font-family: v.$font-family-primary;
+  font-size: max(14px, v.$font-size-sm);
+}
+
 .updateTabs {
   display: flex;
   gap: v.$space-xs;

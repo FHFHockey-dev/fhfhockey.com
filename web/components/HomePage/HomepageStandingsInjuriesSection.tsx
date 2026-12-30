@@ -430,7 +430,7 @@ export default function HomepageStandingsInjuriesSection({
         </div>
 
         {showInjuries && injuryListReadAt ? (
-          <time dateTime={injuryListReadAt} style={{ padding: "6px 12px", fontSize: "0.875rem" }}>
+          <time dateTime={injuryListReadAt} className={styles.injuryListReadAt}>
             List read at {formatClock(zonedParts(new Date(injuryListReadAt), HOMEPAGE_TIME_ZONE))} ET
           </time>
         ) : null}
