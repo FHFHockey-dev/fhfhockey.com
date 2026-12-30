@@ -22,6 +22,7 @@ create table rolling_catchup.settings (
   changed_at timestamptz not null default pg_catalog.clock_timestamp()
 );
 insert into rolling_catchup.settings default values;
+-- One row, id = true. Updates still say "where id": the hosted API role refuses any UPDATE or DELETE without a WHERE.
 
 create table rolling_catchup.units (
   unit_id bigint generated always as identity primary key,
@@ -451,7 +452,7 @@ begin
       where tick_day = today and outcome is distinct from 'skipped' order by started_at desc limit 2) last_two) then refusal := 'circuit_breaker';
   end if;
   if refusal is null then
-    update rolling_catchup.runner set run_id = p_run, lease_expires_at = pg_catalog.clock_timestamp() + make_interval(secs => p_lease_seconds);
+    update rolling_catchup.runner set run_id = p_run, lease_expires_at = pg_catalog.clock_timestamp() + make_interval(secs => p_lease_seconds) where id;
     -- The first write tick replays every unit shadow touched, finished or not, from its first date.
     if configured = 'write' then
       update rolling_catchup.units set state = 'pending', shadowed = false, progress_date = null, generation = generation + 1, lease_expires_at = null, claimed_run = null,
@@ -462,7 +463,7 @@ begin
     if (select seeded_season from rolling_catchup.settings) is not null
       and (select capture_state from rolling_catchup.settings) is distinct from rolling_catchup.capture_state() then
       insert into rolling_catchup.missed_work (source, op, failure_text) values ('*', 'capture_altered', 'A capture trigger or function was altered since the last tick.');
-      update rolling_catchup.settings set capture_state = rolling_catchup.capture_state();
+      update rolling_catchup.settings set capture_state = rolling_catchup.capture_state() where id;
     end if;
   end if;
   before_counts := rolling_catchup.counts(p_season, today);
@@ -895,7 +896,7 @@ begin
   if ids is null then
     update rolling_catchup.sweeps set phase = 'done', finished_at = pg_catalog.clock_timestamp() where id = s.id;
     if s.kind = 'reconcile' then
-      update rolling_catchup.settings set acknowledged_ticks = greatest(acknowledged_ticks, s.tick_target);
+      update rolling_catchup.settings set acknowledged_ticks = greatest(acknowledged_ticks, s.tick_target) where id;
       update rolling_catchup.missed_work set resolved_at = pg_catalog.clock_timestamp() where reconcile_id = s.id and resolved_at is null;
     end if;
     return jsonb_build_object('kind', s.kind, 'phase', 'done', 'compared', s.compared, 'mismatched', s.mismatched);
@@ -1048,7 +1049,7 @@ end $$;
 -- Operator functions: no API role can call them. Chef runs them, one approval each.
 create function rolling_catchup.set_mode(p_mode text, p_operator text) returns void
 language sql volatile set search_path = '' as $$
-  update rolling_catchup.settings set mode = p_mode, changed_by = p_operator, changed_at = pg_catalog.clock_timestamp()
+  update rolling_catchup.settings set mode = p_mode, changed_by = p_operator, changed_at = pg_catalog.clock_timestamp() where id
 $$;
 
 -- FR-24a: every current-season player with an appearance or a stored row, so missing and orphaned keys are both included.
@@ -1065,7 +1066,7 @@ begin
   delete from rolling_catchup.input_fingerprints where scope = 'team' and season = p_season;
   insert into rolling_catchup.input_fingerprints select 'team', f.team_id, p_season, f.game_date, f.fp from rolling_catchup.fingerprint_teams(p_season) f;
   delete from rolling_catchup.input_fingerprints where season <> p_season;
-  update rolling_catchup.settings set seeded_season = p_season, capture_state = rolling_catchup.capture_state(), changed_by = p_operator, changed_at = pg_catalog.clock_timestamp();
+  update rolling_catchup.settings set seeded_season = p_season, capture_state = rolling_catchup.capture_state(), changed_by = p_operator, changed_at = pg_catalog.clock_timestamp() where id;
   return jsonb_build_object('units', seeded);
 end $$;
 

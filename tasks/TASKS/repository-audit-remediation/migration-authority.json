@@ -2225,7 +2225,7 @@
     {
       "order": 222,
       "path": "supabase/migrations/20261222110000_rolling_catchup_queue.sql",
-      "sha256": "12f9922adddc64d02798c3b9131b05864e5031a15a27d32a1645c117377cdbfc",
+      "sha256": "3b9c7b5655fbb2b1b5327adbdb8e693dcfc6442fd41d36600f6d31dfe2a4415a",
       "sourceStatus": "source-authorized",
       "deploymentState": "pending",
       "migrationClass": "feature",
