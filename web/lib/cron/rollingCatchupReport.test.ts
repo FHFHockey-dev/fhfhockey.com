@@ -52,3 +52,16 @@ describe("assessCatchupDays", () => {
 it("does not use a shadow success to qualify write mode", () => {
   expect(day([tick("14:15", "success", { mode: "shadow" }), tick("17:00", "skipped", { caughtUp: true, playersRemaining: 0 })]).result).toBe("carried");
 });
+
+it("keeps a killed tick visible after recovery", () => {
+  const result = day([tick("14:15", "failure", {stopReason:"previous_tick_killed:1"}), tick("17:00","success")]);
+  expect(result.text).toContain("caught up");
+  expect(result.text).toContain("ALARM");
+  expect(result.result).toBe("alarm");
+  expect(result.text).toContain("previous_tick_killed:1");
+});
+
+it("reports parked reads even if a later tick omits their count", () => {
+  const d = day([tick("14:15","failure",{parkedReads:2}), tick("17:00","success")]);
+  expect(d.text).toContain("2 parked after inconsistent reads");
+});

@@ -48,7 +48,7 @@ export function assessCatchupDays(receipts: CatchupReceipt[], now: Date): Catchu
       : day === now.toISOString().slice(0, 10) && slotOpen ? "in_progress" : "carried";
 
     const waiting = [["deferredK1", "waiting for the Rankings cutoff"], ["needsApproval", "need approval"],
-      ["absorbedWithoutApproval", "absorbed without approval"], ["parkedReads", "parked after inconsistent reads"], ["unitsFailedState", "failed"]]
+      ["absorbedWithoutApproval", "absorbed without approval"], ["unitsFailedState", "failed"]]
       .flatMap(([key, label]) => (number(key) ? [`${number(key)} ${label}`] : []));
     const remaining = `${left ?? "an unknown number of"} left in the queue${waiting.length ? ` (${waiting.join(", ")})` : ""}`;
     const at = `${new Date(Date.parse(last.time)).toISOString().slice(11, 16)}Z`;
@@ -67,6 +67,11 @@ export function assessCatchupDays(receipts: CatchupReceipt[], now: Date): Catchu
     const shadow = ticks.filter(tick => tick.telemetry?.mode === "shadow");
     const hypothetical = shadow.length && shadow.every(t => typeof t.telemetry?.rowsWouldWrite === "number")
       ? ' Shadow ticks wrote 0 rows and would write ' + shadow.reduce((sum, t) => sum + Number(t.telemetry?.rowsWouldWrite), 0) + '.' : "";
-    return { day, result, text: `Rolling catch-up ${day}${mode}: ${headline}. ${ticks.length} tick(s) seen: ${counted.join(", ")}.${hypothetical}` };
+    const peakParked = Math.max(0, ...ticks.map(t => typeof t.telemetry?.parkedReads === "number" ? t.telemetry.parkedReads : 0));
+    const parked = peakParked ? " Peak: " + peakParked + " parked after inconsistent reads." : "";
+    const earlierFailures = ticks.slice(0, -1).filter(t => t.outcome === "failure");
+    const alarm = earlierFailures.length ? " ALARM earlier today: " + earlierFailures.map(t =>
+      new Date(t.time).toISOString().slice(11, 16) + "Z " + String(t.telemetry?.stopReason ?? "failed")).join(", ") + "." : "";
+    return { day, result: earlierFailures.length ? "alarm" as const : result, text: `Rolling catch-up ${day}${mode}: ${headline}. ${ticks.length} tick(s) seen: ${counted.join(", ")}.${hypothetical}${parked}${alarm}` };
   });
 }
