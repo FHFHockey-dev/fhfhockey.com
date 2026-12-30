@@ -277,8 +277,19 @@ $tag-height: 16px;
   tbody .row:not([data-lane]) :is(.cellButton, .cellBody):not([data-stream]) .logo { display: none; }
 }
 // On a lower screen the rows give up the air around their two lines.
-@media (max-height: 940px) { .grid[data-plan][data-size="medium"] { --cell-height: 31px; } .grid[data-plan][data-size="medium"] tbody :is(.cellButton, .cellBody) { line-height: 15px; } }
+@mixin two-line-rows {
+  --cell-height: 31px;
+  tbody :is(.cellButton, .cellBody) { line-height: 15px; }
+}
+@media (max-height: 940px) { .grid[data-plan][data-size="medium"] { @include two-line-rows; } }
 @media (max-height: 899px) { .grid[data-plan][data-size="medium"] { @include one-line-rows; } }
+// Five stream rows in a 14-slot plan need more room. Below 1299px the day headings wrap onto another line.
+@media (max-height: 1038px), (max-width: 1298px) and (max-height: 1054px) {
+  .grid[data-plan][data-size="medium"]:where(:has([data-stream])) { @include two-line-rows; }
+}
+@media (max-height: 993px), (max-width: 1298px) and (max-height: 1009px) {
+  .grid[data-plan][data-size="medium"]:where(:has([data-stream])) { @include one-line-rows; }
+}
 @media (max-height: 1079px) { .grid[data-plan][data-size="large"] { @include one-line-rows; } }
 // Add one horizontal label above two 16px lines only on rows that actually show a stream, including a locked start.
 .grid[data-plan][data-size] tbody .row:has([data-stream]) { --cell-height: #{$tag-height + 34px}; }
