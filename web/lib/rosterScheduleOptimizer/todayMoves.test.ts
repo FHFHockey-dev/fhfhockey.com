@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as rsoPolicy from "../player-forecasts/rsoUsePolicy";
 import { evaluatePlan, planRoster } from "./planning";
+import { localDate, planningDayStart } from "./planningDates";
 import type { PlanIntent, PlanningSnapshot, PlanStep } from "./planningTypes";
 import { policy, week, WEEK, type Row, type Slots } from "./syntheticWeek.fixture";
 import { todayRankings, type DayMoves } from "./todayMoves";
@@ -74,6 +75,50 @@ describe("Today's moves", () => {
       return rank(snapshot, goal, keep).next!;
     };
     const tonight: Row = { id: "tonight", on: [0], value: 6, own: true }, tomorrow: Row = { id: "tomorrow", on: [1], value: 4 }, found = [["tomorrow", "tonight", 1, 4, 1, 4]];
+    describe("league midnight before the 3 a.m. Eastern add reset", () => {
+      const idle: Row = { id: "idle", on: [2], value: 2, own: true };
+      const late = (zone: string, early: string, goal: Goal, { reverse = false, bench = 0, out = "" } = {}) => {
+        const date = (offset: number) => new Date(Date.parse(early) + offset * 86400000).toISOString().slice(0, 10);
+        const list = [tonight, idle, tomorrow];
+        return next(reverse ? list.reverse() : list, goal, ["idle"], `${date(-1)}T14:00:00Z`, snapshot => {
+          Object.assign(snapshot.context, { timeZone: zone, startDate: date(-1), endDate: date(5) });
+          snapshot.rules.rosterSlots = { C: 2 - bench, G: 0, BN: bench };
+          Object.assign(snapshot.rules.periods[0], { start: planningDayStart(date(-1)), end: planningDayStart(date(6)) });
+          for (const game of snapshot.games) {
+            game.startsAt = game.id === "tonight-0" ? early : `${date(game.id === "idle-2" ? 1 : 0)}T23:00:00Z`;
+            game.date = localDate(game.startsAt, zone);
+            const forecast = snapshot.forecasts.find(row => row.gameId === game.id)!;
+            forecast.expiresAt = forecast.issuedContext!.scheduledAt = game.startsAt;
+            if (forecast.playerId === out) forecast.appearanceProbability = 0;
+          }
+        });
+      };
+      const nights = [
+        ["America/St_Johns", "2026-10-27T02:30:00Z", "07"],
+        ["America/Halifax", "2026-10-27T03:00:00Z", "07"],
+        ["America/St_Johns", "2026-11-01T02:30:00Z", "08"],
+        ["America/Halifax", "2026-11-01T03:00:00Z", "08"],
+        ["America/St_Johns", "2027-03-14T03:30:00Z", "07"],
+        ["America/Halifax", "2027-03-14T04:00:00Z", "07"],
+      ] as const;
+      for (const [zone, midnight, reset] of nights) {
+        it.each(goals)(`keeps the earlier start around ${midnight} in ${zone} under %s, in either row order`, goal => {
+          for (const ms of [-1, 0, 1]) for (const reverse of [false, true]) {
+            const early = new Date(Date.parse(midnight) + ms).toISOString(), result = late(zone, early, goal, { reverse });
+            const day = midnight.slice(0, 10);
+            expect([result.day, rows(result.matchup), rows(result.tonight)], `${early} reversed=${reverse}`).toEqual([day, found, found]);
+            for (const move of [...result.matchup, ...result.tonight]) expect(move.effectiveAt).toBe(`${day}T${reset}:00:00.000Z`);
+          }
+        });
+      }
+      it.each(goals)("keeps Eastern, lineup capacity and ruled-out skaters distinct under %s", goal => {
+        const zone = "America/St_Johns", early = "2026-10-27T02:30:00Z";
+        for (const result of [late("America/New_York", early, goal), late("America/New_York", "2026-10-27T03:00:00Z", goal), late(zone, early, goal, { out: "tonight" })])
+          expect([rows(result.matchup), rows(result.tonight)]).toEqual([found, found]);
+        for (const result of [late(zone, early, goal, { bench: 1 }), late(zone, early, goal, { out: "tomorrow" }), late(zone, "2026-10-27T07:00:00Z", goal)])
+          expect([result.matchup, result.tonight]).toEqual([[], []]);
+      });
+    });
     it.each(goals)("so his game tonight costs nothing, under %s", goal => {
       const { day, matchup, tonight: first } = next([tonight, tomorrow], goal);
       expect([day, rows(matchup), rows(first)]).toEqual([WEEK[1], found, found]);

@@ -120,7 +120,24 @@ function rankDay(source: PlanningSnapshot, intent: PlanIntent, { hold, dropOrder
         return player && game && !lockedIds.has(player.id) && !providerListsOut(player) ? [{ id: player.id, types: bits(player), weight: weight(player.id, game) }] : []; }) };
   });
   const drops = rooms.map(room => room.drop), slateDates = dates.map(date => slate.some(game => game.date === date));
-  let scored = scoreSingleMoves(lineups, pool.map(({ player, games }) => ({ types: bits(player), held: weights(player.id, games) })), drops, slateDates);
+  const pickups = pool.map(({ player, games }) => ({ types: bits(player), held: weights(player.id, games) }));
+  let scored = scoreSingleMoves(lineups, pickups, drops, slateDates);
+  // A league date can straddle the 3 a.m. Eastern add reset. For a next-day pickup playing on that same
+  // date, keep the outgoing skater's earlier start and its slot. A later game of his still costs a start.
+  if (rules.acquisitionTiming === "next_day") {
+    const from = firstDate(dropAt), date = dates[from];
+    const sameDate = pool.map(({ player, games }) => player.playerClass === "skater" && games.some(game => game.date === date && time(game.startsAt) >= dropAt));
+    const after = drops.map((drop, index) => {
+      const player = players.get(rooms[index].dropPlayerId ?? "");
+      if (player?.playerClass !== "skater") return drop;
+      const games = teamGames.get(player.teamAbbreviation ?? "")?.filter(game => game.date === date && !out.has(`${player.id}:${game.id}`));
+      return games?.length && games.every(game => time(game.startsAt) < dropAt) ? { ...drop, from: from + 1 } : drop;
+    });
+    if (sameDate.some(Boolean) && after.some((drop, index) => drop !== drops[index])) {
+      const kept = scoreSingleMoves(lineups, pickups, after, slateDates);
+      scored = scored.map((move, index) => sameDate[move.player] ? kept[index] : move);
+    }
+  }
   const snapshot = rankingSnapshot(source), slateIds = new Set(slate.map(game => game.id)), onlyHold = { ...intent, steps: [] };
   // A league that takes every goalie point away below a minimum (V-07): goalies then count together, not night by night. Only
   // goalies fill G spots, so their part of a move is evaluated by itself, once for each goalie coming or going, and added to the
