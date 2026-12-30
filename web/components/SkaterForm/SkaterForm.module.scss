@@ -1,0 +1,45 @@
+@use "styles/vars" as v;
+@use "components/GameGrid/shades";
+
+.page { max-width: v.$page-max-width; margin-inline: auto; padding: 16px 0 32px; display: grid; gap: 14px; color: v.$text-primary; font-family: v.$font-family-primary; }
+.page > * { min-width: 0; }
+.title { margin: 0; font-size: 1.6rem; letter-spacing: 0.04em; text-transform: uppercase; }
+.title span { color: v.$primary-color; }
+.lead { margin: 4px 0 0; max-width: 70ch; color: v.$text-secondary; font-size: v.$font-size-sm; }
+.search { width: 100%; max-width: 420px; height: 44px; }
+.notice { margin: 0; padding: 14px; border: 1px solid v.$border-secondary; border-radius: 8px; background: v.$background-medium; font-size: v.$font-size-sm; }
+
+.card { display: grid; gap: 14px; padding: 14px; border: 1px solid v.$border-secondary; border-radius: 8px; background: v.$background-medium; }
+.head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.head h2 { margin: 0; font-size: 1.25rem; }
+.head p { margin: 0; color: v.$text-secondary; font-size: v.$font-size-sm; }
+.columns { display: grid; gap: 14px; grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); align-items: start; }
+
+.changed { display: grid; gap: 8px; min-width: 0; padding: 10px; border: 1px solid v.$border-soft; border-radius: 6px; }
+.changed h3 { margin: 0; font-size: v.$font-size-xs; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.changed p { margin: 0; font-size: v.$font-size-sm; line-height: 1.45; }
+.changed .small { color: v.$text-secondary; font-size: v.$font-size-xs; }
+.changed table { width: 100%; border-collapse: collapse; font-size: v.$font-size-sm; }
+.changed th, .changed td { padding: 7px 8px; border-bottom: 1px solid v.$border-soft; text-align: right; }
+.changed th:first-child { text-align: left; font-weight: 400; }
+.changed th small { display: block; color: v.$text-secondary; font-size: v.$font-size-xs; }
+.changed thead th { color: v.$text-secondary; font-size: v.$font-size-xs; font-weight: 400; }
+.changed tbody tr:last-child > * { border-bottom: 0; }
+.changed td { font-family: v.$font-family-numbers; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.changed td:last-child { font-weight: 700; }
+.key { display: flex; flex-wrap: wrap; gap: 3px 10px; font-size: v.$font-size-xs; }
+.key span::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 5px; background: currentColor; }
+@each $level, $color, $base in shades.$levels {
+  .changed td[data-shade="#{$level}"] { background: $base; color: $color; }
+  .key [data-shade="#{$level}"] { color: $color; }
+}
+
+.unknown { position: relative; color: v.$text-secondary; font-family: v.$font-family-primary; font-size: v.$font-size-xs; font-weight: 400; }
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 900px) { .columns { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 600px) {
+  .card { padding: 10px; }
+  /* The word stays for screen readers; the eye gets a dash that fits. */
+  .unknown > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .unknown::before { content: "–"; font-size: v.$font-size-sm; }
+}
