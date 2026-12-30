@@ -61,16 +61,26 @@ afterEach(() => { cleanup(); heal(); localStorage.clear(); sessionStorage.clear(
 
 describe("what the warning tells the manager to do (TJ, Dec 28, 2026)", () => {
   const ALLOW = "Your edits are only in this tab. Allow this site to save data in your browser settings, then try saving again. If a reload is required, record your edits first. Reloading will discard unsaved changes.", FREE = "Free up browser storage, then ", whole = () => document.getElementById("rso-week-kept")!.textContent!;
-  const warned = async (refuse: () => void) => { refuse(); await open(); await opponent(); };
-  it.each(REFUSALS.slice(0, 3))("when the browser refuses, to allow saving, never to free up space (%s)", async (_name, refuse) => {
-    await warned(refuse); await step("Next"); expect(whole()).toContain(`so RSO stayed on that week and cleared nothing. ${ALLOW}`); expect(document.body.textContent).not.toMatch(/Free up browser storage|so keep it open/);
+  const warned = async (refuse: () => void) => {
+    writeWorkspace(localStorage, { ...plan(), context: { ...plan().context, ...last } }, [], "owner");
+    const before = { ...localStorage };
+    refuse(); await open(); await opponent(); await step("Next");
+    expect(shown()).toEqual(current);
+    expect(screen.queryByText("Opponent totals so far")).not.toBeNull();
+    expect(screen.queryAllByText(/^Saved/)).toEqual([]);
+    heal();
+    expect({ ...localStorage }).toEqual(before);
+  };
+  const writeOnly: [string, () => void] = ["only writes are refused", () => { Storage.prototype.setItem = blocked; }];
+  it.each([...REFUSALS, writeOnly])("when the browser refuses, to allow saving, never to free up space (%s)", async (_name, refuse) => {
+    await warned(refuse); expect(whole()).toContain(`so RSO stayed on that week and cleared nothing. ${ALLOW}`); expect(document.body.textContent).not.toMatch(/Free up browser storage|so keep it open/);
   });
   it("the same for Current week", async () => {
     writeWorkspace(localStorage, { ...plan(), context: { ...plan().context, ...next } }, [], "owner"); await open(); await step("Next"); touch(blocked); await opponent(); fireEvent.click(screen.getAllByText("Current week", { selector: "button" })[0]); await settle();
     expect(shown()).toEqual(next); expect(whole()).toContain(`cleared nothing. ${ALLOW}`);
   });
   it("full storage keeps its text", async () => {
-    await warned(() => { Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); }; }); await step("Next"); expect(whole()).toContain(`so keep it open. ${FREE}try again.`); expect(document.body.textContent).not.toContain(ALLOW);
+    await warned(() => { Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); }; }); expect(whole()).toContain(`so keep it open. ${FREE}try again.`); expect(document.body.textContent).not.toContain(ALLOW);
   });
 });
 

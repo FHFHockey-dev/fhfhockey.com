@@ -82,7 +82,9 @@ function fail(fault: Fault) {
 }
 const name = (fault: Fault) => typeof fault === "string" ? fault : `only the ${fault.partial} write fails`;
 const line = () => screen.queryByRole("group", { name: "Next step" }) ?? document.createElement("div");
-const warned = (dates: string) => within(line()).queryByText(new RegExp(`Your ${dates} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing\\. Unsaved edits are only in this tab, so keep it open\\. Free up browser storage, then press Current week to try again\\.`));
+// The blocked reader throws SecurityError before a quota-limited write can succeed. Require the exact settings advice.
+const blockedWarning = (dates: string) => `Your ${dates} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing. Your edits are only in this tab. Allow this site to save data in your browser settings, then try saving again. If a reload is required, record your edits first. Reloading will discard unsaved changes.`;
+const warned = (dates: string, fault?: Fault) => within(line()).queryByText(fault === "blocked" ? blockedWarning(dates) : new RegExp(`Your ${dates} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing\\. Unsaved edits are only in this tab, so keep it open\\. Free up browser storage, then press Current week to try again\\.`));
 /** The first message over the page. */
 const first = () => line().firstElementChild!.textContent;
 /** What a provider answers for these dates. */
@@ -105,11 +107,11 @@ describe("\"Current week\" on a page left open past its week, with an edit that 
   }
   it.each(each(KINDS))("changed: a %s plan stays, warns, keeps the edit and what was stored (%s)", async (kind, _name, fault) => {
     const { before, edited } = await unsaved(kind); fail(fault); await press();
-    expect(shown()).toEqual(last); expect(warned("Dec 14–20")).not.toBeNull(); expect(first()).toMatch(/^Your Dec 14–20 plan/); expect(tick(0).checked).toBe(edited); expect(raw()).toEqual(before);
+    expect(shown()).toEqual(last); expect(warned("Dec 14–20", fault)).not.toBeNull(); expect(first()).toMatch(/^Your Dec 14–20 plan/); expect(tick(0).checked).toBe(edited); expect(raw()).toEqual(before);
   });
   it.each(each(KINDS))("changed: the same when this week is stored already: a %s plan (%s)", async (kind, _name, fault) => {
     const { before, edited } = await unsaved(kind, true); fail(fault); await press();
-    expect(shown()).toEqual(last); expect(warned("Dec 14–20")).not.toBeNull(); expect(tick(0).checked).toBe(edited); expect(raw()).toEqual(before);
+    expect(shown()).toEqual(last); expect(warned("Dec 14–20", fault)).not.toBeNull(); expect(tick(0).checked).toBe(edited); expect(raw()).toEqual(before);
   });
   it.each(KINDS.flatMap(kind => [[kind, false], [kind, true]] as const))("changed: a %s plan turns once there is room, with the edit stored under its own dates, and opens again (this week stored: %s)", async (kind, week) => {
     const { edited } = await unsaved(kind, week); await press(); expect(shown()).toEqual(last); heal(); await press();
@@ -152,7 +154,7 @@ describe("\"Current week\" from next week, with an edit that isn't saved yet", (
   }
   it.each(each(KINDS).filter(([, , fault]) => fault !== "differs"))("changed: a %s plan stays, warns, keeps the edit and what was stored (%s)", async (kind, _name, fault) => {
     const { before, was } = await unsaved(kind); fail(fault); await press();
-    expect(shown()).toEqual(next); expect(warned("Dec 28–Jan 3")).not.toBeNull(); expect(tick(0).checked).toBe(!was[0]); expect(raw()).toEqual(before);
+    expect(shown()).toEqual(next); expect(warned("Dec 28–Jan 3", fault)).not.toBeNull(); expect(tick(0).checked).toBe(!was[0]); expect(raw()).toEqual(before);
   });
   it.each(KINDS)("changed: trying again stores the latest %s draft, not the one from the first attempt", async kind => {
     const { was } = await unsaved(kind); await press(); expect(shown()).toEqual(next); await flip(1); heal(); await press();
@@ -266,7 +268,7 @@ describe("opening on this week", () => {
   function halfSaved(kind: Provider) { const draft = plan(kind, last, item => { item.intent = { ...item.intent, revision: 3, protectedPlayerIds: ["1"] }; }); localStorage.setItem(pointer, JSON.stringify(draft)); return draft; }
   it.each(each(KINDS).filter(([kind,, fault]) => kind !== "manual" || fault !== "blocked"))("changed: a %s plan stays on its week and warns when its own copy can't be made (%s)", async (kind, _name, fault) => {
     halfSaved(kind); const before = raw(); if (fault === "blocked") { await open(TODAY); fail(fault); } else { fail(fault); await open(TODAY); }
-    await access(); expect(shown()).toEqual(last); expect(warned("Dec 14–20")).not.toBeNull(); expect(tick(0).checked).toBe(false); expect(raw()[pointer]).toBe(before[pointer]);
+    await access(); expect(shown()).toEqual(last); expect(warned("Dec 14–20", fault)).not.toBeNull(); expect(tick(0).checked).toBe(false); expect(raw()[pointer]).toBe(before[pointer]);
     if (fault !== "differs") expect(raw()).toEqual(before);
   });
   it.each(KINDS)("a %s plan turns when it can be stored, and its week holds all of it", async kind => {
@@ -298,7 +300,7 @@ describe("when access arrives late, with a goal chosen meanwhile that isn't save
     const before = await unsaved(kind); fail(fault); await access();
     expect(shown()).toEqual(next); expect(chosen()).toBe("true");
     // Once that save has stored the draft whole, the warning has done its work (V-03).
-    const stored = (real(key(next, kind))?.intent.objective === "agp" && fault !== "differs"); expect(warned("Dec 28–Jan 3") === null).toBe(stored); if (typeof fault === "string") expect(stored).toBe(false);
+    const stored = (real(key(next, kind))?.intent.objective === "agp" && fault !== "differs"); expect(warned("Dec 28–Jan 3", fault) === null).toBe(stored); if (typeof fault === "string") expect(stored).toBe(false);
     // Next week isn't over, so the ordinary save goes on trying: its own dates hold the old plan or the whole new draft.
     if (fault === "full" || fault === "blocked" || fault === "dropped") expect(raw()).toEqual(before);
     else { const dated = real(key(next, kind))!, old = JSON.parse(before[key(next, kind)]) as PlanningWorkspace; expect([old, { ...old, intent: { ...old.intent, objective: "agp", revision: dated.intent.revision } }]).toContainEqual(dated); }
@@ -342,7 +344,7 @@ describe("Yahoo's own matchup dates arrive and are longer than this week", () =>
 describe("the ‹ Prev and Next arrows (section 1b)", () => {
   const ARROWS = [["Previous matchup week", last], ["Next matchup week", next]] as const;
   const step = async (label: string) => { fireEvent.click(screen.getByRole("button", { name: label })); await settle(); };
-  const stays = (dates: string) => within(line()).queryByText(new RegExp(`Your ${dates} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing\\. Unsaved edits are only in this tab, so keep it open\\. Free up browser storage, then try again\\.`));
+  const stays = (dates: string, fault?: Fault) => within(line()).queryByText(fault === "blocked" ? blockedWarning(dates) : new RegExp(`Your ${dates} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing\\. Unsaved edits are only in this tab, so keep it open\\. Free up browser storage, then try again\\.`));
   /** This week on screen, last and next week stored too, and one tick changed that didn't fit. */
   async function unsaved(kind: Provider) {
     for (const dates of [last, next, current]) writeWorkspace(localStorage, plan(kind, dates), [], "owner"); await open(TODAY); await access(); expect(shown()).toEqual(current);
@@ -351,7 +353,7 @@ describe("the ‹ Prev and Next arrows (section 1b)", () => {
   const STOPS = FAULTS.filter(fault => fault !== "differs");
   it.each(KINDS.flatMap(kind => ARROWS.flatMap(([label]) => STOPS.map(fault => [kind, label, name(fault), fault] as const))))("changed: a %s plan stays, warns, keeps the edit and what was stored: %s (%s)", async (kind, label, _name, fault) => {
     const { before, was } = await unsaved(kind); fail(fault); await step(label);
-    expect(shown()).toEqual(current); expect(stays("Dec 21–27")).not.toBeNull(); expect(first()).toMatch(/^Your Dec 21–27 plan/); expect(screen.queryByText(/press Current week to try again/)).toBeNull(); expect(tick(0).checked).toBe(!was); expect(raw()).toEqual(before);
+    expect(shown()).toEqual(current); expect(stays("Dec 21–27", fault)).not.toBeNull(); expect(first()).toMatch(/^Your Dec 21–27 plan/); expect(screen.queryByText(/press Current week to try again/)).toBeNull(); expect(tick(0).checked).toBe(!was); expect(raw()).toEqual(before);
   });
   it.each(KINDS.flatMap(kind => ARROWS.map(([label, dates]) => [kind, label, dates] as const)))("changed: once there is room a %s plan leaves with its latest edit stored, and opens again: %s", async (kind, label, dates) => {
     const { was } = await unsaved(kind); await step(label); expect(shown()).toEqual(current); await flip(1); heal(); await step(label);
@@ -384,12 +386,12 @@ describe("every other way to change the dates (section 1b)", () => {
   const field = (label: string) => screen.getAllByLabelText(label)[0] as HTMLInputElement, set = (label: string) => async (value: string) => { fireEvent.change(field(label), { target: { value } }); await settle(); };
   const list = async (index: string) => { fireEvent.change(within(screen.getByRole("group", { name: "Matchup week" })).getByRole("combobox"), { target: { value: index } }); await settle(); };
   const arrow = async (label: string) => { fireEvent.click(screen.getByRole("button", { name: `${label} matchup week` })); await settle(); }, zone = set("League time zone");
-  const stays = (dates: string) => screen.queryAllByText(new RegExp(`Your ${dates} plan couldn't be saved on this device.*then try again\\.`)).length > 0, quiet = () => screen.queryAllByText(/couldn't be saved on this device/).length === 0;
+  const stays = (dates: string, fault?: Fault) => screen.queryAllByText(fault === "blocked" ? blockedWarning(dates) : new RegExp(`Your ${dates} plan couldn't be saved on this device.*then try again\\.`)).length > 0, quiet = () => screen.queryAllByText(/couldn't be saved on this device/).length === 0;
   const AWAY: Array<[string, () => Promise<void>]> = [["From", () => set("From")("2026-12-24")], ["Through", () => set("Through")("2027-01-03")], ["the time zone", () => zone("America/Chicago")], ["the week list", () => list("0")]];
   async function unsaved(kind: Provider) { writeWorkspace(localStorage, plan(kind, current), [], "owner"); await open(TODAY); await access(); const before = raw(), was = tick(0).checked; fail("full"); await flip(0); expect(raw()).toEqual(before); return { before, was }; }
   it.each(KINDS.flatMap(kind => AWAY.flatMap(([label, go]) => (["full", "dropped", "blocked"] as const).map(fault => [kind, label, fault, go] as const))))("changed: a %s plan stays, warns and keeps the edit: %s (%s), and the control goes back", async (kind, _label, fault, go) => {
     const { before, was } = await unsaved(kind); fail(fault); await go();
-    expect(shown()).toEqual(current); expect(field("League time zone").value).toBe("America/New_York"); expect(stays("Dec 21–27")).toBe(true); expect(tick(0).checked).toBe(!was); expect(raw()).toEqual(before);
+    expect(shown()).toEqual(current); expect(field("League time zone").value).toBe("America/New_York"); expect(stays("Dec 21–27", fault)).toBe(true); expect(tick(0).checked).toBe(!was); expect(raw()).toEqual(before);
     heal(); await go(); expect(quiet()).toBe(true); expect(marks(real(key(current, kind))!).includes("1")).toBe(was);
   });
   it.each(KINDS)("changed: \"Full week\" from part of a week: a %s plan", async kind => {
@@ -440,7 +442,7 @@ describe("a week in the address (section 2)", () => {
   const blockedInTheTurn = () => { heal(); Storage.prototype.setItem = function (name: string, value: string) { if (!name.includes(":context:")) return original.setItem.call(this, name, value); fail("blocked"); throw new DOMException("blocked", "SecurityError"); }; };
   it.each(KINDS.flatMap(kind => (["full", "dropped", "blocked", "differs"] as const).map(fault => [kind, fault] as const)))("when that can't be stored the page stays there and warns, and gets away once it can: a %s plan (%s)", async (kind, fault) => {
     localStorage.setItem(pointer, JSON.stringify(draft(kind))); const before = raw(); if (fault === "blocked") blockedInTheTurn(); else fail(fault); await visit(last.startDate);
-    expect(shown()).toEqual(last); expect(warned("Dec 14–20")).not.toBeNull(); expect(tick(0).checked).toBe(false); expect(address()).toBe(last.startDate); expect(raw()[pointer]).toBe(before[pointer]); if (fault !== "differs") expect(raw()).toEqual(before);
+    expect(shown()).toEqual(last); expect(warned("Dec 14–20", fault)).not.toBeNull(); expect(tick(0).checked).toBe(false); expect(address()).toBe(last.startDate); expect(raw()[pointer]).toBe(before[pointer]); if (fault !== "differs") expect(raw()).toEqual(before);
     heal(); await press(); expect(shown()).toEqual(current); expect(real(key(last, kind))).toMatchObject({ intent: { protectedPlayerIds: ["1"] } });
   });
   it.each(KINDS.flatMap(kind => [[kind, false], [kind, true]] as const))("changed: a reload while looking at last week goes to this week, without a warning or a write: a %s plan (full storage: %s)", async (kind, full) => {

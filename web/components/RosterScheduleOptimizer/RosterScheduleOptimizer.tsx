@@ -12,7 +12,7 @@ import { cachedYahooPlayer } from "lib/rosterScheduleOptimizer/yahooEligibility"
 import { comparePlanSensitivity } from "lib/player-forecasts/planComparison";
 import { capacityPlanningSnapshot } from "lib/rosterScheduleOptimizer/currentPlanningRead";
 import { contributionLedger, startsLeft } from "lib/rosterScheduleOptimizer/contributionLedger";
-import { deviceStorage, storageAdvice, tabStorage } from "lib/rosterScheduleOptimizer/deviceStorage";
+import { deviceStorage, storageAdvice, tabStorage, weekStorage } from "lib/rosterScheduleOptimizer/deviceStorage";
 import { goalieNet, goalieStartsShort, goalieStartsText, netStarts, startChance, startCounts } from "lib/rosterScheduleOptimizer/startCounts";
 import { gameForecastPointsReader, hasKnownPointsComparison, injuredOutPointsReader, injuredOutWeek, latestEquivalentActionAt, playerRangeProjections } from "lib/rosterScheduleOptimizer/planning";
 import { expandActiveSlots } from "lib/rosterScheduleOptimizer/slots";
@@ -1461,8 +1461,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     if (manualScenario || preservationRef.current.phase !== "idle") { turn(); done?.(); } else underWriterLock(turn, done);
   };
   /** Nothing changes: the plan, its unsaved edits and what was stored stay as they are, and the page says so. */
-  const stayOn = (plan: PlanningWorkspace, retry = CURRENT_WEEK_AGAIN, context = plan.context) => { setClearedWeek(null); setStayed({ key: `${loadedScopeRef.current ?? ""}:${workspaceContextKey(plan.context)}`,
-    text: `Your ${datesText(context)} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing. ${storageAdvice(retry, "Unsaved edits are only in this tab, so keep it open. ")}` }); };
+  const stayOn = (plan: PlanningWorkspace, refused: boolean, retry = CURRENT_WEEK_AGAIN, context = plan.context) => { setClearedWeek(null); setStayed({ key: `${loadedScopeRef.current ?? ""}:${workspaceContextKey(plan.context)}`,
+    text: `Your ${datesText(context)} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing. ${storageAdvice(retry, "Unsaved edits are only in this tab, so keep it open. ", refused)}` }); };
   /** The plan stored for these dates, also one stored before the league's time zone was known. */
   const storedFor = (context: PlanningWorkspace["context"]) => { const scope = loadedScopeRef.current ?? null; return readWorkspace(deviceStorage(), context, scope) ?? plansInOtherZones(deviceStorage(), context, scope)[0]?.plan ?? null; };
   /** An empty plan goes along whole to dates that hold none, its rules included, so nothing stays behind. */
@@ -1474,14 +1474,15 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     // A testing session refuses other dates itself (see `edit`), so nothing is stored for it here.
     if (!manualScenario && after !== before && preservationRef.current.phase === "idle") {
       // Nothing changes until the whole plan has been read back from its own dates. Without that, RSO stays on that week.
+      const storage = weekStorage();
       let kept = false;
       try {
-        const storage = deviceStorage(), offer = newerStoredPlan(seenPlans.current, storage, before, scope);
+        const offer = newerStoredPlan(seenPlans.current, storage, before, scope);
         if (!(offer && mayLeaveCopies(offer, before)) && heldByNewerPlan()) return;
         kept = !managerChanged(before) && leftByRso.current.has(slotOf(before)) || steppedBack.current.has(workspaceContextKey(before.context)) && !holdsMatchup(before) && allComesAlong(before, after)
           || (!offer || storedApart(storage, before, scope)) && keepMatchupBeforeTurn(storage, before, after, scope, history.current, offer !== null);
       } catch { /* blocked storage */ }
-      if (!kept) { stayOn(before); return; }
+      if (!kept) { stayOn(before, storage.refused); return; }
     }
     setMatchupTurn(value => value + 1); setStayed(null);
     setClearedWeek(reopens ? null : clearedWeekNotice(before, after, storedFor(before.context)?.intent.steps.length === before.intent.steps.length));
@@ -1498,9 +1499,10 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     underWriterLock(() => {
       // Dates that name no range can't be stored under any: what was changed on them belongs to the week they were typed over.
       const page = workspaceRef.current, typedOver = namesRange(page.context) ? null : cameFrom.current.get(slotOf(page)), mine = typedOver ? { ...page, context: { ...page.context, ...typedOver } } : page;
+      const storage = weekStorage();
       let kept = false, along = false;
       try {
-        const storage = deviceStorage(), offer = newerStoredPlan(seenPlans.current, storage, mine, scope), stored = typedOver ? readWorkspace(storage, mine.context, scope) : null;
+        const offer = newerStoredPlan(seenPlans.current, storage, mine, scope), stored = typedOver ? readWorkspace(storage, mine.context, scope) : null;
         const steps = !typedOver ? history.current : stored ? [...readWorkspaceHistory(storage, stored, scope), stored] : [];
         if (allComesAlong(page, after)) kept = along = true;
         // A plan that waits for a choice is kept in this tab, as is one typed over a week whose record is closed; one another tab
@@ -1509,7 +1511,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
         else if (offer) kept = offer.copies !== true || storedApart(storage, mine, scope);
         else kept = keepMatchupBeforeTurn(storage, mine, after, scope, steps);
       } catch { /* blocked storage */ }
-      if (kept) go(!along); else stayOn(page, retry, mine.context);
+      if (kept) go(!along); else stayOn(page, storage.refused, retry, mine.context);
     });
   };
   // TJ #171 (2026-12-17): RSO opens on today's week. A saved workspace reopened on its own dates, so a week saved last
