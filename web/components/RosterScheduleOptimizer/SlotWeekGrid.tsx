@@ -1,5 +1,5 @@
 import Image from "next/image";
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { fallbackTeamLogo, getLocalTeamLogoPath } from "lib/images";
 import { canEligibilityOccupySlot, normalizeEligibility } from "lib/rosterScheduleOptimizer/eligibility";
 import type { ActiveSlotInstance } from "lib/rosterScheduleOptimizer/types";
@@ -10,6 +10,7 @@ import { slateDay } from "lib/rosterScheduleOptimizer/planningDates";
 import { providerStartNote } from "lib/rosterScheduleOptimizer/providerGoalieStarts";
 import { injuryDisplay, notCountedText } from "lib/rosterScheduleOptimizer/retention";
 import { availabilityWarning, gamesMissed, ruledOutText } from "lib/rosterScheduleOptimizer/ruledOut";
+import { createPortal } from "react-dom";
 import InfoTooltip from "./InfoTooltip";
 import ForecastPoints from "./ForecastPoints";
 import PlanFromSlider, { type PlanFrom } from "./PlanFromSlider";
@@ -99,6 +100,20 @@ function Logo({ abbr }: { abbr: string | null }) {
   return <Image className={styles.logo} src={getLocalTeamLogoPath(abbr)} alt="" width={18} height={18} onError={event => { event.currentTarget.src = fallbackTeamLogo; }} />;
 }
 
+// Five stream rows need 4px of clearance. Below 1483px the points comparison uses one extra line.
+const shortWindow = "(max-height: 840px), (max-width: 1482px) and (max-height: 856px)";
+function watchWindowHeight(update: () => void) {
+  const query = window.matchMedia?.(shortWindow);
+  query?.addEventListener?.("change", update);
+  return () => query?.removeEventListener?.("change", update);
+}
+const useShortLabels = () => useSyncExternalStore(watchWindowHeight, () => window.matchMedia?.(shortWindow).matches ?? false, () => false);
+function shortStrip(spot: number, spots: number, move?: PlanMove) {
+  if (!move) return spots > 1 ? `S${spot + 1}` : "S";
+  if (move.claim) return "CLM";
+  return move.limit === null ? `A${move.number}` : `${move.number}/${move.limit}`;
+}
+
 export default function SlotWeekGrid({ dates, slots, assignments, games, players, roster, forecasts, pointsFor, injuredFor, missingFor, focusedDate, onSelectPlayer, animationToken, today, benchCapacity = 0, pastLineups, planFrom, plan, fit = false }: Props) {
   const playerById = new Map(players.map(player => [player.id, player]));
   // An elapsed day shows the lineup the provider recorded, not the planner's assignments (which start today).
@@ -109,6 +124,23 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
   const laid = plan && planLanes(slots, dates, assignments, plan.streamers);
   const assignmentAt = laid?.at ?? new Map(assignments.map(a => [`${a.date}|${a.slotId}`, a]));
   const [benchOpen, setBenchOpen] = useState(false);
+  const shortLabels = useShortLabels() && Boolean(plan && [...plan.streamers.values()].some(spots => spots.size));
+  const [hint, setHint] = useState<{ word: string; left: number; top: number } | null>(null);
+  useEffect(() => {
+    if (!hint) return;
+    const close = () => setHint(null);
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") close(); };
+    document.addEventListener("keydown", escape);
+    document.addEventListener("pointerdown", close);
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      document.removeEventListener("keydown", escape);
+      document.removeEventListener("pointerdown", close);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [hint]);
   const forecastAt = new Map((forecasts ?? []).map(f => [`${f.playerId}|${f.gameId}`, f]));
   const gameFor = (player: PlanningPlayer | undefined, date: string, gameId?: string) =>
     (gameId && player?.teamAbbreviation ? gameBySide.get(`${gameId}|${player.teamAbbreviation}`) : undefined)
@@ -232,12 +264,14 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
   }
   function wrap(playerId: string, label: string, content: ReactNode, idle = false, bench?: "playing" | "idle", date?: string) {
     const injury = playerById.get(playerId), { spot, move } = date ? stream(playerId, date) : { spot: undefined, move: undefined };
-    if (spot !== undefined && plan) {
+    const strip = spot !== undefined && plan ? stripLabel(spot, plan.spots, move) : undefined;
+    if (spot !== undefined && plan && strip) {
       const dropped = move?.dropPlayerId ? playerById.get(move.dropPlayerId) : undefined, points = move ? movePoints(playerId, date!) : null;
       const when = move ? moveTime(move.effectiveAt, plan.timeZone) : null, note = move && moveNote(move);
       label = `${label}. ${spotLabel(spot, plan.spots, move)}${!move ? "" : `, add ${playerById.get(playerId)?.name ?? playerId}${dropped ? `, drop ${dropped.name}` : ", no drop needed"}, effective ${when}${move.widelyRostered !== null ? `, who is rostered in ${move.widelyRostered}% of Yahoo leagues` : ""}${note ? `; ${note}` : ""}${points ? `. ${points.text}` : ""}. Opens this move`}`;
-      const strip = stripLabel(spot, plan.spots, move);
-      content = <><span className={styles.strip} data-strip={strip.length > 7 ? "long" : ""}><span>{strip}</span></span>{move ? diffLines(playerId, date!, move) : content}</>;
+      content = <><span className={styles.strip} data-strip={strip.length > 7 ? "long" : ""}>
+        <span>{shortLabels ? shortStrip(spot, plan.spots, move) : strip}</span>
+      </span>{move ? diffLines(playerId, date!, move) : content}</>;
     }
     const onSelect = move && plan?.onMove ? () => plan.onMove!(move.stepId) : onSelectPlayer && (() => onSelectPlayer(playerId));
     const chip = { ...(spot !== undefined ? { "data-stream": spot + 1 } : {}), ...(move ? { "data-move": "" } : {}), "data-chip": playerId, ...(idle ? { "data-idle": "" } : {}), ...(bench ? { "data-bench": bench } : {}),
@@ -247,9 +281,29 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
     const title = move && plan ? [`Add ${name}${facing ? ` ${facing}` : ""}`, move.dropPlayerId ? `drop ${playerById.get(move.dropPlayerId)?.name ?? move.dropPlayerId}` : "no drop needed", `effective ${moveTime(move.effectiveAt, plan.timeZone)}`,
       move.widelyRostered !== null && `${move.widelyRostered}% rostered on Yahoo`, moveNote(move)].filter(Boolean).join(", ") + `. ${spotLabel(spot!, plan.spots, move)}. ${movePoints(playerId, date!)?.text ?? ""}`.trimEnd()
       : spot !== undefined && plan ? `${name}${facing ? ` ${facing}` : ""}. ${spotLabel(spot, plan.spots)}` : facing && `${name} ${facing}`;
+    const showHint = ({ currentTarget }: { currentTarget: HTMLElement }) => {
+      if (!strip) return;
+      const rect = currentTarget.getBoundingClientRect();
+      setHint({ word: strip, left: Math.max(64, Math.min(innerWidth - 64, rect.left + rect.width / 2)), top: rect.top >= 34 ? rect.top - 32 : rect.bottom + 4 });
+    };
+    const hideHint = () => setHint(null);
+    const description = strip ? {
+      "aria-description": strip, onFocus: showHint, onBlur: hideHint,
+      onPointerEnter: (event: React.PointerEvent<HTMLElement>) => { if (event.pointerType !== "touch") showHint(event); },
+      onPointerLeave: (event: React.PointerEvent<HTMLElement>) => { if (event.pointerType !== "touch") hideHint(); },
+    } : {};
     return onSelect
-      ? <button type="button" title={title} className={styles.cellButton} aria-label={facing ? `${label}, ${facing}` : label} onClick={onSelect} {...chip}>{content}</button>
-      : <div title={title} className={styles.cellBody} {...chip}>{content}</div>;
+      ? <button type="button" title={title} className={styles.cellButton} aria-label={facing ? `${label}, ${facing}` : label} {...description}
+          onClick={event => {
+            // Tapping just the badge explains it. The name and keyboard activation still open the player or move.
+            if (strip && (event.nativeEvent as PointerEvent).pointerType === "touch" && event.target instanceof Element && event.target.closest("[data-strip]")) {
+              showHint(event);
+              return;
+            }
+            if (strip) hideHint();
+            onSelect();
+          }} {...chip}>{content}</button>
+      : <div title={title} className={styles.cellBody} {...(strip ? { role: "group", tabIndex: 0, "aria-label": label } : {})} {...description} {...chip}>{content}</div>;
   }
 
   function pastCell(slot: ActiveSlotInstance, date: string, past: PastLineup) {
@@ -359,13 +413,15 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
   return (
     <div className={styles.frame} data-fit={fit && !plan ? "" : undefined}>
     <div className={styles.scroller} ref={gridRef}>
-      <table className={styles.grid} data-plan={plan ? "" : undefined} data-fit={compact ? "" : undefined} data-size={compact ? slots.length + (reserve.length ? 1 : 0) <= 10 ? "small" : slots.length + (reserve.length ? 1 : 0) <= 14 ? "medium" : "large" : undefined} aria-label="Lineup by position" style={{ "--day-count": dates.length, ...(fit && !plan ? { "--fit-rows": slots.length + (reserve.length ? 1 : 0), "--fit-groups": groups.length + (reserve.length ? 1 : 0) } : {}) } as CSSProperties}>
+      <table className={styles.grid} data-short-labels={shortLabels ? "" : undefined} data-plan={plan ? "" : undefined} data-fit={compact ? "" : undefined} data-size={compact ? slots.length + (reserve.length ? 1 : 0) <= 10 ? "small" : slots.length + (reserve.length ? 1 : 0) <= 14 ? "medium" : "large" : undefined} aria-label="Lineup by position" style={{ "--day-count": dates.length, ...(fit && !plan ? { "--fit-rows": slots.length + (reserve.length ? 1 : 0), "--fit-groups": groups.length + (reserve.length ? 1 : 0) } : {}) } as CSSProperties}>
         <thead role="rowgroup">
           {planFrom && !plan && <tr role="row" className={`${styles.row} ${styles.headRow} ${styles.sliderRow}`}>
             <td role="cell" className={styles.sliderCell}><PlanFromSlider days={dates} {...planFrom} /></td>
           </tr>}
           <tr role="row" className={`${styles.row} ${styles.headRow}`}>
-            <th scope="col" role="columnheader" className={styles.corner}><InfoTooltip label="About the lineup grid"><span className={styles.legend}>{planView && <>{netLegend}. </>}Numbers are each player&apos;s projected fantasy points for that game, using your league&apos;s scoring: <span className={styles.points} data-tier="high">high</span> <span className={styles.points} data-tier="mid">mid</span> <span className={styles.points} data-tier="low">low</span> for your lineup this week. Goalie expected FP includes participation probability; if-starts FP assumes a start. These are alternative views of the same game, not values to add. — means complete approved scoring inputs are unavailable. <b>✓</b> confirmed starter · <b>✗</b> not starting (Yahoo) · <b>~</b> likely starter · <span className={styles.dust} aria-hidden="true" /> game on the bench · grey: no game that night. Injured and listed out (IR, O): <span className={styles.points} data-excluded="">0.0</span> counted while out. The tooltip shows his underlying projection. “If dressed” gives projected points when participation is unconfirmed. Day-to-day players still count. Past days show the lineup Yahoo recorded and each player&apos;s <span className={styles.points} data-actual="">actual</span> points.</span></InfoTooltip></th>
+            <th scope="col" role="columnheader" className={styles.corner}><InfoTooltip label="About the lineup grid"><span className={styles.legend}>
+              {shortLabels && <span className={styles.shortLegend}>2/4 means add 2 of 4. A2 means add 2 with no known limit. S marks a streaming spot and S2 means spot 2. CLM means waiver claim. Tap a label for the full wording.</span>}
+              {planView && <>{netLegend}. </>}Numbers are each player&apos;s projected fantasy points for that game, using your league&apos;s scoring: <span className={styles.points} data-tier="high">high</span> <span className={styles.points} data-tier="mid">mid</span> <span className={styles.points} data-tier="low">low</span> for your lineup this week. Goalie expected FP includes participation probability; if-starts FP assumes a start. These are alternative views of the same game, not values to add. — means complete approved scoring inputs are unavailable. <b>✓</b> confirmed starter · <b>✗</b> not starting (Yahoo) · <b>~</b> likely starter · <span className={styles.dust} aria-hidden="true" /> game on the bench · grey: no game that night. Injured and listed out (IR, O): <span className={styles.points} data-excluded="">0.0</span> counted while out. The tooltip shows his underlying projection. “If dressed” gives projected points when participation is unconfirmed. Day-to-day players still count. Past days show the lineup Yahoo recorded and each player&apos;s <span className={styles.points} data-actual="">actual</span> points.</span></InfoTooltip></th>
             {dates.map(date => {
               const { weekday, label } = dateParts(date);
               if (planView) {
@@ -451,6 +507,7 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
         </tfoot>
       </table>
     </div>
+      {hint && createPortal(<span role="tooltip" className={styles.stripHint} style={{ left: hint.left, top: hint.top }}>{hint.word}</span>, document.body)}
       <span className={styles.srOnly} aria-live="polite">{current ? `Optimizing ${dateParts(current).weekday} ${dateParts(current).label}…` : ""}</span>
     </div>
   );

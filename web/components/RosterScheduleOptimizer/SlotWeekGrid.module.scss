@@ -297,6 +297,36 @@ $tag-height: 16px;
 // Add one horizontal label above two 16px lines only on rows that actually show a stream, including a locked start.
 .grid[data-plan][data-size] tbody .row:has([data-stream]) { --cell-height: #{$tag-height + 34px}; }
 .grid[data-fit] tbody [data-stream] { padding-top: $tag-height; }
+
+// The label sits beside the name, leaving both lines of the move at full height.
+.grid[data-plan][data-size][data-short-labels] tbody {
+  .row:has([data-stream]) { --cell-height: 34px; }
+  [data-stream] {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) auto;
+    grid-template-rows: 14px minmax(0, 1fr);
+    grid-template-areas: "tag name name" "opp opp points";
+    padding: 0;
+    column-gap: 1px;
+  }
+  .strip { position: static; grid-area: tag; height: 14px; padding-inline: 2px; border-radius: 2px; }
+  .added { grid-area: name; }
+  .dropped { grid-column: 1 / -1; grid-row: 2; }
+}
+.shortLegend { display: block; margin-bottom: v.$space-xs; color: s.$ink; font-size: 14px; }
+.stripHint {
+  position: fixed;
+  z-index: v.$mobile-z-index-modal;
+  transform: translateX(-50%);
+  padding: 4px 8px;
+  border: v.$border-subtle;
+  border-radius: s.$radius-small;
+  color: s.$ink;
+  background: v.$draft-surface-raised;
+  font: s.$weight-bold 14px/18px v.$font-family-primary;
+  white-space: nowrap;
+  pointer-events: none;
+}
 .fold.fold { width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .benchCount, .reserveCount { display: block; overflow: hidden; color: s.$ink-muted; font-size: s.$text-xs; line-height: 22px; text-overflow: ellipsis; white-space: nowrap; }
 .benchCount { padding-inline: v.$space-xxs; }
