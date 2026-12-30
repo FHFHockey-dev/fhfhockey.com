@@ -95,7 +95,8 @@ export default function FourWeekGrid({ loading = false, teamDataArray, calendar,
           Weekly Detail averages include teams with a complete schedule for that week. A confirmed bye counts as zero.
         </p>
         {/* Window and schedule status: metadata, last and set apart like the Opponent source line */}
-        {calendar && <p className={rankStyles.infoSource}>{shortDate(calendar.start)} – {shortDate(calendar.end)} · {loading ? "loading schedule…" : calendar.error ?? (calendar.knownDays === calendar.expectedDays ? "schedule complete" : "schedule incomplete; affected totals unavailable")}</p>}
+        {calendar && <p className={rankStyles.infoSource}>{calendar.start && calendar.end &&
+          <>{shortDate(calendar.start)} – {shortDate(calendar.end)} · </>}{loading ? "loading schedule…" : calendar.error ?? (calendar.knownDays === calendar.expectedDays ? "schedule complete" : "schedule incomplete; affected totals unavailable")}</p>}
         {goalieView && <GoalieWorkloadPanel />}
       </MetricInfoDisclosure>
       {expanded && <div className={styles.viewTabs} role="tablist" aria-label="Four-week forecast views">

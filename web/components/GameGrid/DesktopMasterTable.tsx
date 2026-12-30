@@ -1045,7 +1045,8 @@ export default function DesktopMasterTable({
           &ldquo;-&rdquo; means missing.
         </p>
         {opponentSourceLabel && <p>Natural Stat Trick · {opponentSourceLabel}</p>}
-        {fourWeekCalendar && <p>Four weeks: {formatInfoDate(fourWeekCalendar.start)} – {formatInfoDate(fourWeekCalendar.end)} · {fourWeekLoading ? "loading schedule…" : fourWeekCalendar.error ?? (fourWeekCalendar.knownDays === fourWeekCalendar.expectedDays ? "schedule complete" : "schedule incomplete; affected totals unavailable")}</p>}
+        {fourWeekCalendar && <p>Four weeks: {fourWeekCalendar.start && fourWeekCalendar.end &&
+          <>{formatInfoDate(fourWeekCalendar.start)} – {formatInfoDate(fourWeekCalendar.end)} · </>}{fourWeekLoading ? "loading schedule…" : fourWeekCalendar.error ?? (fourWeekCalendar.knownDays === fourWeekCalendar.expectedDays ? "schedule complete" : "schedule incomplete; affected totals unavailable")}</p>}
         {goaliePresentation.requested && <GoalieWorkloadPanel />}
       </MetricInfoDisclosure>
   );
