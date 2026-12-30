@@ -1004,11 +1004,11 @@ export function aggregateSplitGoalieGames(args: {
   args.rowsByGame.forEach((rows, gameId) => {
     const possibleAppearances = rows.filter(row => goalieAppearance(row) !== false);
     const appearedIds = new Set(possibleAppearances.map((row) => row.playerId));
-    const starters = args.creditedStartersByGame.get(gameId) ?? [];
-    const credited = starters.filter((id) => appearedIds.has(id));
-    const starterId = credited.length === 1 ? credited[0] : null;
-
+    // Team-qualified credits include participants whose box is missing.
+    const starters = [...new Set(args.creditedStartersByGame.get(gameId))];
+    const starterId = starters.length === 1 && appearedIds.has(starters[0]) ? starters[0] : null;
     const outcome = args.outcomeByGameId.get(gameId);
+    const decided = outcome === "WIN" || outcome === "LOSS" || outcome === "TIE";
     for (const row of possibleAppearances) {
       const current =
         aggregateByPlayerId.get(row.playerId) ?? {
@@ -1026,17 +1026,20 @@ export function aggregateSplitGoalieGames(args: {
       current.gamesPlayed = current.gamesPlayed != null && (appeared || starterId === row.playerId)
         ? current.gamesPlayed + 1 : null;
 
-      const startUnknown = row.started === null && starters.length === 0;
+      const conflictingStart = starters.length > 1 && starters.includes(row.playerId);
+      const startUnknown = conflictingStart || (row.started === null && starters.length === 0);
       if ((startUnknown || starterId === row.playerId) && safeNumber(row.goalsAgainst) === 0) {
         const otherRows = possibleAppearances.filter(other => other.playerId !== row.playerId);
         if (!startUnknown && otherRows.length === 0 && !args.uncertainGames?.has(gameId)) current.shutouts += 1;
-        else if (!otherRows.some(other => goalieAppearance(other) === true)) current.shutoutsUnavailable = true;
+        else if (conflictingStart || !otherRows.some(other => goalieAppearance(other) === true)) {
+          current.shutoutsUnavailable = true;
+        }
       }
 
       if (starterId == null) {
         if (startUnknown) {
           current.gamesStarted = null;
-          if (outcome === "WIN" || outcome === "LOSS" || outcome === "TIE") {
+          if (conflictingStart || decided) {
             current.wins = null;
             current.losses = null;
             current.otl = null;
@@ -1120,9 +1123,10 @@ export async function buildGoalieRows(args: {
   const regularSeasonGameIds = new Set(
     args.games.filter((game) => game.type === 2).map((game) => game.id)
   );
+  const startersByGame = creditedStartersByGame(logs);
   const aggregateByPlayerId = aggregateSplitGoalieGames({
     rowsByGame,
-    creditedStartersByGame: creditedStartersByGame(logs),
+    creditedStartersByGame: startersByGame,
     uncertainGames,
     outcomeByGameId,
     leagueSavePct: leagueSavePctFromOfficialLogs({
@@ -1144,7 +1148,12 @@ export async function buildGoalieRows(args: {
       const identityIncomplete = unresolved.has(`${goalie.playerId}:${args.opponentTeamId}`);
       if (gaps.length || identityIncomplete) {
         // Unassigned games stay separate. An ambiguous box on this team makes both counts uncertain.
-        const starts = [...rawRows.map(row => row.started), ...gaps.map(log => log.games_started)];
+        const startCredit = (gameId: number, flag: number | null | undefined) =>
+          flag === 1 && (startersByGame.get(gameId)?.length ?? 0) > 1 ? null : flag;
+        const starts = [
+          ...rawRows.map(row => startCredit(row.gameId, row.started)),
+          ...gaps.map(log => startCredit(log.game_id, log.games_started)),
+        ];
         const appearancesKnown = starts.length > 0 && rawRows.every(row => row.appearance === true);
         return {
           playerId: goalie.playerId,

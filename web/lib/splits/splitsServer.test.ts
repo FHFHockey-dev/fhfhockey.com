@@ -288,6 +288,32 @@ describe("Splits nullable goalie source coverage", () => {
     expect(known.find(r => r.playerId === 1)).toMatchObject(relief);
   });
 
+  it.each([false, true])("withholds conflicting teammate starts in either order (reversed = %s)", async reversed => {
+    const boxes = [row(1, "14/14", 0, "30:00"), { ...row(1, "13/14", 1, "30:00"), playerId: 2 }];
+    const logs = [log(1, 1, 1, 14, 14), log(2, 1, 1, 13, 14)];
+    const result = await buildDecisions(reversed ? boxes.reverse() : boxes, reversed ? logs.reverse() : logs, ["WIN"]);
+    const unknown = {
+      gamesPlayed: 1, gamesStarted: null, wins: null, losses: null, otl: null, qualityStarts: null, qualityStartsPct: null,
+    };
+    expect(result.find(r => r.playerId === 1)).toMatchObject({ ...unknown, shutouts: null });
+    expect(result.find(r => r.playerId === 2)).toMatchObject({ ...unknown, shutouts: 0 });
+  });
+
+  it("retains conflicting start evidence from a teammate with a missing box", async () => {
+    const result = await buildDecisions([row(1, "12/13", 1, "30:00")],
+      [log(1, 1, 1, 12, 13), log(2, 1, 1, 8, 8)], ["LOSS"]);
+    const unknown = { gamesPlayed: 1, gamesStarted: null, wins: null, losses: null, otl: null, qualityStarts: null };
+    expect(result.find(r => r.playerId === 1)).toMatchObject({ ...unknown, shutouts: 0 });
+    expect(result.find(r => r.playerId === 2)).toMatchObject({ ...unknown, missingBoxScores: 1 });
+  });
+
+  it("keeps one starter for repeated identical credit and ignores the opposing starter", async () => {
+    const starter = log(1, 1, 1, 20, 20);
+    const opponent = { ...log(2, 1, 1, 16, 17), team_abbreviation: "NYI", opponent_team_abbrev: "NJD" };
+    const result = await buildDecisions([row(1, "20/20", 0, "60:00")], [starter, starter, opponent], ["WIN"]);
+    expect(result.find(r => r.playerId === 1)).toMatchObject({ gamesPlayed: 1, gamesStarted: 1, wins: 1, shutouts: 1 });
+  });
+
   it("does not infer a start for a reliever or unknown starter", async () => {
     const relief = log(1, 1, 0, 5, 6);
     expect((await build([], [relief])).roster).toMatchObject({
