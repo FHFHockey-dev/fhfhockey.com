@@ -228,6 +228,34 @@ describe("Game Grid team previews", () => {
     expect(screen.getByText("1 game left through Sun, Oct 11")).toBeTruthy();
   });
 
+  it("names the selected ten-day window and every next-week date even without a game", () => {
+    const all = [...dates, "2026-10-12", "2026-10-13", "2026-10-14"];
+    const { rerender } = render(<TeamDetails {...defaults} extended coveredDates={all}
+      schedule={forecastSchedule} excludedDays={["THU", "nTUE"]} forecasts={ready(totals(1), totals(2))} />);
+    const window = screen.getByText("Remaining selected 10-day window").closest("p")!;
+    expect(window.textContent).toContain("Oct 5 – Oct 14");
+    expect(window.textContent).toContain("Next week");
+    expect(window.textContent).toContain("Mon, Oct 12");
+    expect(window.textContent).toContain("Tue, Oct 13");
+    expect(window.textContent).toContain("Wed, Oct 14");
+    expect(window.textContent).toContain("Excluded");
+    expect(window.textContent).toContain("Thu, Oct 8");
+    expect(screen.getByText("1 game left through Sun, Oct 11")).toBeTruthy();
+    rerender(<TeamDetails {...defaults} schedule={forecastSchedule} />);
+    expect(screen.queryByText("Remaining selected 10-day window")).toBeNull();
+  });
+
+  it("shows the selected ten-day dates across New Year independently of coverage and game state", () => {
+    render(<TeamDetails {...defaults} startDate="2028-12-25" asOf="2028-12-26T12:00:00Z" extended
+      coveredDates={[]} scheduleCoverage={{ known: 0, expected: 7 }} />);
+    const window = screen.getByText("Remaining selected 10-day window").closest("p")!;
+    expect(window.textContent).toContain("Dec 25, 2028 – Jan 3, 2029");
+    expect(window.textContent).toContain("Mon, Jan 1");
+    expect(window.textContent).toContain("Tue, Jan 2");
+    expect(window.textContent).toContain("Wed, Jan 3");
+    expect(screen.getByText(/Schedule unavailable.*Retry/)).toBeTruthy();
+  });
+
   it("keeps selected game previews chronological and remaining totals within Sunday", () => {
     const schedule: WeekData = {
       MON: game(1, dates[0], "OFF"), WED: game(2, dates[2], "LIVE"),

@@ -117,6 +117,7 @@ export default function TeamDetails({
   const headingId = `game-grid-team-heading-${teamId}`;
   const [infoOpen, setInfoOpen] = useState(false);
   const endLabel = isValid(selectedStart) ? format(parseISO(weekEnd), "EEE, MMM d") : weekEnd;
+  const windowStart = extended && isValid(selectedStart) ? selectedStart : null;
   const uncovered = (card: { date: string }) => coveredDates && !coveredDates.includes(card.date);
   // The warning covers all selected dates. The games-left count still ends on Sunday.
   const missing = !coverageComplete || cards.some(uncovered) || (extended && (coveredDates?.length ?? 0) < days.length);
@@ -146,6 +147,7 @@ export default function TeamDetails({
           {infoOpen && <>
             {readAt && <p>{readSentence(readAt)}</p>}
             <p>All times Eastern. Games left counts selected regular-season games through Sunday. Each card sums skater forecasts for one full game, including overtime. No weekly total is shown.</p>
+            {extended && <p>GP and ON include games already played in the selected ten days. Excluded dates do not count.</p>}
             <p>Shots are shots on goal. PPP means power-play points and PIM means penalty minutes. Partial counts show how many skaters contributed. A dash means no forecast. N/A means conflicting forecasts or ice time that does not fit a game.</p>
             {showKey && <p>Each category compares complete totals from at least 12 upcoming team games. Higher numbers are greener, including penalty minutes. Tied values share a band. Gray means no comparison.</p>}
             {process.env.NODE_ENV !== "production" && <>
@@ -155,7 +157,8 @@ export default function TeamDetails({
             {children}
           </>}
         </div>
-        {postponed.length > 0 && <div className={styles.scheduleNotes}>
+        {(windowStart || postponed.length > 0) && <div className={styles.scheduleNotes}>
+          {windowStart && <TenDayWindow start={windowStart} end={parseISO(selectedEnd)} excludedDays={excludedDays} />}
           {postponed.map(({ game, date }) => <PostponedGame key={game.id} game={game} date={date} teamId={teamId} />)}
         </div>}
         {historical && <p className={styles.warning}>Historical selection — no live remaining forecasts.</p>}
@@ -187,6 +190,17 @@ export default function TeamDetails({
       <p className={styles.limitations}>If FORGE’s expected lineup plays. Later news is not included. Not checked against team results. * early estimate † season average</p>
     </section>
   );
+}
+
+function TenDayWindow({ start, end, excludedDays }: { start: Date; end: Date; excludedDays: readonly EXTENDED_DAY_ABBREVIATION[] }) {
+  const label = start.getFullYear() === end.getFullYear() ? "MMM d" : "MMM d, yyyy";
+  const dates = EXTENDED_DAYS.map((_, i) => format(addDays(start, i), "EEE, MMM d"));
+  const excluded = dates.filter((_, i) => excludedDays.includes(EXTENDED_DAYS[i]));
+  return <p>
+    <strong>Remaining selected 10-day window</strong> {format(start, label)} – {format(end, label)}
+    {" · "}Next week {dates.slice(DAYS.length).join(" / ")}
+    {excluded.length > 0 && <> · Excluded {excluded.join(" / ")}</>}
+  </p>;
 }
 
 function PostponedGame({ game, date, teamId }: { game: PreviewGame; date: string; teamId: number }) {
