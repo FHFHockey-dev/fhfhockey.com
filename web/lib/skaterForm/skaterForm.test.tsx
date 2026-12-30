@@ -142,7 +142,7 @@ describe("the page", () => {
   });
   it("keeps an answer for an hour and never serves an older one, a failed read for a minute", async () => {
     const { page } = await load(), get = ask(page), hour = "public, s-maxage=3600";
-    for (const [player, kept] of [[undefined, hour], [["x"], hour], [[String(ID)], hour], [["9000001"], hour], [["9009999"], "public, s-maxage=60"]] as const) expect([player, (await get(player as string[])).kept]).toEqual([player, kept]);
+    for (const [player, kept] of [[undefined, hour], [["x"], hour], [[String(ID)], hour], [["9000001"], hour], [["9009999"], "public, s-maxage=60"]] as const) expect([player, (await get(player && [...player])).kept]).toEqual([player, kept]);
     expect(page).not.toHaveProperty("getStaticProps"); // that way an old page is shown first, however old, and refreshed only after it
   });
   it("is open to search engines through its entry page only, and leaves both old pages closed", async () => {

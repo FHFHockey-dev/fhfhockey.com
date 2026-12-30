@@ -15,7 +15,7 @@
 .head p { margin: 0; color: v.$text-secondary; font-size: v.$font-size-sm; }
 .columns { display: grid; gap: 14px; grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); align-items: start; }
 
-.changed { display: grid; gap: 8px; min-width: 0; padding: 10px; border: 1px solid v.$border-soft; border-radius: 6px; }
+.changed { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; padding: 10px; border: 1px solid v.$border-soft; border-radius: 6px; }
 .changed h3 { margin: 0; font-size: v.$font-size-xs; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
 .changed p { margin: 0; font-size: v.$font-size-sm; line-height: 1.45; }
 .changed .small { color: v.$text-secondary; font-size: v.$font-size-xs; }
@@ -39,6 +39,7 @@
 @media (max-width: 900px) { .columns { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 600px) {
   .card { padding: 10px; }
+  .changed th, .changed td { padding-inline: 5px; }
   /* The word stays for screen readers; the eye gets a dash that fits. */
   .unknown > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .unknown::before { content: "–"; font-size: v.$font-size-sm; }
