@@ -52,6 +52,13 @@
 }
 .info { padding: 8px 12px; background: #17282f; }
 .info p + p { margin-top: 4px; }
+.scheduleNotes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  padding: 5px 12px 0;
+}
+.postponed { color: #ffdc83; }
 .warning { padding: 5px 12px 0; color: #ffdc83; }
 .details .previews {
   display: grid;

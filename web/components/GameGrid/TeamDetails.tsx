@@ -81,6 +81,9 @@ export default function TeamDetails({
   const previews = [...byId.values()].sort((a, b) =>
     a.date.localeCompare(b.date) || (a.game.startTimeUTC ?? "").localeCompare(b.game.startTimeUTC ?? "") || a.game.id - b.game.id);
   const selectedEnd = isValid(selectedStart) ? format(addDays(selectedStart, days.length - 1), "yyyy-MM-dd") : startDate;
+  // A postponement belongs to its original selection, even after the old start has passed.
+  const postponed = previews.filter(({ game, date }) => game.gameType === 2 && date >= startDate &&
+    date <= selectedEnd && gameStateLabel(game) === "Postponed");
   const upcoming = previews.filter(({ game, date }) => {
     if (!today || date < startDate || date > selectedEnd || date < today || !isRegularScheduleGame(game)) return false;
     if (!["Scheduled", "Pregame", "Game state unavailable"].includes(gameStateLabel(game))) return false;
@@ -152,6 +155,9 @@ export default function TeamDetails({
             {children}
           </>}
         </div>
+        {postponed.length > 0 && <div className={styles.scheduleNotes}>
+          {postponed.map(({ game, date }) => <PostponedGame key={game.id} game={game} date={date} teamId={teamId} />)}
+        </div>}
         {historical && <p className={styles.warning}>Historical selection — no live remaining forecasts.</p>}
         {oldSchedule && <p className={styles.warning}>This schedule was last loaded on {oldSchedule}, so a late change may be missing.</p>}
         {missing && <p className={styles.warning}>{!cards.length && !coverageComplete ? "Schedule unavailable for this selection. Retry the schedule read." : "Some schedule dates are missing."}</p>}
@@ -173,7 +179,7 @@ export default function TeamDetails({
             </li>
           ))}
         </ol>
-      ) : !missing && <p className={styles.warning}>No upcoming games in this selection.</p>}
+      ) : !missing && !postponed.length && <p className={styles.warning}>No upcoming games in this selection.</p>}
       {showKey && <div className={styles.key}>
         Compared with all teams’ upcoming games
         {Object.entries(QUARTERS).map(([key, label]) => <span key={key} data-band={key}>{label}</span>)}
@@ -181,6 +187,16 @@ export default function TeamDetails({
       <p className={styles.limitations}>If FORGE’s expected lineup plays. Later news is not included. Not checked against team results. * early estimate † season average</p>
     </section>
   );
+}
+
+function PostponedGame({ game, date, teamId }: { game: PreviewGame; date: string; teamId: number }) {
+  const home = game.homeTeam.id === teamId;
+  const opponentId = home ? game.awayTeam.id : game.homeTeam.id;
+  const opponent = useTeam(opponentId);
+  return <p className={styles.postponed}>
+    <strong>Postponed</strong> · <time dateTime={date}>{format(parseISO(date), "EEE, MMM d")}</time>{" "}
+    {home ? "vs" : "at"} {opponent?.name ?? `Team ${opponentId}`}
+  </p>;
 }
 
 // Darken the team color only as far as needed for white text at 4.5:1.

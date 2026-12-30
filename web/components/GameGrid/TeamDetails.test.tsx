@@ -200,6 +200,34 @@ describe("Game Grid team previews", () => {
     expect(retry).toHaveBeenCalledTimes(2);
   });
 
+  it("shows a postponed-only week without a forecast or a false bye", () => {
+    const paused = { ...forecastSchedule.THU, gameScheduleState: "PPD" };
+    render(<TeamDetails {...defaults} schedule={{ THU: paused }} forecasts={ready(totals(1))} />);
+    const status = screen.getByText("Postponed").closest("p")!;
+    expect(status.querySelector("time")?.dateTime).toBe(dates[3]);
+    expect(status.textContent).toContain("vs Florida Panthers");
+    expect(screen.getByText("0 games left through Sun, Oct 11")).toBeTruthy();
+    expect(screen.queryByText(/No upcoming games|Start time unclear|Forecast issued/)).toBeNull();
+    expect(screen.queryByRole("listitem")).toBeNull();
+    expect(screen.queryByRole("group", { name: /team forecast$/ })).toBeNull();
+  });
+
+  it("keeps a past original date and an away postponement visible once, until a reschedule qualifies", () => {
+    const paused = game(1, dates[0], "POSTPONED", { homeTeam: { id: 13 }, awayTeam: { id: 12 } });
+    const { rerender } = render(<TeamDetails {...defaults} schedule={{ MON: paused, TUE: paused, SUN: forecastSchedule.SUN }}
+      forecasts={ready(totals(1), totals(2))} />);
+    const status = screen.getByText("Postponed").closest("p")!;
+    expect(status.textContent).toContain("at Florida Panthers");
+    expect(status.querySelector("time")?.dateTime).toBe(dates[0]);
+    expect(screen.getByText("1 game left through Sun, Oct 11")).toBeTruthy();
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.queryByRole("group", { name: "Game 1 team forecast" })).toBeNull();
+    rerender(<TeamDetails {...defaults} schedule={{ MON: paused, THU: forecastSchedule.THU }} forecasts={ready(totals(1))} />);
+    expect(screen.queryByText("Postponed")).toBeNull();
+    expect(screen.getByRole("group", { name: "Game 1 team forecast" })).toBeTruthy();
+    expect(screen.getByText("1 game left through Sun, Oct 11")).toBeTruthy();
+  });
+
   it("keeps selected game previews chronological and remaining totals within Sunday", () => {
     const schedule: WeekData = {
       MON: game(1, dates[0], "OFF"), WED: game(2, dates[2], "LIVE"),
@@ -216,7 +244,8 @@ describe("Game Grid team previews", () => {
     expect(previews[0].textContent).toContain("Excluded date");
     expect(previews[1].textContent).toContain("11:00 PM");
     expect(previews[2].textContent).toContain("Next week");
-    expect(document.body.textContent).not.toMatch(/Completed|In progress|Postponed|slate:|Test Arena/);
+    expect(screen.getByText("Postponed").closest("p")?.querySelector("time")?.dateTime).toBe(dates[3]);
+    expect(document.body.textContent).not.toMatch(/Completed|In progress|slate:|Test Arena/);
   });
 
   it("does not count same-day games without a future start or next-week games in either mode", () => {
