@@ -482,6 +482,33 @@ describe("Home injury history", () => {
     }
   });
 
+  it.each([
+    { scenario: "a dated Bell run", snapshot: "2044-06-02", report: out },
+    { scenario: "lower-priority news on the same snapshot day", snapshot: "2044-06-04", report: back }
+  ])("keeps the shown injury when $scenario hides a newer injury", async ({ snapshot, report }) => {
+    vi.setSystemTime(new Date("2044-06-10T12:00:00Z"));
+    const shown = { ...out, snapshot_date: "2044-06-04", observed_at: "2044-06-04T12:00:00Z" };
+    const returned = {
+      ...back, snapshot_date: "2044-06-06", observed_at: "2044-06-06T12:00:00Z",
+      status_expires_at: "2044-06-09T12:00:00Z"
+    };
+    const hidden = {
+      ...report, snapshot_date: snapshot, observed_at: "2044-06-09T13:00:00Z",
+      status_state: "injured", raw_status: "Out", status_detail: "Second injury", status_expires_at: null
+    };
+    const db = source([returned, shown, hidden]);
+    expect(await fetchCurrentHomepagePlayerStatuses(db)).toEqual(mapPlayerStatusRowsToHomepageRows([shown]));
+    expect(db.lookup).not.toHaveBeenCalled();
+  });
+
+  it("still closes the older injury when a later Questionable has itself expired", async () => {
+    const expired = {
+      ...back, status_state: "injured", raw_status: "Questionable", snapshot_date: out.snapshot_date,
+      observed_at: "2035-12-14T12:00:00Z", status_expires_at: "2035-12-16T12:00:00Z"
+    };
+    expect(await fetchCurrentHomepagePlayerStatuses(source([out, back, expired]))).toEqual([]);
+  });
+
   it.each([back.observed_at, "2035-12-12T07:00:00-05:00", null, "", "invalid"])(
     "preserves the older snapshot when the injury observation is tied or unknown (%s)",
     async observed_at => {

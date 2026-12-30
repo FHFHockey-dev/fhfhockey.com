@@ -770,7 +770,13 @@ function olderHomeInjuries(current: CurrentPlayerStatusRow[], history: CurrentPl
     const injuryObserved = Date.parse(injury.observed_at);
     if (!Number.isFinite(injuryObserved) || observed <= injuryObserved) continue;
     if (row.snapshot_date === injury.snapshot_date && !(row.source_rank <= injury.source_rank)) continue;
-    closed.add(injury);
+    // Snapshot order and source priority can hide a more recent injury from Home.
+    const stillInjured = history.some(report => {
+      if (report.status_state !== "injured" || Date.parse(report.observed_at) < observed) return false;
+      if (report.status_expires_at && Date.parse(report.status_expires_at) <= now) return false;
+      return homeStatusKey(report) === key;
+    });
+    if (!stillInjured) closed.add(injury);
   }
   return closed;
 }
