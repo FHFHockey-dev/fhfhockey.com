@@ -1,7 +1,7 @@
 @use "styles/vars" as v;
 @use "components/GameGrid/shades";
 
-.page { max-width: v.$page-max-width; margin-inline: auto; padding: 16px 0 32px; display: grid; gap: 14px; color: v.$text-primary; font-family: v.$font-family-primary; }
+.page { width: 100%; max-width: v.$page-max-width; margin-inline: auto; padding: 16px 0 32px; display: grid; gap: 14px; color: v.$text-primary; font-family: v.$font-family-primary; }
 .page > * { min-width: 0; }
 .title { margin: 0; font-size: 1.6rem; letter-spacing: 0.04em; text-transform: uppercase; }
 .title span { color: v.$primary-color; }

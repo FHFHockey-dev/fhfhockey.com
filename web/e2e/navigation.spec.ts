@@ -228,6 +228,8 @@ test("Skater Form opens from the Analytics menu on a computer and on a phone", a
   await nav.getByRole("link", { name: /^Skater Form/ }).click();
   await expect(page).toHaveURL(/\/skater-form$/);
   await expect(page.getByRole("heading", { level: 1, name: "Skater Form" })).toBeVisible();
+  // As wide before a search as after it, so the title stays in its place.
+  expect((await page.getByRole("main").boundingBox())!.width).toBeCloseTo(0.9 * 1440, 0);
 
   await page.goto("/404");
   await page.setViewportSize({ width: 390, height: 844 });
