@@ -59,6 +59,30 @@
 .picker select { width: 100%; min-height: 28px; }
 .planBar .use { flex: none; margin-left: auto; min-height: 28px; padding-block: v.$space-xxs; }
 .planBar .gate { flex-basis: 100%; }
+.phoneChoice { display: none; }
+@media (max-width: 640px) {
+  .picker { flex-basis: 100%; display: grid; container-type: inline-size; }
+  .planBar .use { margin-left: 0; }
+  // The full goalie choice needs 368px. The native list and its accessible value keep every word.
+  @container (max-width: 367px) {
+    .picker:has(.phoneChoice) select { grid-area: 1 / 1; opacity: 0; height: 100%; }
+    .phoneChoice {
+      grid-area: 1 / 1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: v.$space-xxs;
+      padding: v.$space-xs;
+      border: 1px solid v.$draft-border;
+      border-radius: s.$radius-small;
+      background: v.$draft-input;
+      color: s.$ink;
+      pointer-events: none;
+    }
+    .phoneChoice::after { content: "▾"; }
+    .picker select:focus-visible + .phoneChoice { @include s.focus-ring; }
+  }
+}
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .against { display: flex; flex-wrap: wrap; align-items: center; gap: 0 v.$space-md; font-size: s.$text-xs; line-height: 16px; }
 .against [data-net] { margin: 0; }

@@ -334,8 +334,11 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
     const pts = (value: number | null, net = false) => value === null ? "?" : (net ? signed(value) : number(value)).replace(/\.0$/, "");
     const sizes = [...new Set(chains.map(option => option.spots))].sort((a, b) => a - b), named = (spots: number) => `${spots} ${spots === 1 ? "spot" : "spots"}`;
     const counts = sizes.map(size => `${named(size)} (${chains.filter(option => option.spots === size).length})`).join(" · ");
+    const choice = optionName(chain, state.chain);
     const picker = chains.length > 1 && <label className={styles.picker}><span className={styles.srOnly}>Plan. {counts}</span><select value={state.chain} onChange={event => update({ chain: Number(event.target.value), overrides: {} })}>
-      {sizes.map(size => <optgroup key={size} label={named(size)}>{chains.map((option, index) => option.spots === size && <option key={index} value={index}>{optionName(option, index)}</option>)}</optgroup>)}</select></label>;
+      {sizes.map(size => <optgroup key={size} label={named(size)}>{chains.map((option, index) => option.spots === size && <option key={index} value={index}>{optionName(option, index)}</option>)}</optgroup>)}</select>
+      {choice.includes("proj. G starts") && <span aria-hidden="true" className={styles.phoneChoice}>{choice.replace("proj. G starts", "G starts")}</span>}
+    </label>;
     const browsing = chosenIndex >= 0 && state.chain !== chosenIndex;
     const lost = shown?.days.flatMap(day => day.displaced.map(row => `${weekday(day.date)} ${nameOf(row.playerId)}${row.points === null ? "" : ` ${row.points.toFixed(1)}`}`)) ?? [];
     return <section className={styles.itinerary} aria-label={title} data-fixed="">
