@@ -64,6 +64,9 @@ export function assessCatchupDays(receipts: CatchupReceipt[], now: Date): Catchu
       return n ? [`${n} ${outcome === "success" ? "caught up" : outcome === "failure" ? "failed" : outcome}`] : [];
     });
     const mode = told.mode === "shadow" ? " (shadow, no rolling row written)" : told.mode === "write" ? " (write)" : "";
-    return { day, result, text: `Rolling catch-up ${day}${mode}: ${headline}. ${ticks.length} tick(s) seen: ${counted.join(", ")}.` };
+    const shadow = ticks.filter(tick => tick.telemetry?.mode === "shadow");
+    const hypothetical = shadow.length && shadow.every(t => typeof t.telemetry?.rowsWouldWrite === "number")
+      ? ' Shadow ticks wrote 0 rows and would write ' + shadow.reduce((sum, t) => sum + Number(t.telemetry?.rowsWouldWrite), 0) + '.' : "";
+    return { day, result, text: `Rolling catch-up ${day}${mode}: ${headline}. ${ticks.length} tick(s) seen: ${counted.join(", ")}.${hypothetical}` };
   });
 }

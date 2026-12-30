@@ -787,8 +787,8 @@ begin
       or exists (select 1 from public.rolling_player_game_metrics m where m.player_id = u.player_id and m.game_date > cutoff) then 'deferred_k1'
     when mode_now = 'shadow' then 'shadow_done'
     when u.rows_written + u.rows_deleted + written + deleted > 0 then 'done' else 'skipped_noop' end;
-  update rolling_catchup.units set progress_date = p_through, state = next_state, rows_written = rows_written + written, rows_noop = rows_noop + noops,
-    rows_deleted = rows_deleted + deleted, stops_without_progress = 0, shadowed = shadowed or mode_now = 'shadow', updated_at = pg_catalog.clock_timestamp(),
+  update rolling_catchup.units set progress_date = p_through, state = next_state, rows_written = rows_written + case when mode_now = 'shadow' then 0 else written end, rows_noop = rows_noop + noops,
+    rows_deleted = rows_deleted + case when mode_now = 'shadow' then 0 else deleted end, stops_without_progress = 0, shadowed = shadowed or mode_now = 'shadow', updated_at = pg_catalog.clock_timestamp(),
     lease_expires_at = case when next_state = 'claimed' then lease_expires_at end, claimed_run = case when next_state = 'claimed' then claimed_run end,
     completed_at = case when next_state in ('done', 'skipped_noop') then pg_catalog.clock_timestamp() end
   where unit_id = p_unit;

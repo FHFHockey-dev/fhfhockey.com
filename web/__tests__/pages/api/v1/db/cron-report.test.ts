@@ -2386,6 +2386,8 @@ ${JSON.stringify(jobs)}
       const done = outcome === "success";
       const { status, body } = tickResponse({ outcome, error: null, telemetry: { runId: "r", mode: "write", gitSha: "g", closureSha256: "c", inputHighWater: "1",
         changesConsumed: 0, unitsEnqueued: 0, unitsClaimed: 0, playersProcessed: 0, playersRemaining: done ? 0 : 3, playersAbandoned: 0, rowsWritten: 40, rowsNoop: 0, rowsDeleted: 0, unitErrors: 0,
+        rowsWouldWrite: telemetry.mode === "shadow" ? 40 : 0, rowsWouldDelete: 0, changedReads: 0, reorderedReads: 0,
+        parkedReads: 0, lateSaveAcks: 0, releaseOwnershipLost: 0,
         staleCommits: 0, driftRejections: 0, sweepCompared: 0, sweepMismatched: 0, otherWriterPlayers: 0, killedTicks: 0, deferredK1: 0, needsApproval: 0, absorbedWithoutApproval: 0,
         unitsFailedState: 0, resumePosition: "none", coverage: "complete", coverageReasons: "none", caughtUp: done, runnableExhausted: done, stopReason: done ? "caught_up" : "budget", ...telemetry } });
       vi.setSystemTime(at);
@@ -2456,7 +2458,8 @@ ${JSON.stringify(jobs)}
 
     it("does not show rows a shadow tick only compared as affected rows", async () => {
       const shadow = await report(await wholeDay(() => ({ mode: "shadow" })));
-      expect(shadow.rows.map((row: any) => row.rowsAffected)).toEqual([null, null, null]);
+      expect(shadow.html).toContain("Shadow ticks wrote 0 rows and would write 480");
+      expect(shadow.rows.map((row: any) => row.rowsAffected)).toEqual([0, 0, 0]);
       const real = await report(await wholeDay(() => ({})));
       expect(real.rows.map((row: any) => row.rowsAffected)).toEqual([40, 40, 40]);
     });

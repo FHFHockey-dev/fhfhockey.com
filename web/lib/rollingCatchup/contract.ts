@@ -32,7 +32,7 @@ export type PairRow = Record<string, unknown>;
 export type TickTelemetry = {
   runId: string; mode: string; gitSha: string; closureSha256: string; inputHighWater: string;
   changesConsumed: number; unitsEnqueued: number; unitsClaimed: number; playersProcessed: number; playersRemaining: number; playersAbandoned: number;
-  rowsWritten: number; rowsNoop: number; rowsDeleted: number; unitErrors: number;
+  rowsWouldWrite: number; rowsWouldDelete: number; rowsWritten: number; rowsNoop: number; rowsDeleted: number; unitErrors: number;
   changedReads: number; reorderedReads: number; parkedReads: number;
   staleCommits: number; driftRejections: number; sweepCompared: number; sweepMismatched: number; otherWriterPlayers: number; killedTicks: number;
   deferredK1: number; needsApproval: number; absorbedWithoutApproval: number; unitsFailedState: number;

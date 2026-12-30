@@ -30,7 +30,7 @@ export async function runCatchupTick(options: TickOptions): Promise<TickResult> 
   const telemetry: TickTelemetry = {
     runId, mode: options.mode, gitSha: options.gitSha, closureSha256: options.closureSha256, inputHighWater: "none",
     changesConsumed: 0, unitsEnqueued: 0, unitsClaimed: 0, playersProcessed: 0, playersRemaining: 0, playersAbandoned: 0,
-    rowsWritten: 0, rowsNoop: 0, rowsDeleted: 0, unitErrors: 0, changedReads: 0, reorderedReads: 0, parkedReads: 0, staleCommits: 0, driftRejections: 0, sweepCompared: 0, sweepMismatched: 0, otherWriterPlayers: 0, killedTicks: 0,
+    rowsWouldWrite: 0, rowsWouldDelete: 0, rowsWritten: 0, rowsNoop: 0, rowsDeleted: 0, unitErrors: 0, changedReads: 0, reorderedReads: 0, parkedReads: 0, staleCommits: 0, driftRejections: 0, sweepCompared: 0, sweepMismatched: 0, otherWriterPlayers: 0, killedTicks: 0,
     deferredK1: 0, needsApproval: 0, absorbedWithoutApproval: 0, unitsFailedState: 0,
     resumePosition: "none", coverage: "unknown", coverageReasons: "not_read", caughtUp: false, runnableExhausted: false, stopReason: "none",
   };
@@ -86,9 +86,14 @@ export async function runCatchupTick(options: TickOptions): Promise<TickResult> 
         if (result.outcome === "stale_commit_rejected") { telemetry.staleCommits += 1; return; }
         if (result.outcome === "input_drift_rejected") { telemetry.driftRejections += 1; return; }
         if (result.outcome === "gate_held") { if (result.reason === "hard_stop") timeUp = "hard_stop"; held ??= result.reason; resume ??= `${unit.playerId}@${unit.start}`; return; }
-        telemetry.rowsWritten += result.written;
+        if (options.mode === "shadow") {
+          telemetry.rowsWouldWrite += result.written;
+          telemetry.rowsWouldDelete += result.deleted;
+        } else {
+          telemetry.rowsWritten += result.written;
+          telemetry.rowsDeleted += result.deleted;
+        }
         telemetry.rowsNoop += result.noop;
-        telemetry.rowsDeleted += result.deleted;
       }
       telemetry.playersProcessed += 1;
     } catch (error) {

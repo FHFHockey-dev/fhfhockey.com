@@ -1,4 +1,6 @@
 // @vitest-environment node
+import * as worker from "lib/rollingCatchup/tick";
+import { hasLocalPostgres, startCluster } from "lib/rollingCatchup/__fixtures__/localDatabase";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { insert, rpc, main } = vi.hoisted(() => ({ insert: vi.fn(), rpc: vi.fn(), main: vi.fn() }));
@@ -129,3 +131,24 @@ it("maps dates to seasons and the slot to its hard stop", () => {
   expect([seasonForDate("2026-08-31"), seasonForDate("2026-09-01"), seasonForDate("2027-01-02")]).toEqual([20252026, 20262027, 20262027]);
   expect(new Date(slotCheck(Date.parse("2026-12-28T16:00:00Z")).hardStopAt).toISOString()).toBe("2026-12-28T17:15:00.000Z");
 });
+
+it.skipIf(!hasLocalPostgres)("persists zero actual writes and the separate shadow count", async () => {
+  const cluster = await startCluster();
+  try {
+    const db = await cluster.database({ catchup: false });
+    const normal = (await call()).body;
+    vi.spyOn(worker, "runCatchupTick").mockResolvedValueOnce({ outcome: "continued", error: null,
+      telemetry: { ...normal, mode: "shadow", rowsWritten: 7, rowsWouldWrite: 7, stopReason: "budget" } });
+    insert.mockImplementationOnce(async (_table, row) => {
+      await db.owner.query("insert into public.cron_job_audit(job_name,status,rows_affected,details) values($1,$2,$3,$4)",
+        [row.job_name, row.status, row.rows_affected, row.details]);
+      return { error: null };
+    });
+    const shadow = await call({ query: { mode: "shadow" } });
+    expect(shadow.body).toMatchObject({ rowsUpserted: 0, rowsWritten: 0, rowsWouldWrite: 7 });
+    const { rows } = await db.owner.query("select * from public.cron_job_audit where job_name='rolling-catchup'");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].rows_affected).toBe(0);
+    expect(JSON.parse(rows[0].details.response)).toMatchObject({ rowsWritten: 0, rowsWouldWrite: 7 });
+  } finally { await cluster.stop(); }
+}, 60000);

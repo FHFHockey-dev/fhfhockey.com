@@ -16,14 +16,17 @@ import { invokedByCron } from "utils/adminOnlyMiddleware";
  * deployed route with no operator action does nothing. It is not scheduled anywhere in this repository.
  */
 const TELEMETRY_KEYS = ["runId", "mode", "gitSha", "closureSha256", "inputHighWater", "changesConsumed", "unitsEnqueued", "unitsClaimed",
-  "playersProcessed", "playersRemaining", "playersAbandoned", "rowsWritten", "rowsNoop", "rowsDeleted", "unitErrors", "changedReads", "reorderedReads", "parkedReads", "staleCommits",
+  "playersProcessed", "playersRemaining", "playersAbandoned", "rowsWouldWrite", "rowsWouldDelete", "rowsWritten", "rowsNoop", "rowsDeleted", "unitErrors", "changedReads", "reorderedReads", "parkedReads", "staleCommits",
   "driftRejections", "sweepCompared", "sweepMismatched", "otherWriterPlayers", "killedTicks", "deferredK1", "needsApproval", "absorbedWithoutApproval", "unitsFailedState",
   "resumePosition", "coverage", "coverageReasons", "caughtUp", "runnableExhausted", "stopReason"] as const satisfies readonly (keyof TickTelemetry)[];
 
 /** The audit wrapper reads these shapes: 207 with a requested continuation is `continued`, `skipped: true` is `skipped`. */
 export function tickResponse(result: TickResult): { status: number; body: Record<string, unknown> } {
   const { outcome, telemetry } = result;
-  const base = { ...telemetry, rowsUpserted: telemetry.rowsWritten, success: outcome !== "failure" };
+  const shadow = telemetry.mode === "shadow";
+  const rowsWritten = shadow ? 0 : telemetry.rowsWritten;
+  const base = { ...telemetry, rowsWritten, rowsDeleted: shadow ? 0 : telemetry.rowsDeleted,
+    rowsUpserted: rowsWritten, success: outcome !== "failure" };
   if (outcome === "success") return { status: 200, body: { ...base, status: "success" } };
   if (outcome === "skipped") return { status: 200, body: { ...base, status: "skipped", skipped: true, reason: telemetry.stopReason } };
   if (outcome === "continued") return { status: 207, body: { ...base, status: "continued", termination: { state: "continuation_required" } } };

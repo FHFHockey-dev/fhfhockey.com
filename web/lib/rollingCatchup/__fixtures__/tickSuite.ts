@@ -619,7 +619,8 @@ export const defineTickSuite = (label: string, stampTriggers: boolean) => descri
       expect(await world.pairs("true")).toEqual(before);
       const diffs = await world.sql("select action, count(*)::int as n, bool_or('hits_per_60_last5' = any (changed)) as hits from rolling_catchup.shadow_diffs group by 1 order by 1");
       expect(diffs.map((row) => row.action)).toEqual(["delete", "update"]);
-      expect(tick.telemetry.rowsWritten + tick.telemetry.rowsDeleted).toBe(diffs.reduce((sum, row) => sum + row.n, 0));
+      expect(tick.telemetry).toMatchObject({ rowsWritten: 0, rowsDeleted: 0 });
+      expect(tick.telemetry.rowsWouldWrite + tick.telemetry.rowsWouldDelete).toBe(diffs.reduce((sum, row) => sum + row.n, 0));
       await world.nextDay();
       await serve(world.db, LATER_DATES[1]);
       await world.drain({ mode: "shadow" });

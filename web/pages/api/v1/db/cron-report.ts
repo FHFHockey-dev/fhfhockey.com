@@ -2013,7 +2013,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       auditRow.parsed.rowsUpserted = null;
     }
     // A shadow tick counts the rows it would have written. It writes none.
-    if (isCatchupRow(auditRow) && catchupTelemetry(auditRow as AuditRow)?.mode === "shadow") auditRow.rowsAffected = null;
+    if (isCatchupRow(auditRow) && catchupTelemetry(auditRow as AuditRow)?.mode === "shadow") auditRow.rowsAffected = 0;
     // These handlers emit no trusted scheduler-to-application binding. Even
     // matching-looking IDs in audit details cannot certify a terminal result.
     if (FORECAST_ROUTES.has(auditRow.jobName) || FORECAST_PATHS.has(auditRow.parsed.routePath ?? "")) {
