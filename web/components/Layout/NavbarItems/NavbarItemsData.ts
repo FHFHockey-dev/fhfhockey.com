@@ -58,6 +58,13 @@ export const NAVIGATION_LINKS = {
     icon: "trend",
     description: "Follow recent performance",
   },
+  skaterForm: {
+    type: "link",
+    label: "Skater Form",
+    href: "/skater-form",
+    icon: "clock",
+    description: "Last five games beside the season",
+  },
   predictions: {
     type: "link",
     label: "NHL Predictions",
@@ -172,7 +179,7 @@ export const MOBILE_NAVIGATION_GROUPS: NavbarItemCategory[] = [
     groups: [
       {
         label: "Player analysis",
-        items: [links.stats, links.underlying, links.trends, links.splits],
+        items: [links.stats, links.underlying, links.trends, links.skaterForm, links.splits],
       },
       { label: "Variance", items: [links.skaters, links.goalies] },
     ],

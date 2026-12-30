@@ -1,5 +1,5 @@
 import type { GetStaticPaths, GetStaticProps } from "next";
-import Head from "next/head";
+import { NextSeo } from "next-seo";
 import { useRouter } from "next/router";
 import React from "react";
 
@@ -26,10 +26,8 @@ export const getStaticProps: GetStaticProps<Props> = async ({ params }) => {
 export default function SkaterFormPage({ form }: Props) {
   const router = useRouter(), name = form?.player?.name;
   return <main className={styles.page}>
-    <Head>
-      <title>{name ? `${name}: Skater Form | FHFHockey` : "Skater Form | FHFHockey"}</title>
-      <meta name="robots" content="noindex,nofollow" />
-    </Head>
+    <NextSeo title={name ? `${name}: Skater Form | FHFHockey` : "Skater Form | FHFHockey"}
+      description={`${form?.status === "available" ? name : "Any NHL skater"}: the last five games played beside the average of this season's earlier games.`} />
     <header><h1 className={styles.title}>Skater <span>Form</span></h1><p className={styles.lead}>A skater&rsquo;s last five games beside the rest of their season.</p></header>
     <div className={styles.search}><NameSearchBar onSelect={player => void router.push(`/skater-form/${player.id}`)} /></div>
     {form && <SkaterForm form={form} />}

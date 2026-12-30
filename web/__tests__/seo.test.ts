@@ -26,7 +26,7 @@ describe("public SEO boundaries", () => {
     const { withDefaultConfig } = await import(new URL("../node_modules/next-sitemap/dist/esm/utils/defaults.js", import.meta.url).href);
     const { UrlSetBuilder } = await import(new URL("../node_modules/next-sitemap/dist/esm/builders/url-set-builder.js", import.meta.url).href);
     const config = withDefaultConfig(sitemapConfig);
-    const paths = ["/", "/blog", "/auth", "/auth/callback", "/db", "/db/player-aliases", "/account", "/privacy", "/cssTestingGrounds", "/game-grid", "/game-grid/[mode]", "/stats/player/[playerId]", "/blog/substack/copied-post", "/server-sitemap.xml", "/social-share", "/social-share/[format]", "/social-share/game-grid", "/social-share/remaining-week"];
+    const paths = ["/", "/blog", "/auth", "/auth/callback", "/db", "/db/player-aliases", "/account", "/privacy", "/cssTestingGrounds", "/game-grid", "/game-grid/[mode]", "/stats/player/[playerId]", "/skater-form/[[...player]]", "/blog/substack/copied-post", "/server-sitemap.xml", "/social-share", "/social-share/[format]", "/social-share/game-grid", "/social-share/remaining-week"];
     const manifest = {
       build: { pages: Object.fromEntries([...paths, "/roster-autopsy", "/roster-schedule-optimizer"].map((path) => [path, []])) },
       preRender: { routes: { "/blog/published-post": {} }, notFoundRoutes: [] },
@@ -40,6 +40,7 @@ describe("public SEO boundaries", () => {
       `${SITE_URL}/roster-schedule-optimizer`,
       `${SITE_URL}/game-grid/10-Day-Forecast`,
       `${SITE_URL}/game-grid/7-Day-Forecast`,
+      `${SITE_URL}/skater-form`,
     ].sort());
     expect(entries.every((entry: { lastmod?: string }) => !entry.lastmod)).toBe(true);
   });

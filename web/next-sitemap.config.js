@@ -12,7 +12,7 @@ const config = {
     generateIndexSitemap: false,
     autoLastmod: false,
     additionalPaths: async (config) => Promise.all(
-        ['/game-grid/7-Day-Forecast', '/game-grid/10-Day-Forecast']
+        ['/game-grid/7-Day-Forecast', '/game-grid/10-Day-Forecast', '/skater-form']
             .map((path) => config.transform(config, path))
     ),
     robotsTxtOptions: {

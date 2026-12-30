@@ -189,7 +189,7 @@ test("mobile modal has one scroll area, all destinations and focus restoration",
     await dialog
       .locator('nav[aria-label="All destinations"] a[href^="/"]:not([href="/roster-autopsy"])')
       .count(),
-  ).toBe(18);
+  ).toBe(19);
   expect(
     await dialog.evaluate(
       (element) =>
@@ -219,6 +219,24 @@ test("mobile modal has one scroll area, all destinations and focus restoration",
   await expect(
     dialog.getByRole("link", { name: "Draft Dashboard", exact: true }),
   ).toBeVisible();
+});
+
+test("Skater Form opens from the Analytics menu on a computer and on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const nav = page.getByRole("navigation", { name: "Primary navigation", exact: true });
+  await nav.getByRole("button", { name: /^analytics$/i }).click();
+  await nav.getByRole("link", { name: /^Skater Form/ }).click();
+  await expect(page).toHaveURL(/\/skater-form$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Skater Form" })).toBeVisible();
+
+  await page.goto("/404");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Open menu", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Site menu" });
+  await dialog.getByRole("link", { name: "Skater Form", exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  await expect(page).toHaveURL(/\/skater-form$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Skater Form" })).toBeVisible();
 });
 
 test("sign-in dialog keeps the keyboard inside, shows where it is and gives it back", async ({ page }) => {

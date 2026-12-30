@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import SkaterForm from "../../components/SkaterForm/SkaterForm";
+import { isNoindexPath } from "../seo";
 import { ACTUAL_COLUMNS, NIGHTLY_JOB, type ActualStat, type ReadReceipt } from "../buyLowSellHigh/lastFiveActual";
 import { shadeOf, skaterForm, type Change, type Comparison } from "./skaterForm";
 import { FORM_COLUMNS, readSkaterForm } from "./skaterForm.server";
@@ -139,9 +140,9 @@ describe("the page", () => {
     expect(JSON.parse(JSON.stringify(await get([String(ID)])))).toEqual(await get([String(ID)])); // Next refuses undefined
     expect(await page.getStaticPaths({} as any)).toEqual({ paths: [], fallback: "blocking" });
   });
-  it("is in no menu, asks search engines to wait, and leaves both old pages closed", async () => {
+  it("is open to search engines through its entry page only, and leaves both old pages closed", async () => {
     const web = join(__dirname, "../.."), text = (f: string) => readFileSync(join(web, f), "utf8");
-    expect(text("pages/skater-form/[[...player]].tsx")).toContain('content="noindex,nofollow"'); expect(text("components/Layout/NavbarItems/NavbarItemsData.ts")).not.toContain("skater-form"); expect(text("pages/server-sitemap.xml.ts")).not.toContain("skater-form");
+    expect(text("pages/skater-form/[[...player]].tsx")).not.toMatch(/noindex|nofollow/); expect(isNoindexPath("/skater-form/9001234")).toBe(false); expect(text("pages/server-sitemap.xml.ts")).not.toContain("skater-form");
     for (const f of ["trade", "preview"]) expect(text(`pages/buy-low-sell-high/${f}.tsx`)).toContain('if (process.env.NODE_ENV === "production") return { notFound: true };');
   });
   it("takes nothing from the score, the lists, the capture or a forecast", () => {
