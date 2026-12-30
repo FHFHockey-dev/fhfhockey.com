@@ -17,7 +17,7 @@ import { goalieNet, goalieStartsShort, goalieStartsText, netStarts, startChance,
 import { gameForecastPointsReader, hasKnownPointsComparison, injuredOutPointsReader, injuredOutWeek, latestEquivalentActionAt, playerRangeProjections } from "lib/rosterScheduleOptimizer/planning";
 import { expandActiveSlots } from "lib/rosterScheduleOptimizer/slots";
 import { currentLineupLocks } from "lib/rosterScheduleOptimizer/lineupLocks";
-import { datesBetween, planningDay, planningDayEnd, planningDayStart, undatedGameCutoff } from "lib/rosterScheduleOptimizer/planningDates";
+import { datesBetween, inDisputedAddReset, planningDay, planningDayEnd, planningDayStart, undatedGameCutoff } from "lib/rosterScheduleOptimizer/planningDates";
 import { dayTurnText } from "lib/rosterScheduleOptimizer/turnTimes";
 import { acquisitionEffectiveAt } from "lib/rosterScheduleOptimizer/planningTimeline";
 import { reconcileIntent } from "lib/rosterScheduleOptimizer/reconciliation";
@@ -147,16 +147,35 @@ const namesRange = ({ startDate, endDate }: PlanningWorkspace["context"]) => dat
 const weekFinished = (workspace: PlanningWorkspace) => planningRangeEnded(workspace.context, new Date());
 const actionTime = (value: string, timeZone: string) => new Intl.DateTimeFormat(undefined, { timeZone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(value));
 const periodName = (value: string, rules: LeagueRules) => rules.periods.find((period) => Date.parse(value) >= Date.parse(period.start) && Date.parse(value) < Date.parse(period.end))?.id ?? "period unknown";
-// Follow the pickup's action time, including when the displayed dates cover two allowances.
-function emptyAddPeriod(rules: LeagueRules, at: number) {
+// Only name a limit when league evidence identifies the exact allowance charged by this pickup.
+function emptyAddPeriod(rules: LeagueRules, step: PlanStep, player: PlanningPlayer | undefined,
+  context: PlanningWorkspace["context"], provider: PlanningSnapshot | null, now: Date) {
+  const cost = rules.acquisitionCost;
+  if (cost === null || !Number.isSafeInteger(cost) || cost <= 0 || !player) return null;
+  const at = Date.parse(step.at);
   const index = rules.periods.findIndex(row => Date.parse(row.start) <= at && at < Date.parse(row.end));
   const period = rules.periods[index];
-  if (!period || period.remaining !== 0 || period.source === "unknown" || period.unlimited || !rules.acquisitionCost) return null;
-  // Named limits (including yahoo-week-N) take precedence over the span of a custom period.
-  const named = period.id.toLowerCase().match(/(?:^|[\s_-])(weekly|week|matchup|season)(?:$|[\s_-])/)?.[1];
-  const days = Math.round((Date.parse(period.end) - Date.parse(period.start)) / 86_400_000);
-  const unit = named === "weekly" ? "week" : named ?? (days === 7 ? "week" : days > 21 ? "season" : "matchup");
-  return { index, unit };
+  if (!period || period.remaining !== 0 || period.unlimited || !["manager", "provider"].includes(period.source)) return null;
+
+  // Mirror the timeline's inclusive start, exclusive end and provider reset dispute.
+  const start = Date.parse(period.start), end = Date.parse(period.end);
+  if (rules.periods.some((row, i) => {
+    const from = Date.parse(row.start), until = Date.parse(row.end);
+    return !(from < until) || inDisputedAddReset(row, step.at)
+      || (i !== index && (row.id === period.id || (from < end && start < until)));
+  })) return null;
+  if (player.availability === "waivers") {
+    const clears = acquisitionEffectiveAt({ rules, context }, player, step.at);
+    const effective = Date.parse(step.effectiveAt);
+    if (!step.conditional || !clears || !(start <= effective && effective < end && Date.parse(clears) <= effective)) return null;
+  } else if (!["free_agent", "manager_available"].includes(player.availability) || step.waiverSpend != null) return null;
+
+  const evidence = period.source === "provider" ? provider?.acquisitionEvidence : undefined;
+  if (evidence && (evidence.remaining !== 0 || evidence.limit.unlimited || !evidence.limit.verified)) return null;
+  const week = evidence?.limit.present && evidence.counter.present && currentProviderPeriod(provider, context, now);
+  const weekly = week && week.startDate && week.endDate && start === Date.parse(planningDayStart(week.startDate))
+    && end === Date.parse(planningDayEnd(week.endDate));
+  return { index, unit: weekly ? "week" : null };
 }
 function leagueDate(value: string, timeZone: string) { const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(value)); const part = (name: string) => parts.find((item) => item.type === name)?.value ?? ""; return `${part("year")}-${part("month")}-${part("day")}`; }
 function leagueDateTime(value: string, timeZone: string) { const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(value)); const part = (name: string) => parts.find((item) => item.type === name)?.value ?? ""; return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}`; }
@@ -1389,7 +1408,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const acquisitionQuestions = inputQuestions(acquisitionIssues, true);
   const earliestSelectedTime = Math.min(...workspace.intent.steps.map(step => Date.parse(step.at)));
   const nextSelectedStep = workspace.intent.steps.find(step => Date.parse(step.at) === earliestSelectedTime && step.dependsOn.length === 0);
-  const noAdds = nextSelectedStep?.type === "add" ? emptyAddPeriod(rules, earliestSelectedTime) : null;
+  const noAdds = nextSelectedStep?.type === "add" ? emptyAddPeriod(rules, nextSelectedStep,
+    players.find(player => player.id === nextSelectedStep.playerId), workspace.context, connectedInput, new Date()) : null;
   const nextSelectedReview = pastWeek ? readOnlyText : readOnlySaved ? "Saved plan: continue manually before changing or following these steps."
     : expiredPlanningNotice ?? (!nextSelectedStep ? "Review action times and prerequisites to identify the next move."
       : earliestSelectedTime < Date.now() ? "Selected action time has passed; review the plan before acting."
@@ -2311,7 +2331,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     ...(expiredPlanningNotice) ? [{ id: "expired", kind: "out_of_date" as const, content: <>{expiredPlanningNotice}{/* Why nothing newer came stands with it. */}{planningError && !turnFailed && !currentData && ` ${planningError}`}{!viewingSaved && <button type="button" disabled={loadingData || networkSuspended || planHeld} onClick={reloadSharedInputs}>{turnFailed || expiredPlanning?.boundary ? "Recalculate" : "Reload projections"}</button>}</> }] : [],
     ...ask && forecastUpdateProblem && result && roster.length ? [{ id: "forecasts", kind: "out_of_date" as const, content: <>Today&apos;s forecast update {forecastUpdateProblem === "failed" ? "failed" : "couldn't be checked"}. Check the plan before you make moves.</> }] : [],
     ...ask && nextSelectedStep && !roster.some(entry => entry.playerId === nextSelectedStep.playerId) && nextSelectedStep.type === "add" ? [{ id: "chosen", kind: "chosen_move" as const, content: earliestSelectedTime < Date.now() ? <>The time of a chosen move has passed. Review it before acting. <button type="button" onClick={() => { setTab("itinerary"); setPlanTab(true); }}>Open Plan</button></>
-      : noAdds ? <><span>No adds left this {noAdds.unit}, so your chosen move can&apos;t be made.</span> <button type="button" onClick={() => reachInput("roster", `#rso-adds-left-${noAdds.index}`)}>Check adds left</button></>
+      : noAdds ? <><span>No adds left {noAdds.unit ? "this week" : "for this period"}, so your chosen move can&apos;t be made.</span> <button type="button" onClick={() => reachInput("roster", `#rso-adds-left-${noAdds.index}`)}>Check adds left</button></>
       : <>make your chosen move in {workspace.context.provider === "manual" ? "your league's app" : providerName} by {actionTime(nextSelectedStep.at, workspace.context.timeZone)}: {moveWords(nextSelectedStep)}.</> }] : [],
     ...ask && firstMove && !workspace.intent.steps.length && !trial && !planChoice ? [{ id: "suggested", kind: "suggested_move" as const, content: <>look at the week plan&apos;s first move: {moveWords(firstMove)}, from {dayText(planningDay(firstMove.effectiveAt))}. <button type="button" aria-label={moveName("Preview", [nameOf(firstMove.playerId)], firstMove.dropPlayerId ? [nameOf(firstMove.dropPlayerId)] : [])} onClick={() => trySwap([firstMove], !swapUnavailable)}>Preview</button></> }] : []];
   // A plan that counts games only says so, also when nothing else waits.

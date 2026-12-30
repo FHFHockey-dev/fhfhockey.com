@@ -2037,17 +2037,23 @@ describe("RosterScheduleOptimizer workspace", () => {
     await waitFor(() => expect(document.activeElement).toBe(target));
   });
   it.each([
-    ["weekly", "week"], ["matchup", "matchup"], ["season", "season"], ["second period", "matchup"],
-    ["unknown", ""], ["unverified", ""], ["unlimited", ""], ["no charge", ""], ["available", ""],
-    ["already made", ""], ["past", ""], ["next reset", ""],
-  ])("uses the selected pickup's actual add allowance in Next step: %s", async (state, unit) => {
+    ["weekly", true], ["matchup", true], ["season", true], ["second period", true],
+    ["monthly", true], ["one day", true], ["editable ID", true], ["same period waiver", true],
+    ["disputed reset", false], ["waiver crosses reset", false], ["overlap", false], ["missing charge", false],
+    ["unknown", false], ["unverified", false], ["unlimited", false], ["no charge", false], ["available", false],
+    ["already made", false], ["past", false], ["next reset", false],
+  ] as const)("uses the selected pickup's actual add allowance in Next step: %s", async (state, blocked) => {
     pinMidweek();
     const workspace = defaultWorkspace();
-    const add = { ...player, id: "fhfh:2", nhlId: 2, name: "Bravo Center", availability: "manager_available" as const };
+    const add: PlanningPlayer = { ...player, id: "fhfh:2", nhlId: 2, name: "Bravo Center", availability: "manager_available" as const };
+    if (state === "waiver crosses reset" || state === "same period waiver") {
+      add.availability = "waivers";
+      add.waiverClearsAt = state === "same period waiver" ? "2026-10-16T07:00:00Z" : "2026-10-19T07:00:00Z";
+    }
     workspace.manualPlayers = [player, add];
     workspace.roster = [{ playerId: player.id, position: "active" }];
     if (state === "already made") workspace.roster.push({ playerId: add.id, position: "bench" });
-    const at = state === "past" ? "2026-10-14T15:00:00Z" : "2026-10-15T16:00:00Z";
+    const at = state === "disputed reset" ? "2026-10-15T06:30:00Z" : state === "past" ? "2026-10-14T15:00:00Z" : "2026-10-15T16:00:00Z";
     const period: PlanningWorkspace["rules"]["periods"][number] = {
       id: state === "season" ? "Season" : state === "matchup" ? "Period 1" : "Week",
       start: "2026-10-12T07:00:00Z", timeZone: "America/New_York",
@@ -2056,12 +2062,17 @@ describe("RosterScheduleOptimizer workspace", () => {
       source: state === "unverified" ? "unknown" : "manager",
       ...(state === "unlimited" ? { unlimited: true } : {}),
     };
+    if (state === "monthly") Object.assign(period, { id: "October", start: "2026-10-01T07:00:00Z", end: "2026-11-01T07:00:00Z" });
+    if (state === "one day") Object.assign(period, { id: "Custom", start: "2026-10-15T07:00:00Z", end: "2026-10-16T07:00:00Z" });
+    if (state === "editable ID") period.id = "Season week-matchup";
+    if (state === "disputed reset") Object.assign(period, { start: "2026-10-15T06:00:00Z", source: "provider" });
     const split = state === "second period" || state === "next reset";
     workspace.rules = { ...workspace.rules, rosterSlots: { C: 1, BN: 1 }, acquisitionTiming: "same_day",
-      acquisitionCost: state === "no charge" ? 0 : 1, scoring: { mode: "points", weights: { GOALS: 1 }, categories: [] },
+      acquisitionCost: state === "no charge" ? 0 : state === "missing charge" ? null : 1, scoring: { mode: "points", weights: { GOALS: 1 }, categories: [] },
       periods: split ? [{ ...period, end: at, remaining: state === "next reset" ? 0 : 2 },
         { ...period, id: "Matchup 2", start: at, remaining: state === "next reset" ? 2 : 0 }] : [period] };
-    workspace.intent.steps = [{ id: "add", type: "add", playerId: add.id, at, effectiveAt: at, conditional: true, dependsOn: [] }];
+    if (state === "overlap") workspace.rules.periods.push({ ...period, id: "Another", remaining: 2 });
+    workspace.intent.steps = [{ id: "add", type: "add", playerId: add.id, at, effectiveAt: add.waiverClearsAt ?? at, conditional: true, dependsOn: [] }];
     window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
     planningState.evaluate = (snapshot, intent) => planRoster(snapshot, intent, { maxSteps: 0 });
     const games: PlanningData["games"] = [{ id: "allowance", date: workspace.context.endDate,
@@ -2075,14 +2086,15 @@ describe("RosterScheduleOptimizer workspace", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Confirm manual lineup settings" })).toBeNull());
     const line = nextSteps();
     const button = line.queryByRole("button", { name: "Check adds left" });
-    if (!unit) {
+    if (!blocked) {
       expect(button).toBeNull();
-      expect(line.queryByText(/^No adds left this /)).toBeNull();
+      expect(line.queryByText(/^No adds left /)).toBeNull();
+      if (["disputed reset", "waiver crosses reset", "overlap"].includes(state)) expect(line.getByText(/make your chosen move/)).toBeTruthy();
       if (state === "already made") expect(line.queryByText(/make your chosen move/)).toBeNull();
       if (state === "past") expect(line.getByText(/time of a chosen move has passed/)).toBeTruthy();
       return;
     }
-    expect(line.getByText("No adds left this " + unit + ", so your chosen move can't be made.")).toBeTruthy();
+    expect(line.getByText("No adds left for this period, so your chosen move can't be made.")).toBeTruthy();
     expect(line.queryByText(/make your chosen move/)).toBeNull();
     const field = Array.from(document.querySelectorAll<HTMLInputElement>("#rso-acquisition-rules input"))
       .filter(input => input.labels?.[0]?.textContent === "Adds left")[split ? 1 : 0];
