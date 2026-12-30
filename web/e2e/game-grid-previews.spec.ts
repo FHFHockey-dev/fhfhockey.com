@@ -524,7 +524,24 @@ for (const width of [320, 390, 430, 479]) test(`mobile grid fits all summary col
   const teamLinks = grid.locator('tbody tr td:first-child a');
   await expect(teamLinks).toHaveCount(24);
   await expect(trigger(page)).toHaveCount(0);
-  await expect(grid.locator('tbody button[aria-expanded]')).toHaveCount(0);
+  const expectClosedWeekScores = async () => {
+    const scoreTable = page.locator('table[data-schedule-state]').filter({
+      has: page.locator('tbody tr td:first-child a[href="/stats/team/F1"]'),
+    });
+    await expect(scoreTable).toHaveCount(1);
+    const closed = 'button[aria-expanded="false"]';
+    await expect(scoreTable.locator(`tbody ${closed}`)).toHaveCount(24);
+    await expect(scoreTable.locator('tbody [aria-expanded]')).toHaveCount(24);
+    for (let id = 1; id <= 24; id++) {
+      const team = page.locator(`td:first-child a[href="/stats/team/F${id}"]`);
+      const row = scoreTable.locator('tbody tr').filter({ has: team });
+      const name = `Fixture Team ${String(id).padStart(2, '0')}`;
+      await expect(row.locator(closed)).toHaveAccessibleName(
+        new RegExp(`^${name} Week Score v5 -?[0-9]+[.][0-9]{2}, rank [1-9][0-9]*, scoring breakdown$`),
+      );
+    }
+  };
+  await expectClosedWeekScores();
   await expect(grid.getByText('HQ', { exact: true })).toHaveCount(0);
   await expect(page.locator('[id^="game-grid-team-details-"]')).toHaveCount(0);
   const bounds = await grid.evaluate((table) => {
@@ -552,10 +569,12 @@ for (const width of [320, 390, 430, 479]) test(`mobile grid fits all summary col
   // The current mobile mode selector is a radio group, not the retired toggle button.
   await page.getByRole('radio', { name: '10 days', exact: true }).check();
   await expect(page.getByRole('radio', { name: '10 days', exact: true })).toBeChecked();
+  await expectClosedWeekScores();
   await expect(trigger(page)).toHaveCount(0);
   await expect(page.locator('[id^="game-grid-team-details-"]')).toHaveCount(0);
   await page.getByRole('radio', { name: '7 days', exact: true }).check();
   await expect(teamLinks).toHaveCount(24);
+  await expectClosedWeekScores();
 });
 
 for (const [width, height, limit] of [[1440, 900, 300], [1280, 800, 340]]) {
