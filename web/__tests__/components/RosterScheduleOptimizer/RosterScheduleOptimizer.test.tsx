@@ -2036,6 +2036,61 @@ describe("RosterScheduleOptimizer workspace", () => {
     fireEvent.click(button);
     await waitFor(() => expect(document.activeElement).toBe(target));
   });
+  it.each([
+    ["weekly", "week"], ["matchup", "matchup"], ["season", "season"], ["second period", "matchup"],
+    ["unknown", ""], ["unverified", ""], ["unlimited", ""], ["no charge", ""], ["available", ""],
+    ["already made", ""], ["past", ""], ["next reset", ""],
+  ])("uses the selected pickup's actual add allowance in Next step: %s", async (state, unit) => {
+    pinMidweek();
+    const workspace = defaultWorkspace();
+    const add = { ...player, id: "fhfh:2", nhlId: 2, name: "Bravo Center", availability: "manager_available" as const };
+    workspace.manualPlayers = [player, add];
+    workspace.roster = [{ playerId: player.id, position: "active" }];
+    if (state === "already made") workspace.roster.push({ playerId: add.id, position: "bench" });
+    const at = state === "past" ? "2026-10-14T15:00:00Z" : "2026-10-15T16:00:00Z";
+    const period: PlanningWorkspace["rules"]["periods"][number] = {
+      id: state === "season" ? "Season" : state === "matchup" ? "Period 1" : "Week",
+      start: "2026-10-12T07:00:00Z", timeZone: "America/New_York",
+      end: state === "season" ? "2027-04-20T07:00:00Z" : state === "matchup" ? "2026-10-26T07:00:00Z" : "2026-10-19T07:00:00Z",
+      remaining: state === "unknown" ? null : state === "available" ? 1 : 0,
+      source: state === "unverified" ? "unknown" : "manager",
+      ...(state === "unlimited" ? { unlimited: true } : {}),
+    };
+    const split = state === "second period" || state === "next reset";
+    workspace.rules = { ...workspace.rules, rosterSlots: { C: 1, BN: 1 }, acquisitionTiming: "same_day",
+      acquisitionCost: state === "no charge" ? 0 : 1, scoring: { mode: "points", weights: { GOALS: 1 }, categories: [] },
+      periods: split ? [{ ...period, end: at, remaining: state === "next reset" ? 0 : 2 },
+        { ...period, id: "Matchup 2", start: at, remaining: state === "next reset" ? 2 : 0 }] : [period] };
+    workspace.intent.steps = [{ id: "add", type: "add", playerId: add.id, at, effectiveAt: at, conditional: true, dependsOn: [] }];
+    window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    planningState.evaluate = (snapshot, intent) => planRoster(snapshot, intent, { maxSteps: 0 });
+    const games: PlanningData["games"] = [{ id: "allowance", date: workspace.context.endDate,
+      startsAt: workspace.context.endDate + "T23:00:00Z", teamAbbreviation: "CAR", opponent: "NYR", home: true, status: "scheduled" }];
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: url.includes("/data?"),
+      json: async () => ({ success: true, data: { ...data, games } }) })));
+    render(<RosterScheduleOptimizer />);
+    await screen.findByRole("button", { name: /^Settings/ });
+    const confirm = await waitFor(() => nextSteps().getByRole("button", { name: "Confirm manual lineup settings" }));
+    fireEvent.click(confirm);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Confirm manual lineup settings" })).toBeNull());
+    const line = nextSteps();
+    const button = line.queryByRole("button", { name: "Check adds left" });
+    if (!unit) {
+      expect(button).toBeNull();
+      expect(line.queryByText(/^No adds left this /)).toBeNull();
+      if (state === "already made") expect(line.queryByText(/make your chosen move/)).toBeNull();
+      if (state === "past") expect(line.getByText(/time of a chosen move has passed/)).toBeTruthy();
+      return;
+    }
+    expect(line.getByText("No adds left this " + unit + ", so your chosen move can't be made.")).toBeTruthy();
+    expect(line.queryByText(/make your chosen move/)).toBeNull();
+    const field = Array.from(document.querySelectorAll<HTMLInputElement>("#rso-acquisition-rules input"))
+      .filter(input => input.labels?.[0]?.textContent === "Adds left")[split ? 1 : 0];
+    field.scrollIntoView = vi.fn();
+    fireEvent.click(button!);
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect(field.value).toBe("0");
+  });
   it("guides an empty manual workspace to existing inputs without implying acquisition readiness", async () => {
     const workspace = defaultWorkspace();
     const games: PlanningData["games"] = [{ id: "empty-roster-game", date: workspace.context.startDate,
