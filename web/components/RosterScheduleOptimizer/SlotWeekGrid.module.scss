@@ -233,15 +233,20 @@ $tag-height: 16px;
 .netRow { padding-left: calc(var(--band) + 3px); padding-block: 0; row-gap: 0; }
 .netRow .netTitle { grid-column: 1 / -1; padding-inline: v.$space-xxs; color: s.$ink-muted; font-size: s.$text-micro; font-weight: s.$weight-medium; line-height: 13px; }
 .net { display: block; padding-inline: v.$space-xxs; overflow: hidden; color: s.$ink-muted; font: s.$text-xs v.$font-family-numbers; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
-// Three figures in one narrow day: full height, set narrower, never cut.
-.net[data-goalies] { width: calc(100% / .82); padding-inline: 1px; transform: scaleX(.82); transform-origin: left; font-family: v.$font-family-primary; font-size: s.$text-micro; letter-spacing: -.035em; word-spacing: -.02em; }
+// Use the same tighter spacing for Day and All, including three-digit points.
+.net[data-goalies] { width: calc(100% / .82); transform: scaleX(.82); transform-origin: left; }
+.net[data-goalies], .net[data-plan-net] { padding-inline: 1px; font-family: v.$font-family-primary; font-size: s.$text-micro; letter-spacing: -.035em; word-spacing: -.02em; }
 .net [data-sign="up"] { color: s.$good; }
 .net [data-sign="down"] { color: s.$bad; }
 .partial.partial { color: s.$warn; }
+@container (max-width: 100px) {
+  .net[data-plan-net][data-goalies] { width: calc(100% / .7); transform: scaleX(.7); }
+}
 // In the narrowest days (1280 px) the lines tighten so the partial mark is never cut.
 @container (max-width: 86px) {
   .net { padding-inline: 1px; letter-spacing: -.04em; }
   .net[data-goalies] { width: calc(100% / .7); transform: scaleX(.7); }
+  .net[data-plan-net][data-goalies] { width: calc(100% / .64); transform: scaleX(.64); }
   // Opponent, start mark and points stand side by side in 80 px.
   .grid .opp { letter-spacing: -.04em; }
   .opp > .start { margin-left: 1px; }
@@ -298,7 +303,7 @@ $tag-height: 16px;
 .grid[data-plan][data-size] tbody .row:has([data-stream]) { --cell-height: #{$tag-height + 34px}; }
 .grid[data-fit] tbody [data-stream] { padding-top: $tag-height; }
 
-// The label sits beside the name, leaving both lines of the move at full height.
+// Held days keep the spot beside the name. Move days put the count beside the drop.
 .grid[data-plan][data-size][data-short-labels] tbody {
   .row:has([data-stream]) { --cell-height: 34px; }
   [data-stream] {
@@ -310,8 +315,20 @@ $tag-height: 16px;
     column-gap: 1px;
   }
   .strip { position: static; grid-area: tag; height: 14px; padding-inline: 2px; border-radius: 2px; }
+  [data-move] {
+    grid-template-columns: max-content minmax(0, 1fr);
+    grid-template-rows: 1fr 1fr;
+    grid-template-areas: "name name" "tag drop";
+  }
+  [data-move] .strip { align-self: center; }
   .added { grid-area: name; }
-  .dropped { grid-column: 1 / -1; grid-row: 2; }
+  .added .against { display: none; }
+  .dropped { grid-area: drop; gap: 0; }
+  .dropped .logo { display: none; }
+  .dropped .diffPoints .points { padding-inline: 1px; font-family: v.$font-family-primary; }
+  @container (max-width: 96px) {
+    .dropped { width: calc(100% / .74); transform: scaleX(.74); transform-origin: left; }
+  }
 }
 .shortLegend { display: block; margin-bottom: v.$space-xs; color: s.$ink; font-size: 14px; }
 .stripHint {

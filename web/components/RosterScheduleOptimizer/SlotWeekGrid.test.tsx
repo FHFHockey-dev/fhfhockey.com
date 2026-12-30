@@ -265,6 +265,14 @@ describe("a streaming move in the day's cell (TJ #355)", () => {
     fireEvent.focus(screen.getByRole("button", { name: "About the lineup grid" }));
     expect(screen.getByRole("tooltip").textContent).toContain("Change that day, then total so far (starts · pts)");
   });
+  it("prints whole Plan nets without a decimal and keeps fractions, signs and three-digit totals", () => {
+    for (const [netPoints, totalPoints, day, all] of [[10, 20.7, "+10", "+20.7"], [-10, 120.7, "−10", "+120.7"], [0, -100, "0", "−100"]] as const) {
+      show(`${dates[0]}T11:00:00Z`, starts, {}, undefined, { ...held, netPoints, totalPoints });
+      const cell = screen.getByRole("rowheader", { name: /^Change that day/ }).closest("tr")!.querySelector("td")!;
+      expect(Array.from(cell.children, line => line.querySelector(":scope > span:last-of-type")!.firstChild!.textContent)).toEqual([day, all]);
+      cleanup();
+    }
+  });
   it("marks a day's net that leaves out an unprojected player's start, and names that player", () => {
     show(`${dates[0]}T11:00:00Z`, starts, {}, undefined, { ...held, partial: ["b"], totalPartial: ["b"] });
     const row = screen.getByRole("rowheader", { name: /^Change that day/ }).closest("tr")!, text = "Partial: leaves out starts with no projected points: Nick Suzuki";
