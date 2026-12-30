@@ -141,7 +141,7 @@ function sentence(pool: Pool, view: View) {
   return view === "snapshot" ? pool.card ?? "Ranked with " + pool.against : pool.table ?? "Each skater is ranked against " + pool.against;
 }
 
-function ratingList(names: string[]) {
+function joinNames(names: string[]) {
   return names.length < 2 ? names[0] : names.slice(0,-1).join(", ") + " and " + names[names.length-1];
 }
 
@@ -164,10 +164,7 @@ function describe(evidence: Evidence[], view: View, mode?: Mode) {
   }
   const mixedStats = stats.size > 1 || fallbacks.size > 1;
   const clauses = mixedStats ? [mixed[view]] : [...stats];
-  if (view === "snapshot" && fallbacks.size === 1) {
-    const [group] = fallbacks;
-    clauses.push("No last-game spot; ranked with " + group);
-  }
+  const fallback = fallbacks.size === 1 ? [...fallbacks][0] : undefined;
   const ratingGroups = new Map<string, string[]>();
   for (const name of Object.values(ratingNames)) {
     const groups = ratings.get(name);
@@ -177,16 +174,26 @@ function describe(evidence: Evidence[], view: View, mode?: Mode) {
     if (mode === "overall" && statPools.size === 1 && statPools.has(group)) continue;
     ratingGroups.set(group, [...(ratingGroups.get(group) ?? []), name]);
   }
+  const exceptions: string[] = [];
+  if (fallback && view === "snapshot") {
+    const shared = ratingGroups.get(fallback);
+    const basis = shared ? " for " + joinNames(["stats", ...shared]) : "";
+    exceptions.push("No last-game spot. Ranked with " + fallback + basis);
+    ratingGroups.delete(fallback);
+  }
   for (const [group, names] of ratingGroups) {
-    clauses.push(ratingList(names) + (names.length === 1 ? " is" : " are") + " ranked against " + group);
+    const shared = view === "matrix" && group === fallback;
+    const subjects = shared ? [...names, "skaters without a spot"] : names;
+    const against = shared ? group.replace("his ", "their ") : group;
+    exceptions.push(joinNames(subjects) + (subjects.length === 1 ? " is" : " are") + " ranked against " + against);
   }
-  if (view !== "snapshot" && fallbacks.size === 1) {
-    const [group] = fallbacks;
-    clauses.push((clauses.length ? "skaters" : "Skaters") + " without a spot are ranked against " + group.replace("his ", "their "));
+  if (fallback && view === "matrix" && !ratingGroups.has(fallback)) {
+    exceptions.push("Skaters without a spot are ranked against " + fallback.replace("his ", "their "));
   }
-  if (!clauses.length) return unavailable;
-  if (unknown && !mixedStats) clauses.push("for some values the group isn't known");
-  return clauses.join("; ");
+  const label = [...clauses, ...exceptions].join(". ");
+  if (!label) return unavailable;
+  const qualification = unknown && !mixedStats ? "; for some values the group isn't known" : "";
+  return label + qualification + (exceptions.length ? "." : "");
 }
 
 export function matrixRankBasis(rows: PlayerMatrixRow[], mode: Mode, visibleMetrics: readonly string[], context?: SkaterRankContext) {

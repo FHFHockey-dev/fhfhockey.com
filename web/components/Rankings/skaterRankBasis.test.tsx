@@ -279,7 +279,7 @@ describe("skater rank basis on the existing three readers", () => {
 });
 
 const ratings = ["offense_rating", "defense_rating", "mcm_score"] as const;
-const ratingClause = "; Off, Def and MCM are ranked against all skaters";
+const ratingClause = ". Off, Def and MCM are ranked against all skaters.";
 const teamSpot = "Each skater is ranked against skaters on his team in the same spot in their last game, such as first line or second pair";
 
 function seasonPage(rows: PlayerMatrixRow[], ratingKeys: readonly typeof ratings[number][] = []) {
@@ -316,7 +316,7 @@ describe("league and team pools of the displayed skater numbers", () => {
     row.metrics[metric].rankScopes!.overall!.qualifiedPeerCount = 20;
     const page = seasonPage([row], ratings);
     Object.assign(page.request, {teamId: 8100, deployment: "L1", peerGroupType: "team"});
-    const clause = "; Off, Def and MCM are ranked against his team's first line";
+    const clause = ". Off, Def and MCM are ranked against his team's first line.";
     expectLabels(draw([row], "overall", page), [
       "Each skater is ranked against his teammates"+clause,
       "Ranked with his teammates"+clause,
@@ -330,7 +330,7 @@ describe("league and team pools of the displayed skater numbers", () => {
     const row = withSpot("all"); const page = seasonPage([row], ratings);
     expectLabels(draw([row], "deployment", page), [groupText.ev+ratingClause, shortLine+ratingClause, groupText.all]);
     page.meta.metricColumns = page.meta.metricColumns.filter(c => c.metricKey === metric || c.metricKey === "offense_rating");
-    expectLabels(draw([row], "deployment", page), [groupText.ev+"; Off is ranked against all skaters", shortLine+ratingClause, groupText.all]);
+    expectLabels(draw([row], "deployment", page), [groupText.ev+". Off is ranked against all skaters.", shortLine+ratingClause, groupText.all]);
     page.meta.metricColumns = [column];
     expectLabels(draw([row], "deployment", page), [groupText.ev, shortLine+ratingClause, groupText.all]);
   });
@@ -347,23 +347,70 @@ describe("league and team pools of the displayed skater numbers", () => {
     unplaced.sort.rankScopes = unplaced.metrics[metric].rankScopes = {overall:null, deployment:null};
     const placed = withSpot("all"); const rows=[placed,unplaced]; const page=seasonPage(rows,ratings);
     const before=JSON.stringify(rows);
-    expectLabels(draw(rows,"deployment",page), [groupText.ev+ratingClause+"; skaters without a spot are ranked against all skaters",
+    expectLabels(draw(rows,"deployment",page), ["Each skater is ranked against all skaters in the league in the same spot in their last game, such as first line or second pair. Off, Def, MCM and skaters without a spot are ranked against all skaters.",
       shortLine+ratingClause, groupText.all]);
     expect(JSON.stringify(rows)).toBe(before);
-    const one=seasonPage([unplaced]); one.selectedPlayerId=unplaced.entity.id;
+    const one = seasonPage([{...unplaced, metrics: {[metric]: unplaced.metrics[metric]}}]);
+    one.selectedPlayerId = unplaced.entity.id;
     const only = renderToStaticMarkup(<PlayerSnapshotPanel payload={one} selectedPlayerId={unplaced.entity.id} rankMode="deployment" />);
-    expect(only).toContain("No last-game spot; ranked with all skaters");
+    expect(only).toContain(">No last-game spot. Ranked with all skaters.<");
     unplaced.peerGroup.key="unknown";
-    expectLabels(draw(rows,"deployment",page), [groupText.ev+ratingClause+partialGroup, shortLine+ratingClause, groupText.all+partialGroup]);
+    expectLabels(draw(rows,"deployment",page), [groupText.ev+". Off, Def and MCM are ranked against all skaters"+partialGroup+".", shortLine+ratingClause, groupText.all+partialGroup]);
   });
 
   it("uses the team's actual pool when no deployment spot exists", () => {
     const placed=withSpot("8100"), missing=skater("8100",702);
     missing.deployment.ev=null; missing.sort.rankScopes=missing.metrics[metric].rankScopes={overall:null,deployment:null};
     const page=seasonPage([placed,missing],ratings); Object.assign(page.request,{teamId:8100,position:"F",peerGroupType:"team"});
-    const clause="; Off, Def and MCM are ranked against his team's forwards";
-    expectLabels(draw([placed,missing],"deployment",page), [teamSpot+clause+"; skaters without a spot are ranked against their team's forwards",
+    const clause=". Off, Def and MCM are ranked against his team's forwards.";
+    expectLabels(draw([placed,missing],"deployment",page), [teamSpot+". Off, Def, MCM and skaters without a spot are ranked against their team's forwards.",
       "Ranked with his team's first line of the last game"+clause,"Each skater is ranked against his team's forwards"]);
+  });
+
+  it.each([
+    [[], "Skaters without a spot are ranked against all skaters."],
+    [["defense_rating"], "Def and skaters without a spot are ranked against all skaters."],
+    [["mcm_score"], "MCM and skaters without a spot are ranked against all skaters."],
+    [["offense_rating", "mcm_score"], "Off, MCM and skaters without a spot are ranked against all skaters."],
+  ] as [Array<typeof ratings[number]>, string][])("names just the displayed exceptions for %j", (visible, ending) => {
+    const unplaced = skater("all", 702);
+    unplaced.deployment.ev = null;
+    unplaced.sort.rankScopes = unplaced.metrics[metric].rankScopes = {overall: null, deployment: null};
+    const rows = [withSpot("all"), unplaced];
+    const page = seasonPage(rows, ratings);
+    page.meta.metricColumns = page.meta.metricColumns.filter(c => c.metricKey === metric || visible.some(k => k === c.metricKey));
+    expectLabels(draw(rows, "deployment", page), [groupText.ev + ". " + ending, shortLine + ratingClause, groupText.all]);
+  });
+
+  it("keeps a visible sort rating and omits other hidden ratings", () => {
+    const row = withSpot("all");
+    const page = seasonPage([row], ratings);
+    row.sort = {...row.sort, metricKey: "defense_rating", rankScopes: {overall:null, deployment:null}};
+    page.request.sortMetric = "defense_rating";
+    page.meta.metricColumns = [column];
+    expectLabels(draw([row], "deployment", page), [groupText.ev + ". Def is ranked against all skaters.", shortLine + ratingClause, groupText.all]);
+  });
+
+  it("combines the selected card's shared fallback and names two genuinely different team groups separately", () => {
+    const missing = skater("all", 702);
+    missing.deployment.ev = null;
+    missing.sort.rankScopes = missing.metrics[metric].rankScopes = {overall:null, deployment:null};
+    const page = seasonPage([missing], ratings);
+    page.selectedPlayerId = missing.entity.id;
+    const card = () => renderToStaticMarkup(<PlayerSnapshotPanel payload={page} selectedPlayerId={missing.entity.id} rankMode="deployment" />).replaceAll("&#x27;", "'");
+    expect(card()).toContain(">No last-game spot. Ranked with all skaters for stats, Off, Def and MCM.<");
+    missing.peerGroup.key = "forward";
+    const placed = withSpot("8100");
+    const teamPage = seasonPage([placed, missing], ratings);
+    teamPage.request.teamId = 8100;
+    teamPage.request.peerGroupType = "team";
+    expectLabels(draw([placed, missing], "deployment", teamPage), [
+      teamSpot + ". Off, Def and MCM are ranked against his teammates. Skaters without a spot are ranked against their team's forwards.",
+      "Ranked with his team's first line of the last game. Off, Def and MCM are ranked against his teammates.",
+      groupText.comparisonMixed,
+    ]);
+    const teamCard = renderToStaticMarkup(<PlayerSnapshotPanel payload={teamPage} selectedPlayerId={missing.entity.id} rankMode="deployment" />).replaceAll("&#x27;", "'");
+    expect(teamCard).toContain(">No last-game spot. Ranked with his team's forwards. Off, Def and MCM are ranked against his teammates.<");
   });
 
   it("keeps the narrower raw group when the Overall scope is genuinely missing", () => {
