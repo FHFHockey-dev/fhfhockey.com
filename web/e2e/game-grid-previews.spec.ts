@@ -524,24 +524,47 @@ for (const width of [320, 390, 430, 479]) test(`mobile grid fits all summary col
   const teamLinks = grid.locator('tbody tr td:first-child a');
   await expect(teamLinks).toHaveCount(24);
   await expect(trigger(page)).toHaveCount(0);
-  const expectClosedWeekScores = async () => {
+  const expectClosedWeekScores = async (days: 7 | 10) => {
     const scoreTable = page.locator('table[data-schedule-state]').filter({
       has: page.locator('tbody tr td:first-child a[href="/stats/team/F1"]'),
     });
     await expect(scoreTable).toHaveCount(1);
     const closed = 'button[aria-expanded="false"]';
     await expect(scoreTable.locator(`tbody ${closed}`)).toHaveCount(24);
-    await expect(scoreTable.locator('tbody [aria-expanded]')).toHaveCount(24);
+    // The default fixture has Thu and Sun for all teams, Sat for 13–24 and next Mon for all in 10 days.
+    const gameCount = 24 * 2 + 12 + (days === 10 ? 24 : 0);
+    await expect(scoreTable.locator('tbody [aria-expanded]')).toHaveCount(24 + gameCount);
+    const dialogIds = new Set<string | null>();
+    const teamName = (id: number) => `Fixture Team ${String(id).padStart(2, '0')}`;
     for (let id = 1; id <= 24; id++) {
       const team = page.locator(`td:first-child a[href="/stats/team/F${id}"]`);
       const row = scoreTable.locator('tbody tr').filter({ has: team });
-      const name = `Fixture Team ${String(id).padStart(2, '0')}`;
+      await expect(row).toHaveCount(1);
+      const name = teamName(id);
+      const score = days === 7 ? (id <= 12 ? '1.52' : '8.76') : (id <= 12 ? '2.83' : '9.82');
       await expect(row.locator(closed)).toHaveAccessibleName(
-        new RegExp(`^${name} Week Score v5 -?[0-9]+[.][0-9]{2}, rank [1-9][0-9]*, scoring breakdown$`),
+        `${name} Week Score v5 ${score}, rank ${id <= 12 ? 13 : 1}, scoring breakdown`,
       );
+
+      const matchup = id % 2 ? `vs ${teamName(id + 1)}` : `at ${teamName(id - 1)}`;
+      const gameDays = id <= 12 ? [4, 7] : [4, 6, 7];
+      if (days === 10) gameDays.push(8);
+      for (const day of gameDays) {
+        // Team is cell zero. The date cells follow in Monday-first order, even after sorting.
+        const game = row.locator(':scope > td').nth(day)
+          .locator('div[role="button"][aria-haspopup="dialog"][aria-expanded="false"]');
+        await expect(game).toHaveCount(1);
+        await expect(game).toHaveAccessibleName(
+          `${name} ${matchup}. Odds n/a: Model odds unavailable. Open game details.`,
+        );
+        const target = await game.getAttribute('aria-controls');
+        expect(target).toMatch(/^\S+$/);
+        dialogIds.add(target);
+      }
     }
+    expect(dialogIds.size).toBe(gameCount);
   };
-  await expectClosedWeekScores();
+  await expectClosedWeekScores(7);
   await expect(grid.getByText('HQ', { exact: true })).toHaveCount(0);
   await expect(page.locator('[id^="game-grid-team-details-"]')).toHaveCount(0);
   const bounds = await grid.evaluate((table) => {
@@ -569,12 +592,12 @@ for (const width of [320, 390, 430, 479]) test(`mobile grid fits all summary col
   // The current mobile mode selector is a radio group, not the retired toggle button.
   await page.getByRole('radio', { name: '10 days', exact: true }).check();
   await expect(page.getByRole('radio', { name: '10 days', exact: true })).toBeChecked();
-  await expectClosedWeekScores();
+  await expectClosedWeekScores(10);
   await expect(trigger(page)).toHaveCount(0);
   await expect(page.locator('[id^="game-grid-team-details-"]')).toHaveCount(0);
   await page.getByRole('radio', { name: '7 days', exact: true }).check();
   await expect(teamLinks).toHaveCount(24);
-  await expectClosedWeekScores();
+  await expectClosedWeekScores(7);
 });
 
 for (const [width, height, limit] of [[1440, 900, 300], [1280, 800, 340]]) {
