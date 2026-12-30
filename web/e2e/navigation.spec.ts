@@ -222,6 +222,9 @@ test("mobile modal has one scroll area, all destinations and focus restoration",
 });
 
 test("Skater Form opens from the Analytics menu on a computer and on a phone", async ({ page }) => {
+  // A development server reloads the 404 page when it first compiles another page, which drops the click. Ask once before.
+  await page.request.get("/skater-form");
+  await page.goto("/404");
   await page.setViewportSize({ width: 1440, height: 900 });
   const nav = page.getByRole("navigation", { name: "Primary navigation", exact: true });
   await nav.getByRole("button", { name: /^analytics$/i }).click();
