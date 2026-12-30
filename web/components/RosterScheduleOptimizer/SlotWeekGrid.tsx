@@ -15,7 +15,7 @@ import InfoTooltip from "./InfoTooltip";
 import ForecastPoints from "./ForecastPoints";
 import PlanFromSlider, { type PlanFrom } from "./PlanFromSlider";
 import type { StartsNet } from "lib/rosterScheduleOptimizer/planFacts";
-import { predictedStartChance, signedStarts } from "lib/rosterScheduleOptimizer/startCounts";
+import { predictedStartChance, signedStarts, START_TOLERANCE } from "lib/rosterScheduleOptimizer/startCounts";
 import { IF_MINIMUM_REACHED } from "lib/rosterScheduleOptimizer/pointsComparison";
 import { moveNote, moveTime, planLanes, pointTiers, signed, signedPoints, spotLabel, startsNet, stripLabel, type PlanGrid, type PlanMove } from "./planGrid";
 import styles from "./SlotWeekGrid.module.scss";
@@ -101,13 +101,23 @@ function Logo({ abbr }: { abbr: string | null }) {
 }
 
 // Five stream rows need 4px of clearance. Below 1483px the points comparison uses one extra line.
-const shortWindow = "(min-width: 1101px) and (max-width: 1279px), (max-height: 840px), (max-width: 1482px) and (max-height: 856px)";
-function watchWindowHeight(update: () => void) {
-  const query = window.matchMedia?.(shortWindow);
-  query?.addEventListener?.("change", update);
-  return () => query?.removeEventListener?.("change", update);
+const narrowWindow = "(min-width: 1101px) and (max-width: 1279px)";
+const shortWindow = "(max-height: 840px), (max-width: 1482px) and (max-height: 856px)";
+function watchWindowSize(update: () => void) {
+  const queries = [narrowWindow, shortWindow].map(query => window.matchMedia?.(query));
+  queries.forEach(query => query?.addEventListener?.("change", update));
+  return () => queries.forEach(query => query?.removeEventListener?.("change", update));
 }
-const useShortLabels = () => useSyncExternalStore(watchWindowHeight, () => window.matchMedia?.(shortWindow).matches ?? false, () => false);
+const gridWindow = () => window.matchMedia?.(narrowWindow).matches ? "narrow" : window.matchMedia?.(shortWindow).matches ? "short" : "full";
+
+function roundedFigure(value: number, digits: 0 | 1, exact: string) {
+  const scale = digits ? 10 : 1;
+  // Summed chances can fall just below a decimal tie, e.g. 0.6 + 0.95.
+  const magnitude = Math.abs(value) + (digits ? START_TOLERANCE : 0);
+  const rounded = Math.sign(value) * Math.round(magnitude * scale) / scale;
+  return <><span aria-hidden="true">{signed(rounded, digits).replace(/^([+−])0\./, "$1.")}</span><span className={styles.srOnly}>{exact}</span></>;
+}
+
 function shortStrip(spot: number, spots: number, move?: PlanMove) {
   if (!move) return spots > 1 ? `S${spot + 1}` : "S";
   if (move.claim) return "CLM";
@@ -125,7 +135,8 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
   const assignmentAt = laid?.at ?? new Map(assignments.map(a => [`${a.date}|${a.slotId}`, a]));
   const [benchOpen, setBenchOpen] = useState(false);
   const hasStreams = Boolean(plan && [...plan.streamers.values()].some(spots => spots.size));
-  const shortLabels = useShortLabels() && hasStreams;
+  const windowSize = useSyncExternalStore(watchWindowSize, gridWindow, () => "full");
+  const shortLabels = windowSize !== "full" && hasStreams;
   const [hint, setHint] = useState<{ word: string; left: number; top: number } | null>(null);
   useEffect(() => {
     if (!hint) return;
@@ -409,6 +420,9 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
   const planView = plan && !planFrom;
   const planNet = planView && hasStreams;
   const netPoints = (value: number) => planNet ? signedPoints(value).replace(/\.0$/, "") : signedPoints(value);
+  const roundLine = (points: number | null, starts?: StartsNet) => windowSize === "narrow" && planNet && plan?.pointsLeague &&
+    points !== null && !!starts?.skaterGames && starts.goalieStarts !== 0;
+  const rounds = plan?.facts.days.some(day => roundLine(day.netPoints, day.starts) || roundLine(day.totalPoints, day.totalStarts));
   const netLegend = plan && <>Change that day, then total so far ({plan.facts.days.some(day => day.totalStarts || day.starts) ? "starts, G: projected goalie starts" : "starts"}{plan.pointsLeague && " · pts"}){(plan.pointsLeague && plan.facts.partial.length > 0 || plan.facts.days.some(day => day.totalStarts?.unknownPlayerIds.length)) && <> · <b className={styles.partial}>*</b> partial</>}{plan.pointsLeague && plan.facts.conditional && <> · † {IF_MINIMUM_REACHED}</>}{plan.pointsLeague && <>{plan.partialText([]) && <> · <span className={styles.partial}>{plan.partialText([])}</span></>}</>}</>;
   const compact = Boolean(plan) || fit, folded = compact && !benchOpen;
   const foldButton = (label: string) => compact ? <button type="button" className={styles.fold} aria-expanded={benchOpen} aria-label={`${benchOpen ? "Fold" : "Show"} bench and reserves`} onClick={() => setBenchOpen(!benchOpen)}>{label}</button> : <span>{label}</span>;
@@ -424,7 +438,7 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
           <tr role="row" className={`${styles.row} ${styles.headRow}`}>
             <th scope="col" role="columnheader" className={styles.corner}><InfoTooltip label="About the lineup grid"><span className={styles.legend}>
               {shortLabels && <span className={styles.shortLegend}>2/4 means add 2 of 4. A2 means add 2 with no known limit. S marks a streaming spot and S2 means spot 2. CLM means waiver claim. Tap a label for the full wording.</span>}
-              {planView && <>{netLegend}. </>}Numbers are each player&apos;s projected fantasy points for that game, using your league&apos;s scoring: <span className={styles.points} data-tier="high">high</span> <span className={styles.points} data-tier="mid">mid</span> <span className={styles.points} data-tier="low">low</span> for your lineup this week. Goalie expected FP includes participation probability; if-starts FP assumes a start. These are alternative views of the same game, not values to add. — means complete approved scoring inputs are unavailable. <b>✓</b> confirmed starter · <b>✗</b> not starting (Yahoo) · <b>~</b> likely starter · <span className={styles.dust} aria-hidden="true" /> game on the bench · grey: no game that night. Injured and listed out (IR, O): <span className={styles.points} data-excluded="">0.0</span> counted while out. The tooltip shows his underlying projection. “If dressed” gives projected points when participation is unconfirmed. Day-to-day players still count. Past days show the lineup Yahoo recorded and each player&apos;s <span className={styles.points} data-actual="">actual</span> points.</span></InfoTooltip></th>
+              {planView && <>{netLegend}. </>}{rounds && <>In narrow windows, lines with three numbers round projected goalie starts to one decimal and points to the nearest whole number. </>}Numbers are each player&apos;s projected fantasy points for that game, using your league&apos;s scoring: <span className={styles.points} data-tier="high">high</span> <span className={styles.points} data-tier="mid">mid</span> <span className={styles.points} data-tier="low">low</span> for your lineup this week. Goalie expected FP includes participation probability; if-starts FP assumes a start. These are alternative views of the same game, not values to add. — means complete approved scoring inputs are unavailable. <b>✓</b> confirmed starter · <b>✗</b> not starting (Yahoo) · <b>~</b> likely starter · <span className={styles.dust} aria-hidden="true" /> game on the bench · grey: no game that night. Injured and listed out (IR, O): <span className={styles.points} data-excluded="">0.0</span> counted while out. The tooltip shows his underlying projection. “If dressed” gives projected points when participation is unconfirmed. Day-to-day players still count. Past days show the lineup Yahoo recorded and each player&apos;s <span className={styles.points} data-actual="">actual</span> points.</span></InfoTooltip></th>
             {dates.map(date => {
               const { weekday, label } = dateParts(date);
               if (planView) {
@@ -448,8 +462,30 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
             {dates.map(date => {
               const day = plan.days.get(date), sign = (value: number | null) => !value ? undefined : value > 0 ? "up" : "down", nameOf = (id: string) => playerById.get(id)?.name ?? id;
               const missing = (points: number | null, partial: string[], starts?: StartsNet) => (plan.pointsLeague && points !== null && partial.length > 0 || starts?.unknownPlayerIds.length) ? plan.partialText(plan.pointsLeague && points !== null ? partial : null, starts?.unknownPlayerIds) : null;
-              const line = (label: string, games: number, points: number | null, partial: string[], starts?: StartsNet, conditional?: true) => <span className={styles.net} data-plan-net={planNet ? "" : undefined} data-goalies={starts ? "" : undefined}><span className={styles.srOnly}>{label} </span>{(!starts || starts.skaterGames !== 0 || starts.goalieStarts === 0 && !starts.unknownPlayerIds.length) && <b data-sign={sign(starts ? starts.skaterGames : games)}>{signed(starts ? starts.skaterGames : games)}<span className={styles.srOnly}> AGP</span></b>}{starts && starts.goalieStarts !== 0 && <> <b data-sign={sign(starts.goalieStarts)}>{signedStarts(starts.goalieStarts).replace("0.", ".")}<span aria-hidden="true">G</span><span className={styles.srOnly}> projected goalie starts</span></b></>}{starts && starts.goalieStarts === 0 && starts.unknownPlayerIds.length > 0 && <> <b><span aria-hidden="true">G?</span><span className={styles.srOnly}>projected goalie starts unknown</span></b></>}{plan.pointsLeague && <>{starts ? " " : " · "}<span data-sign={sign(points)}>{points === null ? "—" : netPoints(points)}{conditional && points !== null && <span aria-hidden="true">†</span>}<span className={styles.srOnly}>{points === null ? "points unknown" : ` FPts${conditional ? ` ${IF_MINIMUM_REACHED}` : ""}`}</span></span></>}{missing(points, partial, starts) && <b className={styles.partial}><span aria-hidden="true">*</span><span className={styles.srOnly}> {missing(points, partial, starts)}</span></b>}</span>;
-              return <td key={date} role="cell" {...columnAttrs(date)} title={[day?.displaced.length && `Without ${day.displaced.map(row => nameOf(row.playerId)).join(", ")}, who would start if you hold`, day?.totalStarts && startsNet(day.totalGames, day.totalStarts, "long") + " through this day", day && missing(day.totalPoints, day.totalPartial, day.totalStarts)].filter(Boolean).join(". ") || undefined}>{day && <>{line("Change that day", day.netGames, day.netPoints, day.partial, day.starts, day.conditional)}{line("Total so far", day.totalGames, day.totalPoints, day.totalPartial, day.totalStarts, day.totalConditional)}</>}</td>;
+              const line = (label: string, games: number, points: number | null, partial: string[], starts?: StartsNet, conditional?: true) => {
+                const round = roundLine(points, starts);
+                return <span className={styles.net} data-plan-net={planNet ? "" : undefined} data-goalies={starts ? "" : undefined}>
+                  <span className={styles.srOnly}>{label} </span>
+                  {(!starts || starts.skaterGames !== 0 || starts.goalieStarts === 0 && !starts.unknownPlayerIds.length) && <b data-sign={sign(starts ? starts.skaterGames : games)}>{signed(starts ? starts.skaterGames : games)}<span className={styles.srOnly}> AGP</span></b>}
+                  {starts && starts.goalieStarts !== 0 && <> <b data-sign={sign(starts.goalieStarts)}>{round ? roundedFigure(starts.goalieStarts, 1, signedStarts(starts.goalieStarts)) : signedStarts(starts.goalieStarts).replace("0.", ".")}<span aria-hidden="true">G</span><span className={styles.srOnly}> projected goalie starts</span></b></>}
+                  {starts && starts.goalieStarts === 0 && starts.unknownPlayerIds.length > 0 && <> <b><span aria-hidden="true">G?</span><span className={styles.srOnly}>projected goalie starts unknown</span></b></>}
+                  {plan.pointsLeague && <>{starts ? " " : " · "}<span data-sign={sign(points)}>{points === null ? "—" : round ? roundedFigure(points, 0, netPoints(points)) : netPoints(points)}{conditional && points !== null && <span aria-hidden="true">†</span>}<span className={styles.srOnly}>{points === null ? "points unknown" : ` FPts${conditional ? ` ${IF_MINIMUM_REACHED}` : ""}`}</span></span></>}
+                  {missing(points, partial, starts) && <b className={styles.partial}><span aria-hidden="true">*</span><span className={styles.srOnly}> {missing(points, partial, starts)}</span></b>}
+                </span>;
+              };
+              const exact = (label: string, points: number | null, starts?: StartsNet, conditional?: true) =>
+                starts && roundLine(points, starts) && `${label} ${startsNet(starts.skaterGames, starts, "long")}, ${signedPoints(points)} FPts${conditional ? ` ${IF_MINIMUM_REACHED}` : ""}`;
+              const title = [
+                day?.displaced.length && `Without ${day.displaced.map(row => nameOf(row.playerId)).join(", ")}, who would start if you hold`,
+                day?.totalStarts && startsNet(day.totalGames, day.totalStarts, "long") + " through this day",
+                day && missing(day.totalPoints, day.totalPartial, day.totalStarts),
+                day && exact("Change that day", day.netPoints, day.starts, day.conditional),
+                day && exact("Total so far", day.totalPoints, day.totalStarts, day.totalConditional),
+              ].filter(Boolean).join(". ");
+              return <td key={date} role="cell" {...columnAttrs(date)} title={title || undefined}>{day && <>
+                {line("Change that day", day.netGames, day.netPoints, day.partial, day.starts, day.conditional)}
+                {line("Total so far", day.totalGames, day.totalPoints, day.totalPartial, day.totalStarts, day.totalConditional)}
+              </>}</td>;
             })}
           </tr>}
         </thead>
