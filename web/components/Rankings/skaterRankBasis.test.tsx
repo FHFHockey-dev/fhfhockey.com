@@ -89,7 +89,8 @@ function draw(rows: PlayerMatrixRow[], mode: "overall" | "deployment" = "deploym
 
 function expectLabels(markup: string[], words: string[]) {
   markup.forEach((html, i) => {
-    expect(html.replaceAll("&#x27;", "\'").split(">"+words[i]+"<").length - 1).toBe(1);
+    const expected = words[i].endsWith(".") ? words[i] : words[i] + ".";
+    expect(html.replaceAll("&#x27;", "\'").split(">" + expected + "<").length - 1).toBe(1);
     expect(html).not.toMatch(/Last \d+ team games:| · mixed| · steady/);
   });
 }
@@ -179,7 +180,7 @@ describe("skater rank basis on the existing three readers", () => {
     page.meta.metricColumns.push(getMatrixMetricColumn("goals_per_60")!);
     const html = renderToStaticMarkup(<PlayerMatrixTable payload={page} selectedPlayerId={701} isLoading={false}
       rankMode="deployment" onPageChange={vi.fn()} onPageSizeChange={vi.fn()} onSelectPlayer={vi.fn()} onSortMetric={vi.fn()} />);
-    expect(html).toContain(">"+groupText.mixed+"<");
+    expect(html).toContain(">" + groupText.mixed + ".<");
   });
 
   it("keeps an earlier metric fallback from borrowing the current game's line", () => {
@@ -265,11 +266,11 @@ describe("skater rank basis on the existing three readers", () => {
     try {
       mounts.forEach((mount, index) => {
         const ui = within(mount.container);
-        const previous = index === 1 ? shortLine : groupText.ev;
+        const previous = (index === 1 ? shortLine : groupText.ev) + ".";
         expect(ui.getByText(previous)).toBeTruthy();
         mount.rerender(updated[index]);
         expect(ui.queryByText(previous)).toBeNull();
-        expect(ui.getByText(groupText.unknown)).toBeTruthy();
+        expect(ui.getByText(groupText.unknown + ".")).toBeTruthy();
       });
     } finally {
       cleanup();
@@ -303,6 +304,19 @@ function withSpot(rawKey: string, id = 701) {
 }
 
 describe("league and team pools of the displayed skater numbers", () => {
+  it("ends each single sentence with one period when a rating has two different groups", () => {
+    const row = withSpot("all");
+    const page = seasonPage([row], ["offense_rating"]);
+    row.metrics.offense_rating.rankScopes!.deployment = {
+      rank: 1, percentile: null, peerGroupKey: "forward", qualifiedPeerCount: 7,
+    };
+    expectLabels(draw([row], "deployment", page), [
+      "Each skater is ranked against his own group; it can differ by column.",
+      "Ranked with his own group; it can differ by column.",
+      "Each skater is ranked against all skaters.",
+    ]);
+  });
+
   it.each([["F", "forwards"], ["D", "defensemen"]] as const)("names both team and %s in all three readers", (position, noun) => {
     const row = skater("8100");
     row.entity.positionGroup = position === "D" ? "defense" : "forward";

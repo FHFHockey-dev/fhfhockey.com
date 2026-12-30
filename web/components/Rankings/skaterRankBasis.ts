@@ -177,7 +177,7 @@ function describe(evidence: Evidence[], view: View, mode?: Mode, context?: Skate
   for (const name of Object.values(ratingNames)) {
     const groups = ratings.get(name);
     if (!groups) continue;
-    if (groups.size !== 1) return mixed[view];
+    if (groups.size !== 1) return mixed[view] + ".";
     const [group] = groups;
     if ((mode === "overall" || filteredSpot) && statPools.size === 1 && statPools.has(group)) continue;
     ratingGroups.set(group, [...(ratingGroups.get(group) ?? []), name]);
@@ -199,9 +199,9 @@ function describe(evidence: Evidence[], view: View, mode?: Mode, context?: Skate
     exceptions.push("Skaters without a spot are ranked against " + exceptionGroup(fallback, mode));
   }
   const label = [...clauses, ...exceptions].join(". ");
-  if (!label) return unavailable;
+  if (!label) return unavailable + ".";
   const qualification = unknown && !mixedStats ? "; for some values the group isn't known" : "";
-  return label + qualification + (exceptions.length ? "." : "");
+  return label + qualification + ".";
 }
 
 export function matrixRankBasis(rows: PlayerMatrixRow[], mode: Mode, visibleMetrics: readonly string[], context?: SkaterRankContext) {
