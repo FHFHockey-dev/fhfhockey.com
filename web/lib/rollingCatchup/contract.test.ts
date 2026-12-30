@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createCatchupStore } from "./store";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -92,4 +93,28 @@ it.each([["[2,1]", "reordered"], ["[1,3]", "changed"], ["[1,2]", "same"]])("repe
     if (kind === "same") expect((await task).recording.own).toEqual([["/fixture", second]]);
     else await expect(task).rejects.toThrow("repeat_input_" + kind);
   } finally { global.fetch = original; }
+});
+
+describe("catch-up RPC answers", () => {
+  const answer = (data: unknown) => createCatchupStore({ rpc: async () => ({ data, error: null }) }, "test", 20002001);
+  const zero = { consumed: 0, net_zero: 0, enqueued: 0, absorbed: 0, more: false };
+  it.each(["consumed", "net_zero", "enqueued", "absorbed"])("requires a nonnegative integer for %s", async key => {
+    await expect(answer(zero).consume(1)).resolves.toEqual(zero);
+    for (const bad of [undefined, null, -1, 1.2, "0"]) await expect(answer({ ...zero, [key]: bad }).consume(1)).rejects.toThrow("unexpected answer");
+  });
+  it("distinguishes held, filtered and malformed claims", async () => {
+    const held = { held: "gate", units: [] };
+    const unit = { unitId: 1, token: 1, playerId: 2, start: "2000-01-01", reasons: ["seed"] };
+    const normal = { held: null, cutoff: "2000-01-02", taken: 2, units: [unit] };
+    for (const ok of [held, normal]) await expect(answer(ok).claim(2, 60)).resolves.toEqual(ok);
+    for (const bad of [{ units: [] }, { ...normal, taken: 0 }, { ...normal, units: [null] }, { ...normal, units: [unit, unit] },
+      { ...held, units: [unit] }, { ...normal, units: [{ ...unit, token: -1 }] }]) await expect(answer(bad).claim(2, 60)).rejects.toThrow("unexpected answer");
+  });
+});
+
+it("rejects omitted state counters rather than treating missing data as zero", async () => {
+  const data = { by_state: {}, unresolved: 0, runnable: 0, unconsumed_changes: 0, killed_ticks: 0,
+    coverage: {status: "complete", reasons: []}, caught_up: true, held_yesterday: false };
+  const store = createCatchupStore({rpc: async () => ({data, error: null})}, "test", 20002001);
+  await expect(store.status()).rejects.toThrow("unexpected answer");
 });

@@ -879,7 +879,7 @@ begin
     delete from rolling_catchup.input_fingerprints where scope = 'team' and season = p_season;
     insert into rolling_catchup.input_fingerprints select 'team', f.team_id, p_season, f.game_date, f.fp from rolling_catchup.fingerprint_teams(p_season) f;
     update rolling_catchup.sweeps set phase = 'players', mismatched = mismatched + found_here where id = s.id;
-    return jsonb_build_object('kind', s.kind, 'phase', 'players', 'mismatched', found_here);
+    return jsonb_build_object('kind', s.kind, 'phase', 'players', 'compared', 0, 'mismatched', found_here);
   end if;
 
   select array_agg(x.id order by x.id) into ids from (select c.id from (

@@ -7,8 +7,10 @@ vi.mock("lib/supabase/Upserts/fetchRollingPlayerAverages", () => ({ main }));
 import handler from "pages/api/v1/db/rolling-catchup";
 import { seasonForDate, slotCheck } from "lib/rollingCatchup/contract";
 
-const counts = (over: Record<string, unknown> = {}) => ({ mode: "write", by_state: { pending: 0, deferred_k1: 0 }, unresolved: 0, runnable: 0, unconsumed_changes: 0,
-  runnable_exhausted: true, caught_up: true, progressed_today: false, held_yesterday: false, killed_ticks: 0, coverage: { status: "complete", reasons: [] }, ...over });
+const counts = (over: Record<string, unknown> = {}) => ({ mode: "write", unresolved: 0, runnable: 0, unconsumed_changes: 0,
+  runnable_exhausted: true, caught_up: true, progressed_today: false, held_yesterday: false, killed_ticks: 0, coverage: { status: "complete", reasons: [] }, ...over,
+  by_state: { pending: 0, claimed: 0, deferred_k1: 0, needs_approval: 0, absorbed_without_approval: 0, failed: 0,
+    shadow_done: 0, parked_reads: 0, ...(over.by_state as Record<string, number>) } });
 let status = counts();
 let held: string | null = null;
 let begun: Record<string, unknown> = {};
@@ -107,7 +109,7 @@ describe("POST /api/v1/db/rolling-catchup", () => {
 
   it("audits an error as a failure", async () => {
     rpc.mockImplementation(async (name: string, args: any) => name === "rolling_catchup_claim" ? { data: null, error: { message: "down", code: "XX000" } }
-      : { error: null, data: ({ rolling_catchup_begin_tick: { started: true, reason: null, highWater: "0", killedFound: 0, counts: status }, rolling_catchup_consume_changes: { consumed: 0, enqueued: 0, more: false }, rolling_catchup_finish_tick: { ...status, recorded: { outcome: args.p_outcome, stopReason: args.p_stop_reason } } } as Record<string, unknown>)[name] ?? status });
+      : { error: null, data: ({ rolling_catchup_begin_tick: { started: true, reason: null, highWater: "0", killedFound: 0, counts: status }, rolling_catchup_consume_changes: { consumed: 0, enqueued: 0, absorbed: 0, net_zero: 0, more: false }, rolling_catchup_finish_tick: { ...status, recorded: { outcome: args.p_outcome, stopReason: args.p_stop_reason } } } as Record<string, unknown>)[name] ?? status });
     const { code, audit } = await call();
     expect(code).toBe(500);
     expect(audit).toMatchObject({ status: "failure" });
