@@ -500,7 +500,7 @@ function GameGridInternal({
   // isMobile is false until the viewport has been read, so a phone must not start a read before that.
   const [viewportRead, setViewportRead] = useState(false);
   useEffect(() => setViewportRead(true), []);
-  const teamForecasts = useTeamForecasts(viewportRead && !isMobile && !goalieView && selectedScheduleReady);
+  const teamForecasts = useTeamForecasts(viewportRead && !isMobile && !goalieView && !currentLoading);
   const goaliePresentation = useGoalieGameView(goalieGames, goalieContextKey,
     goalieView, selectedScheduleReady ? goalieReader : undefined);
 

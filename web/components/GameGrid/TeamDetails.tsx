@@ -115,7 +115,8 @@ export default function TeamDetails({
   const [infoOpen, setInfoOpen] = useState(false);
   const endLabel = isValid(selectedStart) ? format(parseISO(weekEnd), "EEE, MMM d") : weekEnd;
   const uncovered = (card: { date: string }) => coveredDates && !coveredDates.includes(card.date);
-  const missing = !coverageComplete || cards.some(uncovered);
+  // The warning covers all selected dates. The games-left count still ends on Sunday.
+  const missing = !coverageComplete || cards.some(uncovered) || (extended && (coveredDates?.length ?? 0) < days.length);
   const incomplete = !coverageComplete || !today || remaining < selected.length || selected.some(uncovered);
   const countLabel = incomplete && !remaining ? "Games left unknown"
     : `${incomplete ? "At least " : ""}${remaining} ${remaining === 1 ? "game" : "games"} left`;
@@ -153,7 +154,7 @@ export default function TeamDetails({
         </div>
         {historical && <p className={styles.warning}>Historical selection — no live remaining forecasts.</p>}
         {oldSchedule && <p className={styles.warning}>This schedule was last loaded on {oldSchedule}, so a late change may be missing.</p>}
-        {missing && <p className={styles.warning}>{!cards.length ? "Schedule unavailable for this selection. Retry the schedule read." : "Some schedule dates are missing."}</p>}
+        {missing && <p className={styles.warning}>{!cards.length && !coverageComplete ? "Schedule unavailable for this selection. Retry the schedule read." : "Some schedule dates are missing."}</p>}
         {cards.some(card => card.uncertain) && <p className={styles.warning}>Start time unclear for one or more games. Forecasts withheld for those games.</p>}
         {readLongAgo && <p className={styles.warning}>Refresh for an updated forecast.</p>}
         {forecasts?.status !== "ready" && <p className={styles.warning} role="status">
