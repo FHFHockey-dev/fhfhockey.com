@@ -1,11 +1,15 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-const fixtures = vi.hoisted(() => ({ goalieRows: [] as Record<string, unknown>[] }));
+const fixtures = vi.hoisted(() => ({
+  goalieRows: [] as Record<string, unknown>[],
+  outcomes: [] as { gameId: number; outcome: string }[],
+}));
+afterEach(() => { fixtures.outcomes = []; });
 vi.mock("lib/supabase/server", () => ({ default: {
   from(table: string) {
     if (!["goaliesGameStats", "gameOutcomes"].includes(table)) throw new Error(`Unexpected table ${table}`);
     const query = { select: () => query, in: () => query, eq: () => query, order: () => query,
-      range: async () => ({ data: table === "goaliesGameStats" ? fixtures.goalieRows : [], error: null }) };
+      range: async () => ({ data: table === "goaliesGameStats" ? fixtures.goalieRows : fixtures.outcomes, error: null }) };
     return query;
   },
 } }));
@@ -174,6 +178,90 @@ describe("Splits nullable goalie source coverage", () => {
       wins: null, losses: null, otl: null, goalsAllowed: null, shotsAgainst: null, savePct: null,
       goalsAllowedAverage: null, shutouts: null, qualityStarts: null, qualityStartsPct: null });
     expect(result.landing).toBeUndefined();
+  });
+
+  it.each([
+    ["missing", [{ ...log(1, 1, 1, 20, 20), games_started: null }]],
+    ["conflicting", [log(1, 1, 1, 20, 20), log(1, 1, 0, 20, 20)]],
+  ] as const)("withholds starts and a possible shutout with %s start credit and a present box", async (_, logs) => {
+    const { roster } = await build([row(1, "20/20", 0, "60:00")], logs);
+    expect(roster).toMatchObject({ gamesPlayed: 1, gamesStarted: null, shutouts: null, savePct: 1 });
+  });
+
+  it("keeps a proven shutout count when the uncredited appearance allowed a goal", async () => {
+    const unknown = { ...log(1, 1, 0, 19, 20), games_started: null };
+    const box = row(1, "19/20", 1, "60:00");
+    expect((await build([box], [unknown])).roster).toMatchObject({ gamesPlayed: 1, gamesStarted: null, shutouts: 0 });
+    const { roster } = await build([box, row(2, "10/10", 0, "60:00")], [unknown, log(1, 2, 1, 10, 10)]);
+    expect(roster).toMatchObject({ gamesPlayed: 2, gamesStarted: null, shutouts: 1 });
+  });
+
+  it("preserves known relief and rules out an individual shutout in a shared game", async () => {
+    const box = row(1, "8/8", 0, "20:00");
+    const relief = log(1, 1, 0, 8, 8);
+    expect((await build([box], [relief])).roster).toMatchObject({ gamesPlayed: 1, gamesStarted: 0, shutouts: 0 });
+    const boxes = [box, { ...row(1, "17/17", 0, "40:00"), playerId: 2 }];
+    const unknown = { ...relief, games_started: null };
+    expect((await build(boxes, [unknown, log(2, 1, 1, 17, 17)])).roster)
+      .toMatchObject({ gamesPlayed: 1, gamesStarted: 0, shutouts: 0 });
+    expect((await build(boxes, [unknown, { ...log(2, 1, 0, 17, 17), games_started: null }])).roster)
+      .toMatchObject({ gamesPlayed: 1, gamesStarted: null, shutouts: 0 });
+  });
+
+  const buildDecisions = async (
+    rows: ReturnType<typeof row>[],
+    officialLogs: Parameters<typeof buildGoalieRows>[0]["officialLogs"],
+    outcomes: string[]
+  ) => {
+    fixtures.goalieRows = rows;
+    fixtures.outcomes = outcomes.map((outcome, i) => ({ gameId: i + 1, outcome }));
+    return buildGoalieRows({
+      teamId: 1, opponentTeamId: 2, games, officialLogs,
+      rosterPlayers: [player, { ...player, playerId: 2, playerName: "Fixture teammate" }],
+    });
+  };
+
+  it.each(["WIN", "LOSS", "TIE"])("withholds all decisions for a confirmed appearance without start credit in a %s", async outcome => {
+    const unknown = { ...log(1, 1, 0, 18, 19), games_started: null };
+    const result = await buildDecisions([row(1, "18/19", 1, "60:00")], [unknown], [outcome]);
+    expect(result.find(r => r.playerId === 1)).toMatchObject({
+      gamesPlayed: 1, gamesStarted: null, wins: null, losses: null, otl: null, shutouts: 0,
+    });
+  });
+
+  it.each(["WIN", "LOSS", "TIE"])("withholds decisions when participation and start credit are both unclear in a %s", async outcome => {
+    const unknown = { ...log(1, 1, 0, 0, 0), games_played: null, games_started: null, saves: null, shots_against: null };
+    const result = await buildDecisions([row(1, null, 0, null)], [unknown], [outcome]);
+    expect(result.find(r => r.playerId === 1)).toMatchObject({
+      gamesPlayed: null, gamesStarted: null, wins: null, losses: null, otl: null, shutouts: null,
+    });
+  });
+
+  it.each([true, false])("withholds a partial decision total beside a verified win (win first = %s)", async winFirst => {
+    const win = log(1, 2, 1, 20, 20);
+    const conflict = [log(1, 1, 1, 18, 19), log(1, 1, 0, 18, 19)];
+    const boxes = [row(1, "18/19", 1, "60:00"), row(2, "20/20", 0, "60:00")];
+    const result = await buildDecisions(winFirst ? boxes.reverse() : boxes,
+      winFirst ? [win, ...conflict.reverse()] : [...conflict, win], ["LOSS", "WIN"]);
+    expect(result.find(r => r.playerId === 1)).toMatchObject({
+      gamesPlayed: 2, gamesStarted: null, wins: null, losses: null, otl: null, shutouts: 1,
+    });
+  });
+
+  it.each([
+    ["WIN", 1, 0, 0], ["LOSS", 0, 1, 0], ["TIE", 0, 0, 1],
+  ] as const)("keeps the %s decision with a credited teammate and relief at zero", async (outcome, wins, losses, otl) => {
+    const boxes = [row(1, "8/8", 0, "20:00"), { ...row(1, "16/17", 1, "40:00"), playerId: 2 }];
+    const logs = [{ ...log(1, 1, 0, 8, 8), games_started: null }, log(2, 1, 1, 16, 17)];
+    const result = await buildDecisions(boxes, logs, [outcome]);
+    const relief = { gamesPlayed: 1, gamesStarted: 0, wins: 0, losses: 0, otl: 0, shutouts: 0 };
+    expect(result.find(r => r.playerId === 1)).toMatchObject(relief);
+    expect(result.find(r => r.playerId === 2)).toMatchObject({ gamesPlayed: 1, gamesStarted: 1, wins, losses, otl });
+    const missing = await buildDecisions([boxes[0]], logs, [outcome]);
+    expect(missing.find(r => r.playerId === 1)).toMatchObject(relief);
+    expect(missing.find(r => r.playerId === 2)).toMatchObject({ missingBoxScores: 1, gamesStarted: 1 });
+    const known = await buildDecisions([boxes[0]], [log(1, 1, 0, 8, 8)], [outcome]);
+    expect(known.find(r => r.playerId === 1)).toMatchObject(relief);
   });
 
   it("does not infer a start for a reliever or unknown starter", async () => {

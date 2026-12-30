@@ -78,6 +78,7 @@ type GoalieGameRow = {
   toi: string | null;
   /** Qualified from an existing official log, when available. */
   appearance?: boolean | null;
+  started?: number | null;
 };
 
 type GameRow = {
@@ -977,10 +978,10 @@ export function creditedStartersByGame(logs: readonly CreditedGoalieStartRow[]) 
 
 type SplitGoalieAggregate = {
   gamesPlayed: number | null;
-  gamesStarted: number;
-  wins: number;
-  losses: number;
-  otl: number;
+  gamesStarted: number | null;
+  wins: number | null;
+  losses: number | null;
+  otl: number | null;
   shutouts: number;
   shutoutsUnavailable: boolean;
   qualityStarts: number;
@@ -989,9 +990,8 @@ type SplitGoalieAggregate = {
 
 /**
  * Per-goalie matchup aggregation. Starts, results and Vollman Quality Starts
- * go to the credited starter only (decision 40); a game with no verified
- * credited starter for this team counts no start and leaves QS% unavailable
- * for the goalies who appeared in it.
+ * go to the credited starter only (decision 40). An unresolved start
+ * leaves the start count and any affected decisions unknown unless a teammate has credit.
  */
 export function aggregateSplitGoalieGames(args: {
   rowsByGame: ReadonlyMap<number, readonly GoalieGameRow[]>;
@@ -1004,11 +1004,11 @@ export function aggregateSplitGoalieGames(args: {
   args.rowsByGame.forEach((rows, gameId) => {
     const possibleAppearances = rows.filter(row => goalieAppearance(row) !== false);
     const appearedIds = new Set(possibleAppearances.map((row) => row.playerId));
-    const credited = (args.creditedStartersByGame.get(gameId) ?? []).filter((id) =>
-      appearedIds.has(id)
-    );
+    const starters = args.creditedStartersByGame.get(gameId) ?? [];
+    const credited = starters.filter((id) => appearedIds.has(id));
     const starterId = credited.length === 1 ? credited[0] : null;
 
+    const outcome = args.outcomeByGameId.get(gameId);
     for (const row of possibleAppearances) {
       const current =
         aggregateByPlayerId.get(row.playerId) ?? {
@@ -1022,20 +1022,30 @@ export function aggregateSplitGoalieGames(args: {
           qualityStarts: 0,
           qualityStartsUnavailable: false,
         };
-      current.gamesPlayed = current.gamesPlayed != null && (goalieAppearance(row) === true || starterId === row.playerId)
+      const appeared = goalieAppearance(row) === true;
+      current.gamesPlayed = current.gamesPlayed != null && (appeared || starterId === row.playerId)
         ? current.gamesPlayed + 1 : null;
 
+      const startUnknown = row.started === null && starters.length === 0;
+      if ((startUnknown || starterId === row.playerId) && safeNumber(row.goalsAgainst) === 0) {
+        const otherRows = possibleAppearances.filter(other => other.playerId !== row.playerId);
+        if (!startUnknown && otherRows.length === 0 && !args.uncertainGames?.has(gameId)) current.shutouts += 1;
+        else if (!otherRows.some(other => goalieAppearance(other) === true)) current.shutoutsUnavailable = true;
+      }
+
       if (starterId == null) {
+        if (startUnknown) {
+          current.gamesStarted = null;
+          if (outcome === "WIN" || outcome === "LOSS" || outcome === "TIE") {
+            current.wins = null;
+            current.losses = null;
+            current.otl = null;
+          }
+        }
         current.qualityStartsUnavailable = true;
       } else if (starterId === row.playerId) {
-        current.gamesStarted += 1;
+        if (current.gamesStarted != null) current.gamesStarted += 1;
         const saveShots = parseSaveShotsAgainst(row.saveShotsAgainst);
-
-        if (safeNumber(row.goalsAgainst) === 0) {
-          const otherRows = possibleAppearances.filter(other => other.playerId !== row.playerId);
-          if (otherRows.length === 0 && !args.uncertainGames?.has(gameId)) current.shutouts += 1;
-          else if (!otherRows.some(other => goalieAppearance(other) === true)) current.shutoutsUnavailable = true;
-        }
 
         const qualityStart = classifyVollmanQualityStart(
           {
@@ -1049,12 +1059,11 @@ export function aggregateSplitGoalieGames(args: {
         if (qualityStart == null) current.qualityStartsUnavailable = true;
         else if (qualityStart) current.qualityStarts += 1;
 
-        const outcome = args.outcomeByGameId.get(gameId);
-        if (outcome === "WIN") {
+        if (outcome === "WIN" && current.wins != null) {
           current.wins += 1;
-        } else if (outcome === "LOSS") {
+        } else if (outcome === "LOSS" && current.losses != null) {
           current.losses += 1;
-        } else if (outcome === "TIE") {
+        } else if (outcome === "TIE" && current.otl != null) {
           current.otl += 1;
         }
       }
@@ -1126,7 +1135,7 @@ export async function buildGoalieRows(args: {
     .map((goalie) => {
       const aggregate = aggregateByPlayerId.get(goalie.playerId);
       const gamesPlayed = aggregate ? aggregate.gamesPlayed : 0;
-      const gamesStarted = aggregate?.gamesStarted ?? 0;
+      const gamesStarted = aggregate ? aggregate.gamesStarted : 0;
 
       const rawRows = qualifiedRows.filter(
         (row) => row.playerId === goalie.playerId && row.appearance !== false
@@ -1181,9 +1190,9 @@ export async function buildGoalieRows(args: {
         playerName: goalie.playerName,
         gamesPlayed,
         gamesStarted,
-        wins: aggregate?.wins ?? 0,
-        losses: aggregate?.losses ?? 0,
-        otl: aggregate?.otl ?? 0,
+        wins: aggregate ? aggregate.wins : 0,
+        losses: aggregate ? aggregate.losses : 0,
+        otl: aggregate ? aggregate.otl : 0,
         goalsAllowed: totals.goalsAgainst,
         shotsAgainst: totals.shotsAgainst,
         savePct:
@@ -1198,7 +1207,7 @@ export async function buildGoalieRows(args: {
         // Vollman Quality Start % over credited starts; unavailable when any
         // appearance lacks a credited starter or a classifiable start.
         qualityStartsPct:
-          gamesStarted > 0 && !aggregate?.qualityStartsUnavailable
+          gamesStarted != null && gamesStarted > 0 && !aggregate?.qualityStartsUnavailable
             ? toRounded((aggregate?.qualityStarts ?? 0) / gamesStarted)
             : null,
       } satisfies SplitGoalieRow;
