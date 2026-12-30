@@ -16,7 +16,7 @@ import { invokedByCron } from "utils/adminOnlyMiddleware";
  * deployed route with no operator action does nothing. It is not scheduled anywhere in this repository.
  */
 const TELEMETRY_KEYS = ["runId", "mode", "gitSha", "closureSha256", "inputHighWater", "changesConsumed", "unitsEnqueued", "unitsClaimed",
-  "playersProcessed", "playersRemaining", "playersAbandoned", "rowsWouldWrite", "rowsWouldDelete", "rowsWritten", "rowsNoop", "rowsDeleted", "unitErrors", "changedReads", "reorderedReads", "parkedReads", "staleCommits",
+  "playersProcessed", "playersRemaining", "playersAbandoned", "rowsWouldWrite", "rowsWouldDelete", "rowsWritten", "rowsNoop", "rowsDeleted", "unitErrors", "releaseOwnershipLost", "changedReads", "reorderedReads", "parkedReads", "staleCommits",
   "driftRejections", "sweepCompared", "sweepMismatched", "otherWriterPlayers", "killedTicks", "deferredK1", "needsApproval", "absorbedWithoutApproval", "unitsFailedState",
   "resumePosition", "coverage", "coverageReasons", "caughtUp", "runnableExhausted", "stopReason"] as const satisfies readonly (keyof TickTelemetry)[];
 

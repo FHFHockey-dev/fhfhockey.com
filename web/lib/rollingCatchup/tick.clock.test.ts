@@ -16,7 +16,7 @@ const counts: QueueCounts = { mode: "write", by_state: {}, unresolved: 1, runnab
 const unit = (id: number): ClaimedUnit => ({ unitId: id, playerId: 8470000 + id, token: 1, start: "2026-12-01", reasons: [] });
 
 /** Consume number i ends at consumeEnds[i]; every one but the last says there is more. Each claim hands out the same players. */
-async function run(consumeEnds: number[], options: { lastTick?: boolean; players?: number; hardStopAt?: number; computeMs?: number; commit?: CatchupStore["commit"] } = {}) {
+async function run(consumeEnds: number[], options: { release?: CatchupStore["release"]; finished?: () => void; lastTick?: boolean; players?: number; hardStopAt?: number; computeMs?: number; commit?: CatchupStore["commit"] } = {}) {
   let clock = 0, consumes = 0, prunes = 0;
   const claims: { at: number; limit: number; lease: number }[] = [], computed: number[] = [], released: number[] = [];
   const store: CatchupStore = {
@@ -34,11 +34,11 @@ async function run(consumeEnds: number[], options: { lastTick?: boolean; players
     },
     keepShared: async () => true, retainShared: async () => true,
     commit: options.commit ?? (async () => ({ outcome: "committed", written: 1, noop: 0, deleted: 0, state: "done" })),
-    release: async (unitId) => { released.push(unitId); return true; },
+    release: options.release ?? (async (unitId) => { released.push(unitId); return true; }),
     fail: async (_unit, _token, error) => { throw new Error(`counted as an error: ${error}`); },
     checkOutputs: async () => ({ otherWriter: 0, unverified: 0 }), sweep: async () => ({ phase: "done" }) as Awaited<ReturnType<CatchupStore["sweep"]>>,
     prune: async () => { prunes += 1; return 0; }, status: async () => counts,
-    finish: async ({ outcome, stopReason }) => ({ ...counts, recorded: { outcome, stopReason } }),
+    finish: async ({ outcome, stopReason }) => { options.finished?.(); return { ...counts, recorded: { outcome, stopReason } }; },
   };
   const result = await runCatchupTick({ lastTick: options.lastTick, runId: "run", mode: "write", season: 20262027, gitSha: "a", closureSha256: "b", hardStopAt: options.hardStopAt ?? 600_000, store, now: () => clock,
     compute: async ({ playerId }) => { computed.push(playerId); clock += options.computeMs ?? 0; return { metrics: [], support: [] }; } });
@@ -108,4 +108,24 @@ it.each([true, false])("stops at opening and closing without a second release, l
     expect(result).toMatchObject({ outcome: "continued", telemetry: { stopReason: "hard_stop" } });
     expect(released.length).toBe(opening ? 0 : 1);
   }
+});
+
+it("drains already-started workers but does not dequeue after a release error", async () => {
+  const order: string[] = [];
+  const { result, claims } = await run([0], { players: 8, finished: () => order.push("finish"),
+    commit: async () => { throw Error("ROLLING_CATCHUP_HARD_STOP"); },
+    release: async id => {
+      if (id === 1) throw Error("release failed");
+      await new Promise(resolve => setTimeout(resolve, 15));
+      order.push(String(id));
+      return true;
+    } });
+  expect(order).toEqual(["2", "3", "4", "finish"]);
+  expect(claims).toHaveLength(1);
+  expect(result).toMatchObject({outcome: "failure", error: "release failed"});
+});
+
+it("identifies lost release ownership separately", async () => {
+  const {result} = await run([0], {players: 1, release: async () => false, commit: async () => { throw Error("ROLLING_CATCHUP_HARD_STOP"); }});
+  expect(result.telemetry).toMatchObject({releaseOwnershipLost: 1});
 });

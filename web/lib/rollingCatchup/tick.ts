@@ -30,7 +30,7 @@ export async function runCatchupTick(options: TickOptions): Promise<TickResult> 
   const telemetry: TickTelemetry = {
     runId, mode: options.mode, gitSha: options.gitSha, closureSha256: options.closureSha256, inputHighWater: "none",
     changesConsumed: 0, unitsEnqueued: 0, unitsClaimed: 0, playersProcessed: 0, playersRemaining: 0, playersAbandoned: 0,
-    rowsWouldWrite: 0, rowsWouldDelete: 0, rowsWritten: 0, rowsNoop: 0, rowsDeleted: 0, unitErrors: 0, changedReads: 0, reorderedReads: 0, parkedReads: 0, staleCommits: 0, driftRejections: 0, sweepCompared: 0, sweepMismatched: 0, otherWriterPlayers: 0, killedTicks: 0,
+    rowsWouldWrite: 0, rowsWouldDelete: 0, rowsWritten: 0, rowsNoop: 0, rowsDeleted: 0, unitErrors: 0, releaseOwnershipLost: 0, changedReads: 0, reorderedReads: 0, parkedReads: 0, staleCommits: 0, driftRejections: 0, sweepCompared: 0, sweepMismatched: 0, otherWriterPlayers: 0, killedTicks: 0,
     deferredK1: 0, needsApproval: 0, absorbedWithoutApproval: 0, unitsFailedState: 0,
     resumePosition: "none", coverage: "unknown", coverageReasons: "not_read", caughtUp: false, runnableExhausted: false, stopReason: "none",
   };
@@ -71,16 +71,16 @@ export async function runCatchupTick(options: TickOptions): Promise<TickResult> 
       timeUp = hardStop ? "hard_stop" : timeUp ?? "budget";
       telemetry.playersAbandoned += 1;
       resume ??= `${unit.playerId}@${unit.start}`;
-      await store.release(unit.unitId, unit.token);
+      if (!await store.release(unit.unitId, unit.token)) telemetry.releaseOwnershipLost++;
     };
     try {
-      if (timeUp || now() >= deadlineAt) return await release();
+      if (timeUp || now() >= deadlineAt) return release();
       const { value, recording } = await recordInputs({ shared, signal: abort.signal }, () =>
         options.compute({ playerId: unit.playerId, season, startDate: unit.start, endDate: cutoff, deadlineAt }));
       const packed = packRecording(recording, `${Math.floor(season / 10000)}-09-01`);
       for (const part of packed.shared) if (!(await store.keepShared(part.sha256))) await store.retainShared(part);
       for (const chunk of chunkByDate(value, cutoff, options.maxPairs ?? 60)) {
-        if (now() >= deadlineAt) return await release();
+        if (now() >= deadlineAt) return release();
         const result = await store.commit({ unitId: unit.unitId, token: unit.token, through: chunk.through, metrics: chunk.metrics, support: chunk.support,
           notAfterMs: options.hardStopAt, inputs: packed.inputs });
         if (result.outcome === "stale_commit_rejected") { telemetry.staleCommits += 1; return; }
@@ -131,9 +131,19 @@ export async function runCatchupTick(options: TickOptions): Promise<TickResult> 
         telemetry.unitsClaimed += claimed.units.length;
         const shared: SharedReads = new Map();
         const queue = [...claimed.units];
-        await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
-          for (let unit = queue.shift(); unit; unit = queue.shift()) await processUnit(unit, claimed.cutoff!, shared);
-        }));
+        // A failed hand-back must not close the run underneath the other workers.
+        // Leave unstarted claims to finish_tick and keep the first failure.
+        let failed: { error: unknown } | undefined;
+        const worker = async () => {
+          while (!failed) {
+            const unit = queue.shift();
+            if (!unit) return;
+            try { await processUnit(unit, claimed.cutoff!, shared); }
+            catch (error) { failed ??= { error }; }
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));
+        if (failed) throw failed.error;
         if (held) break;
         // A slow clock would go on claiming the player it has just handed back.
         if (timeUp) { telemetry.stopReason = timeUp; break; }
