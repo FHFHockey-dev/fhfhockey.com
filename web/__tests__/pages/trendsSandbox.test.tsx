@@ -462,12 +462,36 @@ describe("sandbox expectation presentation", () => {
     expect(note.textContent).toContain("Shots / 60: Shot volume sustainability over recent rolling windows.");
   });
 
+  const overview = "Read whether a team, skater, or goalie is running hotter or colder than their usual level using rolling windows and baseline checks.";
+
+  it("omits the skater introduction without leaving an empty paragraph", async () => {
+    mockScoreResponse(legacyRow);
+    render(<TrendsSandboxPage />);
+    await screen.findByText(/This season through 2026-10-19/);
+    const title = screen.getByRole("heading", { name: "Sustainability Sandbox" });
+    expect(screen.queryByText(overview)).toBeNull();
+    expect(title.parentElement!.querySelector("p")).toBeNull();
+  });
+
+  it("keeps the skater five-on-five points label and sample without an expected pace", async () => {
+    mockScoreResponse(legacyRow);
+    render(<TrendsSandboxPage />);
+    const sample = await screen.findByText(/This season through 2026-10-19/);
+    fireEvent.click(screen.getByRole("button", { name: /^Pts\/60 5v5/i }));
+    const note = sample.parentElement!;
+    expect(within(note).getByText("Points / 60 (5v5)")).toBeTruthy();
+    expect(sample.textContent).toContain("0 of 5 games");
+    expect(note.textContent).not.toContain("Recent even-strength point production versus expected scoring pace.");
+    expect(note.textContent).toBe(`Points / 60 (5v5)${sample.textContent}`);
+  });
+
   it("keeps the team metric description and signed driver sentence", async () => {
     router.query = { entityType: "team", entityId: "6", date: "2026-10-19" };
     mockScoreResponse({ ...legacyRow, entityType: "team", entityId: 6, playerId: null, teamId: 6,
       entityName: "Test Team", components: { z_xgf_pct: 1.76 }, provenance: { supplied: "unified" } });
     render(<TrendsSandboxPage />);
     expect(await screen.findByText("Xgf Pct is running above baseline by 1.76 standard deviations.")).toBeTruthy();
+    expect(screen.getByText(overview)).toBeTruthy();
     expect(screen.getByText("+1.76")).toBeTruthy();
     const picker = screen.getByRole("group", { name: "Focus metric" });
     expect(picker.parentElement?.textContent).toContain("xGF%: Territorial control versus the club's season expectation.");

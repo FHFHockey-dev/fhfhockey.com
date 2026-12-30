@@ -2801,10 +2801,12 @@ export default function TrendsSandboxPage() {
             <div className={styles.overviewTitleRow}>
               <div>
                 <h1 className={styles.overviewTitle}>Sustainability Sandbox</h1>
-                <p className={styles.overviewDescription}>
-                  Read whether a team, skater, or goalie is running hotter or colder
-                  than their usual level using rolling windows and baseline checks.
-                </p>
+                {entityType !== "skater" && (
+                  <p className={styles.overviewDescription}>
+                    Read whether a team, skater, or goalie is running hotter or colder
+                    than their usual level using rolling windows and baseline checks.
+                  </p>
+                )}
               </div>
             </div>
           </div>
@@ -3269,7 +3271,9 @@ export default function TrendsSandboxPage() {
               <span className={styles.metricPickerNoteName}>
                 {selectedMetricConfig.label}
               </span>
-              {(entityType !== "skater" || selectedMetricConfig.key !== "ixg_per_60") &&
+              {(entityType !== "skater" ||
+                (selectedMetricConfig.key !== "ixg_per_60" &&
+                  selectedMetricConfig.key !== "points_per_60_5v5")) &&
                 `: ${selectedMetricConfig.description}`}
               {entityType === "skater" && selectedEntity && !skaterTrendLoading && !skaterTrendError && (
                 <strong style={{ display: "block" }}>
