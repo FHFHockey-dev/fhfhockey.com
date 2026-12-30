@@ -379,8 +379,7 @@ function GameGridInternal({
 
   const renderTeamDetails = (teamId: number) => {
     const summary = filteredColumns.find((row) => row.teamId === teamId);
-    return <>
-    <TeamDetails
+    return <TeamDetails
       teamId={teamId}
       schedule={currentSchedule.find((row) => row.teamId === teamId) ?? {}}
       startDate={format(new Date(dates[0]), "yyyy-MM-dd")}
@@ -394,7 +393,7 @@ function GameGridInternal({
       onRetryForecasts={teamForecasts.retry}
       scheduleCoverage={{ known: selectedCalendar.coveredDates.filter((date) =>
         date >= format(new Date(dates[0]), "yyyy-MM-dd") && date <= format(new Date(dates[1]), "yyyy-MM-dd")).length, expected: 7 }}
-    />
+    >
     {summary && summary.weekScore !== -100 && <p className={styles.sourceStatus}>
       Week Score {summary.weekScore.toFixed(1)} for this selection: games {summary.scoreDecomposition.games.toFixed(2)},
       {" "}off nights {summary.scoreDecomposition.offNights.toFixed(2)}, {summary.scoreDecomposition.matchupStatus === "unavailable" ? "matchup withheld (model odds unavailable)" : `matchup ${summary.scoreDecomposition.matchup.toFixed(2)}`},
@@ -404,7 +403,7 @@ function GameGridInternal({
       {summary.quietNightBonus.status === "available" ? " (capped at +0.40)" : " (neutral; complete, coherent slate evidence required)"}.
       {" "}{summary.scoreDecomposition.version}; a schedule heuristic for the selected dates.
     </p>}
-    </>;
+    </TeamDetails>;
   };
 
   // Detect if this week contains any preseason games
@@ -501,7 +500,7 @@ function GameGridInternal({
   // isMobile is false until the viewport has been read, so a phone must not start a read before that.
   const [viewportRead, setViewportRead] = useState(false);
   useEffect(() => setViewportRead(true), []);
-  const teamForecasts = useTeamForecasts(viewportRead && !isMobile && selectedScheduleReady);
+  const teamForecasts = useTeamForecasts(viewportRead && !isMobile && !goalieView && selectedScheduleReady);
   const goaliePresentation = useGoalieGameView(goalieGames, goalieContextKey,
     goalieView, selectedScheduleReady ? goalieReader : undefined);
 
@@ -1493,8 +1492,8 @@ function GameGridInternal({
                   fourWeekCalendar={fourWeekCalendar}
                   fourWeekAverages={fourWeekAverages}
                   expandedTeamIds={expandedTeamIds}
-                  onToggleTeam={toggleTeamDetails}
-                  renderTeamDetails={renderTeamDetails}
+                  onToggleTeam={goalieView ? undefined : toggleTeamDetails}
+                  renderTeamDetails={goalieView ? undefined : renderTeamDetails}
                 />
               </div>
             </div>
@@ -1526,8 +1525,8 @@ function GameGridInternal({
                       extended={mode === "10-Day-Forecast"}
                       start={dates[0]}
                       expandedTeamIds={expandedTeamIds}
-                      onToggleTeam={toggleTeamDetails}
-                      renderTeamDetails={renderTeamDetails}
+                      onToggleTeam={goalieView ? undefined : toggleTeamDetails}
+                      renderTeamDetails={goalieView ? undefined : renderTeamDetails}
                       mode={
                         mode === "10-Day-Forecast" ? "10-Day-Forecast" : "7-Day"
                       }
@@ -1581,9 +1580,9 @@ function GameGridInternal({
                               <TeamRow
                                 key={teamId}
                                 teamId={teamId}
-                                expanded={expandedTeamIds.has(teamId)}
-                                onToggle={() => toggleTeamDetails(teamId)}
-                                details={renderTeamDetails(teamId)}
+                                expanded={!goalieView && expandedTeamIds.has(teamId)}
+                                onToggle={goalieView ? undefined : () => toggleTeamDetails(teamId)}
+                                details={!goalieView && renderTeamDetails(teamId)}
                                 extended={mode === "10-Day-Forecast"}
                                 excludedDays={excludedDays}
                                 rowHighlightClass={highlightClass}

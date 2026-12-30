@@ -3,47 +3,130 @@
 .details {
   width: 100%;
   box-sizing: border-box;
-  padding: 18px;
-  border: 1px solid v.$border-secondary;
-  border-radius: 24px;
-  background: v.$background-dark;
-  color: v.$text-primary;
-  text-align: left;
-  font-family: v.$font-family-primary;
-  font-size: 14px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-
-  h2, h3, h4, p { margin: 0; }
-  h2 { font-size: 18px; }
-  h3 { margin-top: 16px; font-size: 15px; }
-  h4 { font-size: 15px; }
-  p + p { margin-top: 4px; }
-}
-
-.horizon { margin-top: 6px !important; }
-.metadata, .coverage, .limitations { color: v.$text-secondary; font-size: 12px; }
-.categories, .gameCategories {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-  gap: 8px;
-  margin: 10px 0 0;
-}
-.gameCategories { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); margin-bottom: 8px; }
-.category {
-  padding: 10px;
-  border: 1px solid v.$border-secondary;
+  border: 1px solid #14a2d2;
   border-radius: 8px;
-  dt { font-weight: 700; }
-  dd { margin: 4px 0 0; }
+  background: #1a1d21;
+  color: #e6e9eb;
+  text-align: left;
+  font: 14px/1.25 "Roboto Condensed", "Arial Narrow", Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+
+  h2, h3, p, ol, dl, dd { margin: 0; }
+  img { object-fit: contain; flex: none; }
 }
-.categoryName { display: block; font-size: 12px; font-weight: 400; }
-.previews { list-style: none; margin: 10px 0 0; padding: 0; }
+.heading, .heading h2, .actions, .preview h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #fff;
+}
+.heading {
+  flex-wrap: wrap;
+  padding: 6px 12px;
+  background: #12384a;
+  border-radius: 7px 7px 0 0;
+  border-bottom: 2px solid #14a2d2;
+
+  h2 { font-size: 19px; }
+}
+.actions {
+  margin-left: auto;
+  button {
+    cursor: pointer;
+    color: inherit;
+    background: transparent;
+    border: 1px solid transparent;
+    font: inherit;
+    padding: 3px 6px;
+    border-radius: 5px;
+    min-width: 30px;
+    min-height: 30px;
+
+    &:first-of-type { font-size: 18px; }
+    &:hover, &:focus-visible { outline: 2px solid #fff; }
+  }
+  .refresh { border-color: #1fc1f5; background: #125d78; padding: 3px 10px; }
+}
+.info { padding: 8px 12px; background: #17282f; }
+.info p + p { margin-top: 4px; }
+.warning { padding: 5px 12px 0; color: #ffdc83; }
+.details .previews {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 9px;
+  list-style: none;
+  padding: 9px 12px 0;
+}
 .preview {
-  padding: 12px 0;
-  border-top: 1px solid v.$border-secondary;
+  min-width: 0;
+  border-radius: 8px;
+  background: #141619;
+  border: 1px solid #3f464d;
+  display: flex;
+  flex-direction: column;
+
+  h3 {
+    border-radius: 7px 7px 0 0;
+    padding: 4px 8px;
+    font-size: 16px;
+    span:last-child { margin-left: auto; font-size: 14px; font-weight: 400; white-space: nowrap; }
+  }
 }
-.limitations { margin-top: 12px !important; }
+.forecast { flex: 1; display: flex; flex-direction: column; }
+.forecast .none { margin: auto; padding: 12px 0; color: #c2cbd2; }
+.note { padding: 0 7px 5px; color: #ffdf98; }
+.preview > .note { padding: 4px 7px 0; }
+.gameCategories {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  padding: 6px;
+  > div { border-radius: 5px; padding: 4px 5px; background: #24282d; }
+  dt { color: #e1e6ea; }
+  dd { font: 700 16px/1.25 "Martian Mono", Menlo, monospace; letter-spacing: -.5px; }
+  .smallCount { font: 14px/1.2 v.$font-family-primary; }
+  .count dd { font-size: 15px; }
+  .partial dd { color: #ffdc4d; }
+}
+.key, .limitations { color: #c2cbd2; padding: 7px 12px 0; }
+.key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  span::before { content: ""; display: inline-block; margin-right: 5px; background: currentColor; width: 8px; height: 8px; }
+}
+@each $level, $color, $base in (top, #00ff99, #104434), (above, #ffdc4d, #423a1f),
+    (below, #ffa04d, #49301f), (bottom, #ff7f9b, #482631) {
+  .gameCategories > [data-quarter="#{$level}"] { background: $base; color: $color; }
+  .key [data-band="#{$level}"] { color: $color; }
+}
+.limitations { padding-bottom: 9px; }
+.srOnly {
+  position: absolute;
+  height: 1px;
+  width: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@container (max-width: 1170px) {
+  .details .previews { gap: 6px; padding-inline: 8px; }
+  .gameCategories { gap: 3px; padding: 4px; > div { padding-inline: 3px; } }
+  .preview h3 { gap: 5px; padding-inline: 5px; font-size: 15px; }
+}
+@container (max-width: 1050px) {
+  .details .previews { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (max-width: 800px) {
+  .details .previews { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .actions { margin-left: 0; }
+}
+@container (max-width: 540px) {
+  .details .previews { grid-template-columns: minmax(0, 1fr); }
+}
 
 .teamIdentity {
   display: flex;
@@ -88,7 +171,24 @@
   height: 32px;
 }
 .teamHqLink { font-size: 10px; line-height: 1; }
-.closeButton { border-color: v.$border-secondary; padding: 4px 10px; font-size: 12px; }
+.detailControls:has(.closeButton) {
+  gap: 6px;
+  .teamHqLink, .closeButton { font-size: 14px; min-height: 30px; padding: 3px 8px; }
+}
+.closeButton { border-color: v.$border-secondary; }
+
+@media (min-width: 1200px) {
+  .detailRow > td.detailCell > div > .detailControls {
+    position: absolute;
+    top: 8px;
+    right: 12px;
+    z-index: 1;
+    font-family: v.$font-family-primary;
+    .teamHqLink, .closeButton { color: #fff; }
+    .closeButton { border-color: #7192a2; }
+    & + .details .heading { padding-right: 218px; }
+  }
+}
 .detailControls { display: flex; justify-content: flex-end; margin-bottom: 6px; }
 .detailRow > td.detailCell {
   padding: 10px;
@@ -100,8 +200,6 @@
 .detailRow > td.detailCell > div { position: sticky; left: 0; box-sizing: border-box; width: min(100%, calc(90vw - 24px)); }
 
 @media (max-width: v.$breakpoint-mobile-max) {
-  .details { padding: 12px; border-radius: 12px; }
   .detailRow > td.detailCell { padding: 6px; }
   .detailRow > td.detailCell > div { width: min(100%, calc(100vw - 48px)); }
-  .categories, .gameCategories { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

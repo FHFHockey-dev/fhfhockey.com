@@ -19,3 +19,24 @@ export const TEAM_TOTALS = {
   [{ name: 'Alexandre Gauthier-Desjardins', when: 'at_forecast' }, { name: 'Ukko-Pekka Example', when: 'at_forecast' }]), later]),
   unavailable: reply([], { status: 'unavailable' }),
 };
+
+// A synthetic four-game selection and the other complete team totals in the same response.
+const games = [
+  [102, '2026-10-07T23:00:00Z', 'DAL', [3.6, 5.9, 33.1, 1.1, 18.4, 14.4, 9]],
+  [104, '2026-10-10T01:00:00Z', 'UTA', [2.4, 4.1, 27.1, 0.7, 24.9, 16.8, 8.1]],
+  [105, '2026-10-11T02:00:00Z', 'VGK', [2.9, 4.6, 28, 1.5, 20.2, 13.8, 8.4]],
+  [106, '2026-10-12T00:00:00Z', 'SEA', null],
+];
+export const COMPACT_TOTALS = reply([
+  ...games.map(([id, start, opponent, values], index) => {
+    const date = '2026-10-' + String(id - 95).padStart(2, '0');
+    const categories = values ? Object.fromEntries(KEYS.map((key, n) =>
+      [key, index === 2 ? total(values[n], 'partial', 17, 18) : total(values[n])])) : none;
+    return { ...row(id, start, categories, values ? { ...edition, date } : null), team: 'COL', date, opponent };
+  }),
+  ...Array.from({ length: 14 }, (_, n) => {
+    const values = [2.1 + n * .11, 3 + n * .2, 24 + n * .65, .8 + n * .08, 18 + n * .45, 12 + n * .51, 6 + n * .4];
+    return { ...row(700 + n, tonight.startsAt, Object.fromEntries(KEYS.map((key, i) =>
+      [key, total(Number(values[i].toFixed(1)))])), edition), teamId: n + 6, team: 'F' + (n + 6) };
+  }),
+]);

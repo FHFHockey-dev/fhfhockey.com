@@ -1,7 +1,7 @@
 import { expect, test, Page, Locator } from '@playwright/test';
 import axe from 'axe-core';
 import { writeFile } from 'node:fs/promises';
-import { TEAM_TOTALS } from './fixtures/game-grid-previews/team-totals.mjs';
+import { TEAM_TOTALS, COMPACT_TOTALS } from './fixtures/game-grid-previews/team-totals.mjs';
 import type { AxeResults } from 'axe-core';
 
 async function fixture(page: Page, details = false) {
@@ -458,11 +458,12 @@ test('24-team keyboard disclosures survive sorting, refresh, mode and orientatio
   await expect(panel(page)).toBeVisible();
   await expect(panel(page, 24)).toBeVisible();
   await page.getByRole('button', { name: 'Refresh schedule fixture' }).click();
-  await expect(panel(page).getByText(/In progress/)).toBeVisible();
+  await expect(panel(page).getByText(/In progress/)).toHaveCount(0);
+  await expect(panel(page).getByRole('listitem')).toHaveCount(1);
   await expect(trigger(page)).toHaveAttribute('aria-expanded', 'true');
   await expect(panel(page).getByRole('group', { name: 'Game 103 team forecast' })).toHaveCount(0);
   await page.getByRole('button', { name: '10-Day', exact: true }).click();
-  await expect(panel(page).getByRole('heading', { name: 'Selected 10-day game previews' })).toBeVisible();
+  await expect(panel(page).getByText('Next week')).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('desktop-24-team-expanded.png'), fullPage: false });
   await page.getByRole('button', { name: 'Open grid controls' }).click();
   await page.getByRole('button', { name: 'Toggle orientation' }).click();
@@ -557,6 +558,84 @@ for (const width of [320, 390, 430, 479]) test(`mobile grid fits all summary col
   await expect(teamLinks).toHaveCount(24);
 });
 
+for (const [width, height, limit] of [[1440, 900, 300], [1280, 800, 340]]) {
+  test(`compact forecast cards fit four games at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height });
+    await page.clock.install({ time: new Date('2026-10-07T16:00:00Z') });
+    const reads: string[] = [];
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.name));
+    await page.route('**/*', route => {
+      const url = new URL(route.request().url());
+      if (url.hostname !== '127.0.0.1') return route.abort();
+      if (/^\/teamLogos\/(COL|DAL|VGK|SEA|UTA)\.png$/.test(url.pathname)) {
+        return route.fulfill({ path: 'public' + url.pathname, contentType: 'image/png' });
+      }
+      if (url.pathname.startsWith('/api/')) {
+        reads.push(url.pathname + url.search);
+        if (url.pathname === '/api/v1/forge/team-categories') return route.fulfill({ json: COMPACT_TOTALS });
+      }
+      return route.continue();
+    });
+    await page.goto('/?compact=1');
+    await page.getByRole('button', { name: /Show Colorado Avalanche (?:upcoming category forecasts|team preview)/ }).press('Enter');
+    const open = panel(page);
+    const cards = open.getByRole('listitem');
+    await expect(open.getByText('4 games left through Sun, Oct 11')).toBeVisible();
+    await expect(cards).toHaveCount(4);
+    for (const [i, text] of ['Wed 7 vs Dallas', 'Fri 9 at Utah', 'Sat 10 at Vegas', 'Sun 11 vs Seattle'].entries()) {
+      await expect(cards.nth(i)).toContainText(text);
+    }
+    await expect(open.getByText('Compared with all teams', { exact: false })).toBeVisible();
+    await expect(open.getByText('17/18', { exact: true })).toBeVisible();
+    await expect(open.locator('[data-quarter]')).toHaveCount(14);
+    await expect(open.getByText(/No forecast yet for this game/)).toBeVisible();
+    await expect(open.getByText(/Later news is not included/)).toBeVisible();
+    await open.locator('img').evaluateAll(images => Promise.all(images.map(image => (image as HTMLImageElement).decode())));
+    const layout = await open.evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      const visible = Array.from(element.querySelectorAll<HTMLElement>('*')).filter(n =>
+        n.clientWidth > 1 && n.clientHeight > 1 && Array.from(n.childNodes).some(c => c.nodeType === 3 && c.textContent?.trim()));
+      const contrast = Array.from(element.querySelectorAll('li h3')).map(header => {
+        const channels = getComputedStyle(header).backgroundColor.match(/\d+/g)!.slice(0, 3).map(value => {
+          const v = Number(value) / 255;
+          return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+        });
+        return 1.05 / (.05 + .2126 * channels[0] + .7152 * channels[1] + .0722 * channels[2]);
+      });
+      return { height: rect.height, panelWidth: rect.width, rows: new Set(Array.from(element.querySelectorAll('li')).map(x => x.offsetTop)).size,
+        size: Math.min(...visible.map(n => parseFloat(getComputedStyle(n).fontSize))),
+        clipped: visible.filter(n => n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1).map(n => n.tagName),
+        scroll: element.scrollWidth - element.clientWidth, contrast };
+    });
+    console.log(JSON.stringify({ width, ...layout, reads, errors }));
+    await open.evaluate(element => element.scrollIntoView({ block: 'center' }));
+    await open.screenshot({ path: testInfo.outputPath('cards-' + width + '.png') });
+    await page.screenshot({ path: testInfo.outputPath('grid-' + width + '.png') });
+    expect(layout.height).toBeLessThanOrEqual(limit);
+    expect(layout.rows).toBe(1);
+    const header = open.getByRole('button', { name: 'Refresh team forecasts' });
+    const close = open.getByRole('button', { name: /Close preview|Close Colorado Avalanche/ });
+    await expect(close).toBeVisible();
+    const controls = await Promise.all([header, close].map(item => item.boundingBox()));
+    expect(controls[0]!.x + controls[0]!.width).toBeLessThanOrEqual(controls[1]!.x);
+    const hq = await open.getByRole('link', { name: 'Team HQ' }).boundingBox();
+    expect(controls[0]!.x + controls[0]!.width + 4).toBeLessThanOrEqual(hq!.x);
+    expect(layout.contrast).toHaveLength(4);
+    expect(Math.min(...layout.contrast)).toBeGreaterThanOrEqual(4.5);
+    expect(layout.clipped).toEqual([]);
+    expect(layout.scroll).toBe(0);
+    expect(layout.size).toBeGreaterThanOrEqual(14);
+    expect(reads).toEqual(['/api/v1/forge/team-categories']);
+    expect(errors).toEqual([]);
+    await open.getByRole('button', { name: 'About team forecasts' }).press('Enter');
+    await expect(open.getByText('Numbers read at Oct 7, 12:00 PM EDT.')).toBeVisible();
+    await open.getByRole('button', { name: 'About team forecasts' }).press('Enter');
+    await expect(open.getByText(/Numbers read at/)).toHaveCount(0);
+    expect(reads).toHaveLength(1);
+  });
+}
+
 test('team totals keep zero, partial, unavailable, missing and failed states apart', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1180, height: 900 });
   await fixture(page, true);
@@ -565,19 +644,20 @@ test('team totals keep zero, partial, unavailable, missing and failed states apa
   const cell = (name: string) => tonight.locator('dl > div').filter({ has: page.getByText(name, { exact: true }) });
   await expect(cell('Goals')).toContainText('2.9');
   await expect(cell('Assists')).toContainText('0.0');
-  await expect(cell('Penalty minutes (season average)')).toContainText('9.0');
-  await expect(tonight.getByText('Forecast issued Oct 7, 10:00 AM EDT (2 hours ago). Latest update.')).toBeVisible();
+  await expect(cell('PIM†')).toContainText('9.0');
+  await expect(section.getByText(/Forecast issued Oct 7, 10:00 AM EDT \(2 hours ago\)/)).toBeVisible();
   await expect(page.getByRole('group', { name: 'Game 106 team forecast' })).toHaveText('No forecast yet for this game.');
-  await expect(section.getByText('Forecast for 1 of 2 upcoming games. No weekly total is shown.')).toBeVisible();
-  await expect(tonight.getByText("Later news is not included.")).toBeVisible();
+  await expect(section.getByText('2 games left through Sun, Oct 11')).toBeVisible();
+  await expect(page.locator('dl')).toHaveCount(1);
+  await expect(page.getByText(/Later news is not included\./)).toBeVisible();
   await expect(tonight).not.toContainText(/news read|ruled out|marked out|late scratch/i);
   await page.screenshot({ path: testInfo.outputPath('totals-ready.png'), fullPage: true });
   await page.getByLabel('Preview fixture').selectOption('partial');
   await expect(cell('Goals')).toContainText('Partial: 17 of 19 skaters.');
   await expect(cell('Assists')).toContainText('Unavailable');
-  await expect(cell('Shots on goal')).toContainText('No forecast yet');
+  await expect(cell('Shots')).toContainText('No forecast yet');
   await expect(tonight.getByText("Ruled out by the forecast, not counted: Alexandre Gauthier-Desjardins, Ukko-Pekka Example.")).toBeVisible();
-  await expect(tonight.getByText("Later news is not included.")).toBeVisible();
+  await expect(page.getByText(/Later news is not included\./)).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('totals-partial.png'), fullPage: true });
   await page.getByLabel('Preview fixture').selectOption('unavailable');
   await expect(section.getByRole('status')).toHaveText('Team forecasts are unavailable right now. The schedule here is not affected.');
@@ -587,7 +667,7 @@ test('team totals keep zero, partial, unavailable, missing and failed states apa
   await expect(section.getByRole('status')).toHaveText('Loading team forecasts…');
   await expect(page.getByText(/No forecast yet/)).toHaveCount(0);
   await page.getByLabel('Preview fixture').selectOption('bye');
-  await expect(section.getByText(/0 confirmed upcoming regular-season games/)).toBeVisible();
+  await expect(section.getByText(/0 games left through/)).toBeVisible();
 });
 
 test('same-week refresh preserves open panels through partial and covered empty schedules', async ({ page }) => {
@@ -602,7 +682,7 @@ test('same-week refresh preserves open panels through partial and covered empty 
   await expect(trigger(page)).toHaveAttribute('aria-expanded', 'true');
   await page.getByRole('button', { name: 'Empty schedule fixture' }).click();
   await expect(panel(page)).toBeVisible();
-  await expect(panel(page).getByText(/0 confirmed upcoming regular-season games/)).toBeVisible();
+  await expect(panel(page).getByText(/0 games left through/)).toBeVisible();
 });
 
 // The page's own reader against the fixture address, with the states a visitor can meet.
@@ -668,7 +748,7 @@ test('a failed read says so, never as no forecast, and keyboard retry keeps focu
   const unavailable = panel(page).getByText('Team forecasts are unavailable right now. The schedule here is not affected.');
   await expect(unavailable).toBeVisible();
   await expect(panel(page).getByText(/No forecast yet/)).toHaveCount(0);
-  await expect(panel(page).getByRole('heading', { name: 'Selected game previews' })).toBeVisible();
+  await expect(panel(page).getByRole('listitem')).toHaveCount(2);
   const button = panel(page).getByRole('button', { name: 'Refresh team forecasts' });
   await button.focus();
   mode = 'hold';
@@ -689,11 +769,15 @@ test('a failed read says so, never as no forecast, and keyboard retry keeps focu
   await expect(button).toBeFocused();
   mode = 'partial';
   await button.press('Enter');
-  await expect(panel(page).getByText(/Partial: 17 of 19 skaters/)).toBeVisible();
+  await expect(panel(page).getByText('Partial', { exact: true })).toBeVisible();
+  await expect(panel(page).getByText('17/19', { exact: true })).toBeVisible();
+  await expect(panel(page).locator('[data-category=G]')).toHaveAttribute('title', /Partial: 17 of 19 skaters/);
   await panel(page).scrollIntoViewIfNeeded();
   await panel(page).screenshot({ path: testInfo.outputPath('panel-partial.png') });
   expect(page.url()).toBe(initialUrl);
   await button.press('Shift+Tab');
+  await expect(panel(page).getByRole('button', { name: 'About team forecasts' })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
   await expect(panel(page).getByRole('button', { name: /Close preview|Close Fixture Team 01 game previews/ })).toBeFocused();
   await page.locator(':focus').press('Enter');
   await expect(trigger(page)).toBeFocused();
@@ -761,8 +845,10 @@ test('32-team stale schedule receipts are disclosed in previews and never become
   const id = await bos.getAttribute('aria-controls');
   await bos.click();
   const details = page.locator(`#${id}`);
+  await expect(details.getByText(/This schedule was last loaded/)).toBeVisible();
+  await details.getByRole('button', { name: 'About team forecasts' }).click();
   await expect(details.getByText(/Schedule retrieved: 2026-09-30T12:00:00Z\. Provider source freshness unavailable\./).first()).toBeVisible();
-  await expect(details.getByRole('group', { name: 'Team forecasts' }).getByText(/Forecast for 0 of /)).toBeVisible();
+  await expect(details.locator('[data-category]')).toHaveCount(0);
 });
 
 

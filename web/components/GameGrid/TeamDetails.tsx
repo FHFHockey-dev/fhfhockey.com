@@ -1,10 +1,13 @@
+import Image from "next/image";
+import { useState, type ReactNode } from "react";
+import { teamsInfo } from "lib/teamsInfo";
+import { forecastShades, QUARTERS } from "./utils/forecastShades";
 import { addDays, endOfWeek, format, isValid, parseISO } from "date-fns";
 import { DAYS, EXTENDED_DAYS, EXTENDED_DAY_ABBREVIATION, GameData, WeekData } from "lib/NHL/types";
 import { planningDay } from "lib/rosterScheduleOptimizer/planningDates";
 import { useTeam } from "./contexts/GameGridContext";
 import { isRegularScheduleGame } from "./utils/helper";
-import type { TeamGameTotals } from "lib/gameGridForecasts/teamCategoryTotals";
-import TeamGameForecast, { readSentence } from "./TeamGameForecast";
+import TeamGameForecast, { issueTime, readSentence } from "./TeamGameForecast";
 import type { TeamForecasts } from "./utils/useTeamForecasts";
 import styles from "./TeamDetails.module.scss";
 
@@ -24,6 +27,7 @@ export type TeamDetailsProps = {
   asOf?: string;
   /** The page's one shared read of upcoming team totals; opening a team never reads or generates forecasts. */
   forecasts?: TeamForecasts;
+  children?: ReactNode;
 };
 
 type PreviewGame = GameData & {
@@ -49,7 +53,7 @@ function gameStateLabel(game: PreviewGame) {
 /** Uses the selected schedule snapshot; opening a team never starts a data read. */
 export default function TeamDetails({
   teamId, schedule, startDate, excludedDays = [], extended = false,
-  leagueSlateCounts = [], coveredDates, scheduleCoverage, scheduleObservedAt,
+  children, coveredDates, scheduleCoverage, scheduleObservedAt,
   scheduleRetrievedAtByDate, onRetryForecasts,
   asOf = new Date().toISOString(), forecasts,
 }: TeamDetailsProps) {
@@ -77,127 +81,132 @@ export default function TeamDetails({
   const previews = [...byId.values()].sort((a, b) =>
     a.date.localeCompare(b.date) || (a.game.startTimeUTC ?? "").localeCompare(b.game.startTimeUTC ?? "") || a.game.id - b.game.id);
   const selectedEnd = isValid(selectedStart) ? format(addDays(selectedStart, days.length - 1), "yyyy-MM-dd") : startDate;
-  const remaining = previews.filter(({ game, date, day, inferred }) => {
-    const state = gameStateLabel(game);
-    if (inferred || !today || date < startDate || date > weekEnd || date < today || excludedDays.includes(day) ||
-        !isRegularScheduleGame(game) || !["Scheduled", "Pregame"].includes(state)) return false;
-    const start = game.startTimeUTC ? parseISO(game.startTimeUTC) : null;
-    return start && isValid(start) ? start.getTime() > checkedAt.getTime() : state === "Scheduled" && date > today;
+  const upcoming = previews.filter(({ game, date }) => {
+    if (!today || date < startDate || date > selectedEnd || date < today || !isRegularScheduleGame(game)) return false;
+    if (!["Scheduled", "Pregame", "Game state unavailable"].includes(gameStateLabel(game))) return false;
+    const start = Date.parse(game.startTimeUTC ?? "");
+    return !Number.isFinite(start) || start > checkedAt.getTime();
   });
-  const uncertainRemaining = previews.some(({ game, date, day, inferred, index }) => {
+  const cards = upcoming.map(({ game, date, day, inferred }) => {
+    const start = Date.parse(game.startTimeUTC ?? "");
     const state = gameStateLabel(game);
-    if (inferred) return !historical && index < 7 && !excludedDays.includes(day) && isRegularScheduleGame(game) &&
-      ["Scheduled", "Pregame", "Game state unavailable"].includes(state);
-    if (!today || date < startDate || date > weekEnd || date < today || excludedDays.includes(day) ||
-        !isRegularScheduleGame(game)) return false;
-    return state === "Game state unavailable" || ((state === "Pregame" || state === "Scheduled" && date === today) &&
-      (!game.startTimeUTC || !isValid(parseISO(game.startTimeUTC))));
+    const uncertain = inferred || state === "Game state unavailable" || !Number.isFinite(start);
+    const home = game.homeTeam.id === teamId;
+    const opponentId = home ? game.awayTeam.id : game.homeTeam.id;
+    // A reschedule can keep the game ID. Both readers must agree on the date and future start.
+    const totals = uncertain || forecasts?.status !== "ready" ? undefined : forecasts.games.find(item =>
+      item.gameId === game.id && item.date === date && Date.parse(item.startsAt) === start &&
+      (item.teamId === teamId || item.team === team?.abbreviation)) ?? null;
+    const confirmed = !uncertain || (!inferred && state === "Scheduled" && today && date > today);
+    return { game, date, day, start, home, opponentId, uncertain, totals, confirmed };
   });
-  const gameIds = remaining.map(({ game }) => game.id);
-  // Source and pipeline texts are for development. A visitor hears of the schedule only when its copy is over a day old.
-  const dev = process.env.NODE_ENV !== "production";
-  const oldestLoad = Math.min(...previews.map(({ date }) => Date.parse(scheduleRetrievedAtByDate?.[date] ?? ""))
-    .filter(at => Number.isFinite(at)));
-  const oldSchedule = checkValid && checkedAt.getTime() - oldestLoad > 86_400_000 ? new Intl.DateTimeFormat("en-US",
-    { timeZone: "America/New_York", month: "short", day: "numeric" }).format(oldestLoad) : null;
-  // A rescheduled game can keep the same ID. Require the same game date and future puck drop in both reads.
-  const gameForecasts = new Map<number, TeamGameTotals | null>();
-  if (forecasts?.status === "ready") {
-    for (const { game, date, inferred } of previews) {
-      const start = Date.parse(game.startTimeUTC ?? "");
-      if (inferred || !(start > checkedAt.getTime()) || !["Scheduled", "Pregame"].includes(gameStateLabel(game))) continue;
-      gameForecasts.set(game.id, forecasts.games.find(item => item.gameId === game.id && item.date === date &&
-        Date.parse(item.startsAt) === start && (item.teamId === teamId || item.team === team?.abbreviation)) ?? null);
-    }
-  }
-  const forecast = gameIds.filter(id => Object.values(gameForecasts.get(id)?.categories ?? {}).some(item => item.value !== null)).length;
+  const selected = cards.filter(card => card.date <= weekEnd && !excludedDays.includes(card.day));
+  const remaining = selected.filter(card => card.confirmed).length;
+  const issued = new Set(cards.flatMap(({ totals }) => totals?.edition ? [totals.edition.issuedAt] : []));
+  const singleIssue = issued.size === 1 ? [...issued][0] : null;
+  const shades = forecastShades(forecasts?.status === "ready" ? forecasts.games : [], checkedAt.getTime());
+  const showKey = cards.some(({ totals }) => totals && shades.has(totals));
   const readAt = forecasts?.status === "ready" ? forecasts.readAt : null;
-  const readLongAgo = readAt !== null && checkValid && checkedAt.getTime() - Date.parse(readAt) >= 3_600_000;
+  const readLongAgo = readAt && checkedAt.getTime() - Date.parse(readAt) >= 3_600_000;
+  const loads = Object.values(scheduleRetrievedAtByDate ?? {}).filter(at => Number.isFinite(Date.parse(at))).sort();
+  const oldSchedule = loads.length && checkedAt.getTime() - Date.parse(loads[0]) > 86_400_000
+    ? new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric" }).format(Date.parse(loads[0])) : null;
   const headingId = `game-grid-team-heading-${teamId}`;
+  const [infoOpen, setInfoOpen] = useState(false);
+  const endLabel = isValid(selectedStart) ? format(parseISO(weekEnd), "EEE, MMM d") : weekEnd;
+  const missing = !coverageComplete || (coveredDates && cards.some(card => !coveredDates.includes(card.date)));
+  const incomplete = missing || !today || remaining < selected.length;
+  const countLabel = incomplete && !remaining ? "Games left unknown"
+    : `${incomplete ? "At least " : ""}${remaining} ${remaining === 1 ? "game" : "games"} left`;
 
   return (
     <section className={styles.details} aria-labelledby={headingId}>
-      <h2 id={headingId}>{team?.name ?? `Team ${teamId}`} game previews</h2>
-      <p className={styles.horizon}>
-        Remaining calendar week: {startDate} through {weekEnd} (Sunday), Eastern time.
-        {historical && " Historical selection — no live remaining forecasts."}
-      </p>
-      <p className={styles.metadata}>
-        {scheduleCoverage ? `Schedule coverage: ${scheduleCoverage.known} of ${scheduleCoverage.expected} calendar dates. ` : "Schedule coverage unavailable. "}
-        {dev && (sourceDate && isValid(sourceDate) ? `Schedule source observed: ${scheduleObservedAt}.` : "Schedule source freshness unavailable.")}
-      </p>
-      {oldSchedule && <p className={styles.metadata}>This schedule was last loaded on {oldSchedule}, so a late change may be missing.</p>}
-      <div role="group" aria-labelledby={`${headingId}-forecasts`}>
-        <h3 id={`${headingId}-forecasts`}>Team forecasts</h3>
-        <p className={styles.metadata}>
-          {gameIds.length} confirmed upcoming regular-season {gameIds.length === 1 ? "game" : "games"} in the included dates.
-          {uncertainRemaining && " Remaining eligibility is unavailable for games without a current state, actual date or start time."}
-          {!coverageComplete && " Incomplete schedule coverage may omit games."}
-        </p>
-        {readAt && <p className={styles.metadata}>
-          {readSentence(readAt)}{readLongAgo && " Refresh for an updated forecast."}
-        </p>}
-        {forecasts?.status === "ready" ? <>
-          <p className={styles.metadata}>Sum of skaters from FORGE&apos;s forecast, if this expected lineup plays. Not checked against team results.</p>
-          {gameIds.length > 0 && <p className={styles.metadata}>Forecast for {forecast} of {gameIds.length} upcoming {gameIds.length === 1 ? "game" : "games"}. No weekly total is shown.</p>}
-        </> : <p className={styles.metadata} role="status">
+      <div role="group" aria-label="Team forecasts">
+        <div className={styles.heading}>
+          <h2 id={headingId}>
+            {team?.logo && <Image src={team.logo} unoptimized alt="" width={32} height={32} />}
+            {team?.name ?? `Team ${teamId}`}<span className={styles.srOnly}> game previews</span>
+          </h2>
+          <span>{countLabel} through {endLabel}</span>
+          <div className={styles.actions}>
+            {singleIssue && <span>{issueTime(singleIssue, checkedAt)}</span>}
+            <button type="button" aria-label="About team forecasts" title="About team forecasts"
+              aria-expanded={infoOpen} aria-controls={headingId + "-info"} onClick={() => setInfoOpen(value => !value)}>ⓘ</button>
+            {onRetryForecasts && <button type="button" className={styles.refresh} aria-label="Refresh team forecasts"
+              aria-disabled={forecasts?.status === "loading" || undefined} aria-busy={forecasts?.status === "loading" || undefined}
+              onClick={() => { if (forecasts?.status !== "loading") onRetryForecasts(); }}>Refresh</button>}
+          </div>
+        </div>
+        <div id={headingId + "-info"} className={styles.info} hidden={!infoOpen}>
+          {infoOpen && <>
+            {readAt && <p>{readSentence(readAt)}</p>}
+            <p>All times Eastern. Games left counts selected regular-season games through Sunday. Each card sums skater forecasts for one full game, including overtime. No weekly total is shown.</p>
+            <p>Shots are shots on goal. PPP means power-play points and PIM means penalty minutes. Partial counts show how many skaters contributed. A dash means no forecast. N/A means conflicting forecasts or ice time that does not fit a game.</p>
+            {showKey && <p>Each category compares complete totals from at least 12 upcoming team games. Higher numbers are greener, including penalty minutes. Tied values share a band. Gray means no comparison.</p>}
+            {process.env.NODE_ENV !== "production" && <>
+              {loads[0] && <p>Schedule retrieved: {loads[0]}. Provider source freshness unavailable.</p>}
+              <p>{sourceDate && isValid(sourceDate) ? `Schedule source observed: ${scheduleObservedAt}.` : "Schedule source freshness unavailable."}</p>
+            </>}
+            {children}
+          </>}
+        </div>
+        {historical && <p className={styles.warning}>Historical selection — no live remaining forecasts.</p>}
+        {oldSchedule && <p className={styles.warning}>This schedule was last loaded on {oldSchedule}, so a late change may be missing.</p>}
+        {missing && <p className={styles.warning}>{!cards.length ? "Schedule unavailable for this selection. Retry the schedule read." : "Some schedule dates are missing."}</p>}
+        {cards.some(card => card.uncertain) && <p className={styles.warning}>Start time unclear for one or more games. Forecasts withheld for those games.</p>}
+        {readLongAgo && <p className={styles.warning}>Refresh for an updated forecast.</p>}
+        {forecasts?.status !== "ready" && <p className={styles.warning} role="status">
           {forecasts?.status === "loading" ? "Loading team forecasts…" : "Team forecasts are unavailable right now. The schedule here is not affected."}
         </p>}
-        {onRetryForecasts && <button type="button" className={styles.closeButton}
-          aria-disabled={forecasts?.status === "loading" || undefined} aria-busy={forecasts?.status === "loading" || undefined}
-          onClick={() => { if (forecasts?.status !== "loading") onRetryForecasts(); }}>Refresh team forecasts</button>}
       </div>
-      <h3>{extended ? "Selected 10-day game previews" : "Selected game previews"}</h3>
-      {previews.length === 0 ? (
-        <p>{coverageComplete ? "No upcoming games in this selection." : "Schedule unavailable for this selection. Retry the schedule read."}</p>
-      ) : (
+      {cards.length > 0 ? (
         <ol className={styles.previews}>
-          {previews.map(({ game, date, inferred, day, index }) => {
-            const home = game.homeTeam.id === teamId;
-            const opponent = home ? game.awayTeam : game.homeTeam;
-            const start = game.startTimeUTC ? parseISO(game.startTimeUTC) : null;
-            const time = start && isValid(start) ? new Intl.DateTimeFormat("en-US", {
-              timeZone: "America/New_York", hour: "numeric", minute: "2-digit", timeZoneName: "short",
-            }).format(start) : "Start time unavailable";
-            const slateCount = leagueSlateCounts[index];
-            const covered = coveredDates ? coveredDates.includes(date) : coverageComplete && date <= weekEnd;
-            const eligible = gameIds.includes(game.id);
-            const totals = gameForecasts.get(game.id);
-            const venue = typeof game.venue === "string" ? game.venue : game.venue?.default;
-            return (
-              <li key={game.id} className={styles.preview}>
-                <TeamGameHeading opponentId={opponent.id} home={home} />
-                <p>{format(parseISO(date), "EEE, MMM d, yyyy")} · {time} · {gameStateLabel(game)}</p>
-                <p className={styles.metadata}>
-                  {home ? "Home" : "Away"}{venue ? ` · ${venue}` : dev ? " · Venue unavailable" : ""}
-                  {covered && typeof slateCount === "number" && Number.isFinite(slateCount) ? ` · Regular-season slate: ${slateCount} games`
-                    : dev ? " · Regular-season slate: unavailable" : ""}.
-                </p>
-                <p className={styles.metadata}>
-                  {date > weekEnd ? "Next calendar week — outside the remaining week. " : ""}
-                  {excludedDays.includes(day) ? "Excluded date — outside the remaining week. " : ""}
-                  {!eligible && date <= weekEnd && !excludedDays.includes(day) ? "Not a confirmed upcoming game. " : ""}
-                  {inferred ? "Date inferred from selected column. " : ""}
-                  {!covered ? "Schedule coverage unavailable for this date. " : ""}
-                </p>
-                {dev && scheduleRetrievedAtByDate?.[date] && <p className={styles.metadata}>
-                  Schedule retrieved: {scheduleRetrievedAtByDate[date]}. Provider source freshness unavailable.
-                </p>}
-                {totals !== undefined && forecasts &&
-                  <TeamGameForecast gameId={game.id} totals={totals} readAt={forecasts.readAt} checkedAt={checkedAt} />}
-              </li>
-            );
-          })}
+          {cards.map(({ game, date, day, start, home, opponentId, totals }) => (
+            <li key={game.id} className={styles.preview}>
+              <TeamGameHeading opponentId={opponentId} home={home} date={date} start={start} />
+              {date > weekEnd ? <p className={styles.note}>Next week</p>
+                : excludedDays.includes(day) && <p className={styles.note}>Excluded date</p>}
+              {totals !== undefined && <TeamGameForecast gameId={game.id} totals={totals} ownClock={!singleIssue}
+                shades={totals ? shades.get(totals) : undefined} checkedAt={checkedAt} />}
+            </li>
+          ))}
         </ol>
-      )}
-      <p className={styles.limitations}>
-        Forecasts cover full games (regulation and overtime) that have not started. Week Score and BPA are not category forecasts.
-      </p>
+      ) : !missing && <p className={styles.warning}>No upcoming games in this selection.</p>}
+      {showKey && <div className={styles.key}>
+        Compared with all teams’ upcoming games
+        {Object.entries(QUARTERS).map(([key, label]) => <span key={key} data-band={key}>{label}</span>)}
+      </div>}
+      <p className={styles.limitations}>If FORGE’s expected lineup plays. Later news is not included. Not checked against team results. * early estimate † season average</p>
     </section>
   );
 }
 
-function TeamGameHeading({ opponentId, home }: { opponentId: number; home: boolean }) {
+// Darken the team color only as far as needed for white text at 4.5:1.
+function headerColor(abbreviation?: string) {
+  const info = abbreviation && teamsInfo[abbreviation];
+  if (!info) return "#254657";
+  // Prefer a distinctive club color to white or near-black trim.
+  const palette = info.abbrev === "DAL" ? [info.jersey] : [info.secondaryColor, info.jersey, info.primaryColor];
+  const color = palette.find(hex =>
+    /^#[0-9a-f]{6}$/i.test(hex) && !/^#(000000|ffffff)$/i.test(hex)) ?? "#254657";
+  let rgb = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+  for (;;) {
+    const [r, g, b] = rgb.map(c => c <= 10 ? c / 3294.6 : ((c / 255 + .055) / 1.055) ** 2.4);
+    if (1.05 / (.05 + .2126 * r + .7152 * g + .0722 * b) >= 4.5) return `rgb(${rgb.join(", ")})`;
+    rgb = rgb.map(c => Math.floor(c * .9));
+  }
+}
+
+function TeamGameHeading({ opponentId, home, date, start }: { opponentId: number; home: boolean; date: string; start: number }) {
   const opponent = useTeam(opponentId);
-  return <h4>{home ? "vs" : "at"} {opponent?.name ?? `Team ${opponentId}`}</h4>;
+  const info = opponent && teamsInfo[opponent.abbreviation];
+  const name = (info?.location === "New York" ? info.shortName : info?.location) || opponent?.name || `Team ${opponentId}`;
+  const day = format(parseISO(date), date.endsWith("-01") ? "EEE d MMM" : "EEE d");
+  return <h3 style={{ backgroundColor: headerColor(opponent?.abbreviation) }}>
+    {opponent?.logo && <Image src={opponent.logo} unoptimized alt="" width={28} height={28} />}
+    <time dateTime={date}>{day} {home ? "vs" : "at"} {name}</time>
+    <span>{Number.isFinite(start) ? new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/New_York", hour: "numeric", minute: "2-digit",
+    }).format(start) : "TBD"}</span>
+  </h3>;
 }

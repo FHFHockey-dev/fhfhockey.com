@@ -53,6 +53,104 @@ const forecastOf = (gameId: number) => within(screen.getByRole("group", { name: 
 const cell = (gameId: number, name: RegExp) => forecastOf(gameId).getByText(name).closest("div")!.textContent;
 
 describe("Game Grid team previews", () => {
+  it("shows only upcoming cards and moves the single read time to the info control", () => {
+    const mixed = { ...forecastSchedule, MON: game(7, dates[0], "OFF", { venue: "Closed Rink" }) };
+    const { container } = render(<TeamDetails {...defaults} schedule={mixed} forecasts={ready(totals(1), totals(2))} />);
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByText("2 games left through Sun, Oct 11")).toBeTruthy();
+    expect(container.textContent).not.toMatch(/Closed Rink|slate:|Schedule coverage:|Completed/);
+    expect(screen.getAllByText(/Forecast issued/)).toHaveLength(1);
+    expect(screen.queryByText(/Numbers read at/)).toBeNull();
+    const info = screen.getByRole("button", { name: "About team forecasts" });
+    fireEvent.click(info);
+    expect(screen.getAllByText("Numbers read at Oct 7, 12:00 PM EDT.")).toHaveLength(1);
+    expect(info.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(info);
+    expect(screen.queryByText(/Numbers read at/)).toBeNull();
+  });
+
+  it("puts different issue clocks and update warnings on the game they belong to", () => {
+    const second = totals(2, { edition: { date: dates[6], issuedAt: "2026-10-07T13:00:00Z", state: "failed" } });
+    render(<TeamDetails {...defaults} schedule={forecastSchedule} forecasts={ready(totals(1), second)} />);
+    expect(forecastOf(1).getByText(/10:00 AM EDT \(2 hours ago\)/)).toBeTruthy();
+    expect(forecastOf(2).getByText(/9:00 AM EDT \(3 hours ago\)/)).toBeTruthy();
+    expect(forecastOf(2).getByText(/A newer update failed/)).toBeTruthy();
+    expect(forecastOf(1).queryByText(/failed/)).toBeNull();
+  });
+
+  const groupOf = (n: number) => Array.from({ length: n }, (_, index) =>
+    totals(index + 1, { teamId: 12 + index, team: index ? "X" + index : "CAR", opponent: "FLA" },
+      Object.fromEntries(KEYS.map(key => [key, one(index)]))));
+  const shade = (key: string) => document.querySelector(`[data-category="${key}"]`)?.getAttribute("data-quarter");
+  const show = (games: TeamGameTotals[], asOf = defaults.asOf) =>
+    <TeamDetails {...defaults} schedule={{ THU: forecastSchedule.THU }} asOf={asOf} forecasts={ready(...games)} />;
+
+  it("compares each complete category with all teams in this reply, including PIM and zero", () => {
+    const games = groupOf(12);
+    const { rerender } = render(show(games));
+    for (const [value, quarter, label] of [[0, "bottom", "bottom quarter"], [4, "below", "below middle"],
+      [7, "above", "above middle"], [12, "top", "top quarter"]] as const) {
+      games[0].categories.PIM = one(value);
+      rerender(show(games));
+      expect(shade("PIM")).toBe(quarter);
+      expect(shade("G")).toBe("bottom");
+      const cell = document.querySelector('[data-category="PIM"]')!;
+      expect(cell.getAttribute("title")).toContain(label);
+      expect(cell.textContent).toContain(label);
+    }
+    expect(screen.getByText(/Compared with all teams/)).toBeTruthy();
+  });
+
+  it("removes started games at puck drop and recolors the rest without reading again", () => {
+    const games = groupOf(16);
+    games[0].categories.G = one(4.5);
+    for (const item of games.slice(1, 5)) item.startsAt = "2026-10-07T17:00:00Z";
+    const { rerender } = render(show(games));
+    expect(shade("G")).toBe("below");
+    rerender(show(games, "2026-10-07T17:00:00Z"));
+    expect(shade("G")).toBe("bottom");
+    games[5].startsAt = "2026-10-07T17:00:00Z";
+    rerender(show(games, "2026-10-07T17:00:01Z"));
+    expect(shade("G")).toBeNull();
+    expect(screen.queryByText(/Compared with all teams/)).toBeNull();
+  });
+
+  it("uses tie midpoints regardless of order and ignores opponent and invented start chances", () => {
+    const games = groupOf(12);
+    games[0].categories.G = one(3);
+    const { rerender } = render(show(games));
+    expect(shade("G")).toBe("bottom");
+    const colors = () => KEYS.map(shade);
+    const before = colors();
+    rerender(show(games.map(item => ({ ...item, startChance: 0.001 }))));
+    expect(colors()).toEqual(before);
+    rerender(show(games.map(item => ({ ...item, startChance: 0.999 }))));
+    expect(colors()).toEqual(before);
+    rerender(show([...games].reverse().map(item => ({ ...item, opponent: "TEST" }))));
+    expect(colors()).toEqual(before);
+    const swapped = games.map((item, i) => i === 0 ? { ...item, teamId: 44, team: "Y", gameId: 99 }
+      : i === 3 ? { ...games[0], categories: item.categories } : item);
+    rerender(show(swapped));
+    expect(shade("G")).toBe("bottom");
+  });
+
+  it("keeps partial, unavailable, missing and thin categories gray on both sides of the comparison", () => {
+    const games = groupOf(12);
+    games[0].categories.G = one(0, "partial", 17, 18);
+    games[0].categories.A = one(null, "unavailable");
+    games[0].categories.SOG = one(null, "no_forecast", 0, 0);
+    games[0].categories.PPP = one(2, "total", 18, 19);
+    games[1].categories.HIT = one(1, "partial", 17, 18);
+    games[2].categories.BLK = one(null, "unavailable");
+    const { rerender } = render(show(games));
+    expect(shade("PIM")).toBe("bottom");
+    for (const key of KEYS.slice(0, 6)) expect(shade(key)).toBeNull();
+    rerender(show(games.slice(0, 11)));
+    expect(document.querySelector("[data-quarter]")).toBeNull();
+    expect(screen.queryByText(/Compared with all teams/)).toBeNull();
+  });
+
+
   it.each([
     ["Monday 2:59 a.m., Sunday is still today", "2026-10-12T06:59:00Z", false],
     ["Monday 3:00 a.m.", "2026-10-12T07:00:00Z", true],
@@ -66,16 +164,18 @@ describe("Game Grid team previews", () => {
   ])("lists each game of a week linked from its first day once, and calls nothing finished: %s", (_label, asOf) => {
     render(<TeamDetails {...defaults} asOf={asOf} schedule={{ MON: game(1, dates[0], "FUT", { startTimeUTC: `${dates[0]}T23:00:00Z` }), SUN: game(2, dates[6], "FUT", { startTimeUTC: `${dates[6]}T23:00:00Z` }) }} />);
     expect(screen.queryByText(/Historical selection/)).toBeNull();
-    expect(screen.getByText(/2 confirmed upcoming regular-season games/)).toBeTruthy();
-    expect(screen.getAllByText(/Mon, Oct 5, 2026|Sun, Oct 11, 2026/)).toHaveLength(2);
+    expect(screen.getByText("2 games left through Sun, Oct 11")).toBeTruthy();
+    expect(screen.getAllByText(/Mon 5 vs Florida|Sun 11 vs Florida/)).toHaveLength(2);
   });
   it("distinguishes a covered bye from unavailable schedule data", () => {
     const { rerender } = render(<TeamDetails {...defaults} />);
     expect(screen.getByText("No upcoming games in this selection.")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Carolina Hurricanes game previews", level: 2 })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Team forecasts", level: 3 })).toBeTruthy();
+    expect(section()).toBeTruthy();
     rerender(<TeamDetails {...defaults} scheduleCoverage={undefined} coveredDates={undefined} />);
     expect(screen.getByText("Schedule unavailable for this selection. Retry the schedule read.")).toBeTruthy();
+    expect(screen.getByText("Games left unknown through Sun, Oct 11")).toBeTruthy();
+    expect(screen.queryByText(/0 games left/)).toBeNull();
   });
 
   it("retains the refresh control and focus through loading, success and repeated failure", () => {
@@ -109,18 +209,14 @@ describe("Game Grid team previews", () => {
     };
     render(<TeamDetails {...defaults} schedule={schedule} extended excludedDays={["FRI"]}
       leagueSlateCounts={[1, 0, 6, null, 8, 0, 2, 4, 4, 0]} />);
-    expect(screen.getByText(/1 confirmed upcoming regular-season game in the included dates/)).toBeTruthy();
+    expect(screen.getByText("1 game left through Sun, Oct 11")).toBeTruthy();
     const previews = within(screen.getByRole("list")).getAllByRole("listitem");
-    expect(previews).toHaveLength(6);
-    expect(previews.map((preview) => preview.textContent?.match(/(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), Oct \d+, 2026/)?.[0])).toEqual([
-      "Mon, Oct 5, 2026", "Wed, Oct 7, 2026", "Thu, Oct 8, 2026", "Fri, Oct 9, 2026", "Sun, Oct 11, 2026", "Mon, Oct 12, 2026",
-    ]);
-    expect(previews[4].textContent).toContain("11:00 PM EDT");
-    expect(previews[4].textContent).toContain("Test Arena");
-    expect(previews[5].textContent).toContain("Next calendar week — outside the remaining week.");
-    expect(previews[2].textContent).toContain("Postponed");
-    expect(previews[2].textContent).toContain("slate: unavailable");
-    expect(screen.getByText(/Schedule source freshness unavailable/)).toBeTruthy();
+    expect(previews).toHaveLength(3);
+    expect(previews.map(item => item.querySelector("time")?.dateTime)).toEqual([dates[4], dates[6], "2026-10-12"]);
+    expect(previews[0].textContent).toContain("Excluded date");
+    expect(previews[1].textContent).toContain("11:00 PM");
+    expect(previews[2].textContent).toContain("Next week");
+    expect(document.body.textContent).not.toMatch(/Completed|In progress|Postponed|slate:|Test Arena/);
   });
 
   it("does not count same-day games without a future start or next-week games in either mode", () => {
@@ -128,11 +224,11 @@ describe("Game Grid team previews", () => {
       WED: game(1, dates[2]), SUN: game(2, dates[6]), nMON: game(3, "2026-10-12"),
     };
     const { rerender } = render(<TeamDetails {...defaults} schedule={schedule} />);
-    expect(screen.getByText(/1 confirmed upcoming regular-season game/)).toBeTruthy();
-    expect(screen.getByText(/Remaining eligibility is unavailable/)).toBeTruthy();
+    expect(screen.getByText("At least 1 game left through Sun, Oct 11")).toBeTruthy();
+    expect(screen.getByText(/Start time unclear/)).toBeTruthy();
     expect(within(screen.getByRole("list")).getAllByRole("listitem")).toHaveLength(2);
     rerender(<TeamDetails {...defaults} schedule={schedule} extended />);
-    expect(screen.getByText(/1 confirmed upcoming regular-season game/)).toBeTruthy();
+    expect(screen.getByText("At least 1 game left through Sun, Oct 11")).toBeTruthy();
     expect(within(screen.getByRole("list")).getAllByRole("listitem")).toHaveLength(3);
     rerender(<TeamDetails {...defaults} schedule={schedule} />);
     expect(within(screen.getByRole("list")).getAllByRole("listitem")).toHaveLength(2);
@@ -146,15 +242,17 @@ describe("Game Grid team previews", () => {
     { label: "after its verified start", startTimeUTC: "2026-10-07T15:59:59Z", expectedGames: 0, uncertain: false },
   ])("handles a PRE game $label without fabricating an empty remaining week", ({ startTimeUTC, expectedGames, uncertain }) => {
     render(<TeamDetails {...defaults} schedule={{ WED: game(1, dates[2], "PRE", { startTimeUTC }) }} />);
-    expect(screen.getByText(new RegExp(`${expectedGames} confirmed upcoming regular-season game`))).toBeTruthy();
-    expect(screen.queryByText(/Remaining eligibility is unavailable/) !== null).toBe(uncertain);
-    expect(screen.getByRole("listitem").textContent).toContain("Pregame");
+    expect(screen.getByText(uncertain ? "Games left unknown through Sun, Oct 11"
+      : new RegExp(`${expectedGames} games? left through`))).toBeTruthy();
+    if (uncertain) expect(screen.queryByText(/0 games left/)).toBeNull();
+    expect(screen.queryByText(/Start time unclear/) !== null).toBe(uncertain);
+    expect(screen.queryAllByRole("listitem")).toHaveLength(uncertain ? 1 : expectedGames);
   });
 
   it("keeps a future-day PRE game without a start time unknown", () => {
     render(<TeamDetails {...defaults} schedule={{ THU: game(1, dates[3], "PRE") }} />);
-    expect(screen.getByText(/0 confirmed upcoming regular-season games/)).toBeTruthy();
-    expect(screen.getByText(/Remaining eligibility is unavailable/)).toBeTruthy();
+    expect(screen.getByText("Games left unknown through Sun, Oct 11")).toBeTruthy();
+    expect(screen.getByText(/Start time unclear/)).toBeTruthy();
   });
 
   it("shows each game's own totals, a forecast zero as 0.0, and no total for the week", () => {
@@ -164,32 +262,32 @@ describe("Game Grid team previews", () => {
     expect(cell(1, /^Assists$/)).toContain("0.0");
     expect(cell(2, /^Goals$/)).toContain("3.1");
     expect(screen.queryByText("5.5")).toBeNull();
-    expect(within(section()).getByText("Forecast for 2 of 2 upcoming games. No weekly total is shown.")).toBeTruthy();
+    expect(screen.getAllByRole("group", { name: /^Game \d+ team forecast$/ })).toHaveLength(2);
     expect(section().querySelector("dl")).toBeNull();
   });
 
   it("says what the figures are and labels the three weaker categories", () => {
     render(<TeamDetails {...defaults} schedule={forecastSchedule} forecasts={ready(totals(1))} />);
-    expect(within(section()).getByText("Sum of skaters from FORGE's forecast, if this expected lineup plays. Not checked against team results.")).toBeTruthy();
-    expect(cell(1, /^Hits \(early estimate\)$/)).toContain("18 of 18 skaters");
-    expect(forecastOf(1).getByText("Blocked shots (early estimate)")).toBeTruthy();
-    expect(forecastOf(1).getByText("Penalty minutes (season average)")).toBeTruthy();
+    expect(screen.getByText(/If FORGE’s expected lineup plays/).textContent).toContain("Later news is not included. Not checked against team results. * early estimate † season average");
+    expect(cell(1, /^Hits\*$/)).toContain("18 of 18 skaters");
+    expect(forecastOf(1).getByText("Blocks*")).toBeTruthy();
+    expect(forecastOf(1).getByText("PIM†")).toBeTruthy();
   });
 
   it("marks partial, unavailable and missing categories apart, with their coverage", () => {
     render(<TeamDetails {...defaults} schedule={forecastSchedule} forecasts={ready(totals(1, {},
       { G: one(2.6, "partial", 17, 19, 1), A: one(null, "unavailable", 19, 19), SOG: one(null, "no_forecast", 0, 18) }))} />);
-    expect(cell(1, /^Goals$/)).toContain("2.6Partial: 17 of 19 skaters. Duplicate forecast lines: 1.");
-    expect(cell(1, /^Assists$/)).toContain("Unavailable19 of 19 skaters, but their forecast ice time does not fit one game.");
-    expect(cell(1, /^Shots on goal$/)).toContain("—No forecast yet");
-    expect(cell(1, /^Shots on goal$/)).not.toContain("0.0");
+    expect(cell(1, /^Goals$/)).toContain("2.6, Partial: 17 of 19 skaters. Duplicate forecast lines: 1.");
+    expect(cell(1, /^Assists$/)).toContain("Unavailable. 19 of 19 skaters, but their forecast ice time does not fit one game.");
+    expect(cell(1, /^Shots$/)).toContain("—, No forecast yet");
+    expect(cell(1, /^Shots$/)).not.toContain("0.0");
   });
 
   it("labels 18 of 19 skaters as partial even if an older reply calls the sum complete", () => {
     render(<TeamDetails {...defaults} schedule={forecastSchedule} forecasts={ready(totals(1, {},
       { HIT: one(18, "total", 18, 19), G: one(3, "total", 19, 19) }))} />);
-    expect(cell(1, /^Hits/)).toContain("18.0Partial: 18 of 19 skaters.");
-    expect(cell(1, /^Goals$/)).toBe("Goals3.019 of 19 skaters");
+    expect(cell(1, /^Hits/)).toContain("18.0, Partial: 18 of 19 skaters.");
+    expect(cell(1, /^Goals$/)).toBe("Goals3.0, 19 of 19 skaters19/19");
   });
 
   it("shows the forecast's issue time, age and state, and the skaters ruled out", () => {
@@ -197,7 +295,8 @@ describe("Game Grid team previews", () => {
       edition: { date: dates[3], issuedAt: "2026-10-07T14:00:00.000Z", state: "held" },
       ruledOut: [{ name: "A. Example", when: "at_forecast" }, { name: "B. Example", when: "at_forecast" }] }),
       totals(2))} />);
-    expect(forecastOf(1).getByText("Forecast issued Oct 7, 10:00 AM EDT (2 hours ago). A newer update is being held back.")).toBeTruthy();
+    expect(within(section()).getByText(/Forecast issued Oct 7, 10:00 AM EDT \(2 hours ago\)/)).toBeTruthy();
+    expect(forecastOf(1).getByText("A newer update is being held back.")).toBeTruthy();
     expect(forecastOf(1).getByText("Ruled out by the forecast, not counted: A. Example, B. Example.")).toBeTruthy();
     expect(forecastOf(2).queryByText(/ruled out/i)).toBeNull();
   });
@@ -207,12 +306,13 @@ describe("Game Grid team previews", () => {
     ["unavailable", "Update status unknown."]] as const)("words the %s edition state", (state, words) => {
     render(<TeamDetails {...defaults} schedule={forecastSchedule} forecasts={ready(totals(1, {
       edition: { date: dates[3], issuedAt: "2026-10-07T15:59:00.000Z", state } }))} />);
-    expect(forecastOf(1).getByText(`Forecast issued Oct 7, 11:59 AM EDT (1 minute ago). ${words}`)).toBeTruthy();
+    expect(within(section()).getByText(/Forecast issued Oct 7, 11:59 AM EDT \(1 minute ago\)/)).toBeTruthy();
+    expect(forecastOf(1).getByText(words)).toBeTruthy();
   });
 
   it("states the forecast cutoff without claiming a news check", () => {
     render(<TeamDetails {...defaults} schedule={forecastSchedule} forecasts={{ status: "ready", games: [totals(1)], readAt: "2026-10-07T16:00:00.000Z" }} />);
-    expect(forecastOf(1).getByText("Later news is not included.")).toBeTruthy();
+    expect(screen.getByText(/Later news is not included\./)).toBeTruthy();
     expect(screen.queryByText(/news read|news could not|scratch|nobody|marked out|ruled out/i)).toBeNull();
   });
 
@@ -220,7 +320,8 @@ describe("Game Grid team previews", () => {
     render(<TeamDetails {...defaults} schedule={forecastSchedule} forecasts={ready(totals(1), totals(2, { edition: null }, none))} />);
     expect(forecastOf(2).getByText("No forecast yet for this game.")).toBeTruthy();
     expect(screen.getByRole("group", { name: "Game 2 team forecast" }).querySelector("dl")).toBeNull();
-    expect(within(section()).getByText("Forecast for 1 of 2 upcoming games. No weekly total is shown.")).toBeTruthy();
+    expect(document.querySelectorAll("dl")).toHaveLength(1);
+    expect(forecastOf(1).getByText("Goals")).toBeTruthy();
   });
 
   it.each([
@@ -266,7 +367,7 @@ describe("Game Grid team previews", () => {
       rerender(view(time));
       expect.soft(screen.queryByText("Goals"), time).toBeNull();
       expect.soft(screen.queryByText(/Forecast issued/), time).toBeNull();
-      expect.soft(within(section()).queryByText(/Forecast for 1 of 1/), time).toBeNull();
+      expect.soft(document.querySelector("[data-category]"), time).toBeNull();
     }
   });
 
@@ -275,10 +376,10 @@ describe("Game Grid team previews", () => {
       forecasts: ready(totals(1, { startsAt: "2026-10-08T19:00:00-04:00" })) };
     const { rerender } = render(<TeamDetails {...props} asOf="2026-10-08T22:59:59Z" />);
     expect(cell(1, /^Goals$/)).toContain("2.4");
-    expect(within(section()).getByText(/Forecast for 1 of 1/)).toBeTruthy();
+    expect(within(section()).getByText(/Forecast issued/)).toBeTruthy();
     rerender(<TeamDetails {...props} asOf={starts[0]} />);
     expect(screen.queryByText("Goals")).toBeNull();
-    expect(within(section()).queryByText(/Forecast for 1 of 1/)).toBeNull();
+    expect(within(section()).queryByText(/Forecast issued/)).toBeNull();
   });
 
   it("keeps the games of an excluded day and of next week, with their own forecasts", () => {
@@ -292,7 +393,7 @@ describe("Game Grid team previews", () => {
   it("labels historical selections without live remaining predictions", () => {
     render(<TeamDetails {...defaults} asOf="2026-10-20T12:00:00Z" schedule={{ SUN: game(2, dates[6]) }} />);
     expect(screen.getByText(/Historical selection — no live remaining forecasts/)).toBeTruthy();
-    expect(screen.getByText(/0 confirmed upcoming regular-season games/)).toBeTruthy();
+    expect(screen.getByText(/0 games left through Sun, Oct 11/)).toBeTruthy();
   });
 });
 
@@ -332,11 +433,13 @@ describe("Game Grid team previews: what a visitor reads", () => {
     expect(screen.queryByText(/may be missing/)).toBeNull();
   });
 
-  it("keeps the source texts in development", () => {
+  it("keeps development schedule diagnostics in the info panel and omits the arena", () => {
     render(<TeamDetails {...defaults} schedule={forecastSchedule} scheduleRetrievedAtByDate={retrieved("2026-10-07T15:59:00Z")} />);
-    expect(screen.getAllByText(/Schedule retrieved: 2026-10-07T15:59:00Z/)).toHaveLength(2);
+    expect(screen.queryByText(/Schedule retrieved/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "About team forecasts" }));
+    expect(screen.getByText(/Schedule retrieved: 2026-10-07T15:59:00Z/)).toBeTruthy();
     expect(screen.getByText(/Schedule source freshness unavailable/)).toBeTruthy();
-    expect(screen.getAllByText(/Venue unavailable/)).toHaveLength(2);
+    expect(screen.queryByText(/Venue unavailable/)).toBeNull();
   });
 
   it("says once, in one sentence, when the schedule is more than a day old", () => {
@@ -350,7 +453,7 @@ describe("Game Grid team previews: what a visitor reads", () => {
     ["forecasts that disagree", one(null, "unavailable", 0, 19), "The forecasts for this game do not agree."],
   ])("gives the reason for an unavailable number: %s", (_label, category, reason) => {
     visit({ forecasts: ready(totals(1, {}, { A: category })) });
-    expect(cell(1, /^Assists$/)).toBe(`AssistsUnavailable${reason}`);
+    expect(cell(1, /^Assists$/)).toBe(`AssistsN/A, Unavailable. ${reason}`);
   });
 });
 
@@ -362,7 +465,7 @@ describe("Game Grid team previews: what was read when", () => {
   it("never declares the lineup clear, even for an empty list of FORGE exclusions", () => {
     const { container } = at("2026-10-07T16:00:00Z");
     expect(container.textContent).not.toMatch(/ruled out|nobody|no skaters marked out|news read|latest news|late scratch/i);
-    expect(forecastOf(1).getByText("Later news is not included.")).toBeTruthy();
+    expect(screen.getByText(/Later news is not included\./)).toBeTruthy();
   });
 
   it("names only the skaters the forecast excluded", () => {
@@ -372,14 +475,16 @@ describe("Game Grid team previews: what was read when", () => {
 
   it("shows when the numbers were read, not the present time, and asks for a refresh after an hour", () => {
     const { container } = at("2026-10-08T00:00:00Z");
-    expect(forecastOf(1).getByText("Numbers read at Oct 7, 12:00 PM EDT.")).toBeTruthy();
-    expect(within(section()).getByText("Numbers read at Oct 7, 12:00 PM EDT. Refresh for an updated forecast.")).toBeTruthy();
+    expect(screen.getByText("Refresh for an updated forecast.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "About team forecasts" }));
+    expect(screen.getAllByText("Numbers read at Oct 7, 12:00 PM EDT.")).toHaveLength(1);
     expect(container.textContent).not.toContain("Forecast check:");
     expect(container.textContent).not.toContain("8:00 PM");
   });
 
   it("asks for no refresh within the hour, and claims no news it did not read", () => {
     at("2026-10-07T16:59:00Z");
+    fireEvent.click(screen.getByRole("button", { name: "About team forecasts" }));
     expect(within(section()).getByText("Numbers read at Oct 7, 12:00 PM EDT.")).toBeTruthy();
     expect(screen.queryByText(/Refresh for an updated forecast/)).toBeNull();
   });

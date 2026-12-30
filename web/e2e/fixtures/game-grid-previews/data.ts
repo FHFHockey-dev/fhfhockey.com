@@ -10,10 +10,17 @@ const logo = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width
 // `?teams=32` replays a real 32-team week; the default 24-team fixture is unchanged.
 const real32 = typeof location !== 'undefined' && new URLSearchParams(location.search).get('teams') === '32';
 const realAbbreviations = Object.keys(REAL_WEEK_32).sort();
+const compact = typeof location !== 'undefined' && new URLSearchParams(location.search).has('compact');
+const compactTeams = [['COL', 'Colorado Avalanche'], ['DAL', 'Dallas Stars'], ['UTA', 'Utah Mammoth'],
+  ['VGK', 'Vegas Golden Knights'], ['SEA', 'Seattle Kraken']];
 export const teams: Record<number, Team> = real32
   ? Object.fromEntries(realAbbreviations.map((abbreviation, index) => [index + 1, { id: index + 1, name: `Real Week ${abbreviation}`, abbreviation, logo }]))
   : Object.fromEntries(Array.from({ length: 24 }, (_, index) => {
     const id = index + 1;
+    if (compact && compactTeams[index]) {
+      const [abbreviation, name] = compactTeams[index];
+      return [id, { id, abbreviation, name, logo: `/teamLogos/${abbreviation}.png` }];
+    }
     return [id, { id, name: `Fixture Team ${String(id).padStart(2, '0')}`, abbreviation: `F${id}`, logo }];
   }));
 export const useTeamsMap = () => teams;
@@ -130,6 +137,13 @@ export function useSchedule(start: string, extended: boolean) {
         gameScheduleState: 'OK', gameState: status === 'refreshed' && day === 3 ? 'LIVE' : 'FUT',
         homeTeam: { ...teams[Math.min(team.id, opponent)] }, awayTeam: { ...teams[Math.max(team.id, opponent)] },
       });
+      if (compact && team.id === 1) {
+        const card = (day: number, other: number, time: string, away = false) => ({
+          ...game(day), startTimeUTC: time, homeTeam: away ? teams[other] : team, awayTeam: away ? team : teams[other],
+        });
+        return { teamId: team.id, WED: card(2, 2, '2026-10-07T23:00:00Z'), FRI: card(4, 3, '2026-10-10T01:00:00Z', true),
+          SAT: card(5, 4, '2026-10-11T02:00:00Z', true), SUN: card(6, 5, '2026-10-12T00:00:00Z') };
+      }
       return { teamId: team.id, ...(status === 'empty' ? {} : { THU: game(3), SUN: game(6), ...(team.id > 12 ? { SAT: game(5) } : {}), ...(extended ? { nMON: game(7) } : {}) }) };
     });
     const coveredDates = status === 'partial' ? dates.slice(0, 6) : dates;
