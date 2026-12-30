@@ -199,6 +199,22 @@ describe("FORGE daily bridge", () => {
       return buildForgeDailyBridgeForecasts({ ...base, ...extra }, players, games, now, 20262027, policy);
     };
 
+    it("keeps the issued chance when one goalie is absent and restores the total when both are listed", () => {
+      const first = member("one", 9000001, "XAA", 1001, "goalie");
+      const second = member("two", 9000002, "XAA", 1001, "goalie");
+      const base = inputs();
+      const contract = candidatesContract(1, 1001, [{ goalieId: 9000001, p: 0.8 }, { goalieId: 9000002, p: 0.2 }]);
+      const issued = { runs: base.runs, skaters: [], goalies: [
+        { ...base.goalies[0], team_id: 1001, goalie_id: 9000001, goalie_candidates: contract },
+      ] };
+      const schedule = [game("1", "XAA", "2026-10-19T23:00:00Z")];
+      const chances = (listed: PlanningPlayer[]) => buildForgeDailyBridgeForecasts(issued, listed, schedule, now, 20262027, policy)
+        .forecasts.map(row => [row.playerId, row.startProbability]);
+
+      expect(chances([first])).toEqual([["one", 0.8]]);
+      expect(chances([first, second])).toEqual([["one", 0.8], ["two", 0.2]]);
+    });
+
     it("serves two candidates of one team their own distinct lines, start chances and unconditional values", () => {
       const contract = torCandidates();
       const { forecasts } = withContract(contract);
