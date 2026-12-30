@@ -107,7 +107,7 @@ describe("what a visitor sees", () => {
     const shots = line(v, "Shots on goal"); expect(shots.getByText("+5.1").closest("td")!.getAttribute("data-shade")).toBe("top"); expect(shots.getByText("much higher")).toBeTruthy();
     const hits = line(v, "Hits"); expect(hits.getByText("0.0").closest("td")!.getAttribute("data-shade")).toBeNull();
     expect(v.getByText(/^More shots on goal \(\+5\.1\)\.$/)).toBeTruthy(); expect(v.getByText("Center · DET")).toBeTruthy(); expect(v.getByText("16 earlier games")).toBeTruthy();
-    expect(v.getByText("Shaded when a change is at least one and a half times this skater’s usual five-game swing this season. Some shades appear by chance.")).toBeTruthy();
+    expect(v.getByText("Shaded when a change is at least one and a half times this skater’s usual five-game swing this season. About one number in eight is shaded just by chance.")).toBeTruthy();
   });
   it("puts a drop in its own sentence, with a real minus", () => {
     const v = show(season(31, { shots: 0, toi_per_game: 1400 })); expect(v.getByText(/^More ice time \(\+4:2\d\)\. Fewer shots on goal \(−\d\.\d\)\.$/)).toBeTruthy(); expect(line(v, "Shots on goal").getByText("much lower")).toBeTruthy();

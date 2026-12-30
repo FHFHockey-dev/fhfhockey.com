@@ -47,7 +47,7 @@ export default function SkaterForm({ form }: { form: Form }) {
             <tbody>{comparison.changes.map(row => <ChangeRow key={row.stat} row={row} earlierGames={comparison.earlierGames} />)}</tbody>
           </table>
           <div className={styles.key} aria-hidden="true">{(Object.keys(SHADES) as Shade[]).map(shade => <span key={shade} data-shade={shade}>{SHADES[shade]}</span>)}</div>
-          <p className={styles.small}>Shaded when a change is at least one and a half times this skater&rsquo;s usual five-game swing this season. Some shades appear by chance.</p>
+          <p className={styles.small}>Shaded when a change is at least one and a half times this skater&rsquo;s usual five-game swing this season. About one number in eight is shaded just by chance.</p>
           <p className={styles.small}>This season only. The last five aren&rsquo;t in the earlier average.</p>
         </> : <p>Too early to compare. A comparison needs the last five games and ten earlier ones this season.</p>}
       </section>
