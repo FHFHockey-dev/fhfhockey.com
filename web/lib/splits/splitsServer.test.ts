@@ -171,6 +171,30 @@ describe("Splits nullable goalie source coverage", () => {
     expect(result.landing).toMatchObject({ gamesPlayed: 2, shotsAgainst: 40, savePct: 0.875 });
   });
 
+  it.each([0, 1])("withholds both counts for unknown participation alongside a missing box with start %i", async started => {
+    const uncertain = { ...log(1, 1, 0, 0, 0), games_played: null, games_started: null };
+    const missing = log(1, 2, started, 10, 11);
+    const { roster } = await build([row(1, null, 0, null)], [uncertain, missing]);
+    expect(roster).toMatchObject({ gamesPlayed: null, gamesStarted: null, missingBoxScores: 1 });
+    expect(roster.identityIncomplete).toBeUndefined();
+
+    const absent = await build([row(1, "0/0", 0, "00:00")], [uncertain, missing]);
+    expect(absent.roster).toMatchObject({ gamesPlayed: 1, gamesStarted: started, missingBoxScores: 1 });
+  });
+
+  it("retains both coverage warnings when a third game has unknown participation", async () => {
+    fixtures.goalieRows = [row(3, null, 0, null)];
+    const [roster] = await buildGoalieRows({
+      teamId: 1, opponentTeamId: 2, rosterPlayers: [player], games: [...games, { ...games[0], id: 3 }],
+      officialLogs: [
+        log(1, 1, 1, 12, 13),
+        { ...log(1, 2, 1, 11, 11), team_abbreviation: null },
+        { ...log(1, 3, 0, 0, 0), games_played: null, games_started: null },
+      ],
+    });
+    expect(roster).toMatchObject({ gamesPlayed: null, gamesStarted: null, missingBoxScores: 1, identityIncomplete: true });
+  });
+
   it.each([1, 2])("withholds totals for a matchup with %i missing box scores", async count => {
     const result = await build(count === 1 ? [row(1, "20/20", 0, "60:00")] : [],
       [log(1, 1, 1, 20, 20), log(1, 2, 1, 15, 20)]);

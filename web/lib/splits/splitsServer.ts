@@ -1143,17 +1143,16 @@ export async function buildGoalieRows(args: {
       const gaps = missing.filter(log => log.goalie_id === goalie.playerId);
       const identityIncomplete = unresolved.has(`${goalie.playerId}:${args.opponentTeamId}`);
       if (gaps.length || identityIncomplete) {
-        // Unassigned games contribute neither a start nor an appearance.
-        // Distinguish no verified count from a confirmed nonappearance.
-        const confirmed = rawRows.filter(row => row.appearance === true);
-        const starts = [...confirmed.map(row => row.started), ...gaps.map(log => log.games_started)];
+        // Unassigned games stay separate. An ambiguous box on this team makes both counts uncertain.
+        const starts = [...rawRows.map(row => row.started), ...gaps.map(log => log.games_started)];
+        const appearancesKnown = starts.length > 0 && rawRows.every(row => row.appearance === true);
         return {
           playerId: goalie.playerId,
           playerName: goalie.playerName,
           ...(gaps.length ? { missingBoxScores: gaps.length } : {}),
           ...(identityIncomplete ? { identityIncomplete: true } : {}),
-          gamesPlayed: starts.length || null,
-          gamesStarted: starts.length > 0 && starts.every(value => value === 0 || value === 1)
+          gamesPlayed: appearancesKnown ? starts.length : null,
+          gamesStarted: appearancesKnown && starts.every(value => value === 0 || value === 1)
             ? starts.filter(value => value === 1).length : null,
           wins: null,
           losses: null,
