@@ -124,8 +124,8 @@ describe("what a visitor sees", () => {
     render(<SkaterForm form={{ status: "goalie", player: { ...player, position: "G" } }} />); expect(screen.getByText("Skater Form covers skaters only.")).toBeTruthy(); cleanup();
     render(<SkaterForm form={{ status: "unavailable", player }} />); expect(screen.getByText("Game data is unavailable right now.")).toBeTruthy();
   });
-  it("has no word of advice, prediction or BLSH", () => {
-    for (const rows of [season(21, { shots: 8 }), season(21, { shots: 0 }), season(8), []]) { show(rows); expect(document.body.textContent).not.toMatch(/\b(buy|sell|due|hot|cold|lucky?|unlucky|scores?|forecasts?|predict\w*|expect\w*|rebound\w*|regress\w*|BLSH|track record)\b/i); cleanup(); }
+  it("has no word of advice, prediction or BLSH, and none that suggests later NHL corrections are in", () => {
+    for (const rows of [season(21, { shots: 8 }), season(21, { shots: 0 }), season(8), []]) { show(rows); expect(document.body.textContent).not.toMatch(/\b(buy|sell|due|hot|cold|lucky?|unlucky|scores?|forecasts?|predict\w*|expect\w*|rebound\w*|regress\w*|BLSH|track record)\b/i); expect(document.body.textContent).not.toMatch(/correct|updated|up to date|latest|current|final|official|live\b/i); cleanup(); }
   });
 });
 

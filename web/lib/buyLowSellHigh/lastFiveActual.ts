@@ -21,6 +21,8 @@ export const NIGHTLY_JOB = "update-all-wgo-skaters", MANUAL_JOB = "/api/v1/db/up
 export const UNAVAILABLE: LastFiveActual = Object.freeze({ kind: "actual_games_read_later", countsTowardTrackRecord: false, status: "unavailable" });
 
 const DAY = 86_400_000;
+/** A game day counts as over at 7:00 UTC the next morning (2 a.m. in New York in winter): after the last West Coast game, before the nightly run at 7:30. */
+const DAY_OVER = DAY + 7 * 3_600_000;
 const isDate = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d\d-\d\d$/.test(v) && Number.isFinite(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v;
 const list = (v: unknown): string[] | null => Array.isArray(v) && v.every(isDate) ? v : null;
 const newYorkDay = (at: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
@@ -43,9 +45,9 @@ function covers(r: ReadReceipt, date: string, seasonId: number): boolean {
   return !query.has("action") && query.get("date") === date;
 }
 
-/** The latest read of that day's games, once the day was over (UTC). */
+/** The latest read of that day's games, once the day was over. */
 export function readOn(date: string, receipts: readonly ReadReceipt[], seasonId: number): string | null {
-  const times = receipts.filter(r => covers(r, date, seasonId)).map(r => Date.parse(r.run_time)).filter(t => t >= Date.parse(date) + DAY);
+  const times = receipts.filter(r => covers(r, date, seasonId)).map(r => Date.parse(r.run_time)).filter(t => t >= Date.parse(date) + DAY_OVER);
   return times.length ? newYorkDay(Math.max(...times)) : null;
 }
 

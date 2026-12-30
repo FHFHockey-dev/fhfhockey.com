@@ -47,6 +47,11 @@ describe("the last five games as played", () => {
 describe("read on", () => {
   const D = "2026-11-03", on = (...r: ReadReceipt[]) => readOn(D, r, SEASON);
   it("is the day in New York, not in UTC", () => { expect(on(nightly("2026-11-05T03:00:00Z", [D]))).toBe("2026-11-04"); });
+  it("waits until 7:00 UTC, when the last West Coast game is over, and takes the nightly run at 7:31", () => {
+    const run = (time: string) => on(nightly(`2026-11-04T${time}Z`, [D])), hand = (time: string) => on(manual(`2026-11-04T${time}Z`, `${MANUAL_JOB}?date=${D}`));
+    for (const early of ["00:00:00", "00:30:00", "06:59:59.999"]) expect([early, run(early), hand(early)]).toEqual([early, null, null]); // 7:30 p.m. ET: the game may still be on
+    for (const late of ["07:00:00", "07:31:53.826"]) expect([late, run(late), hand(late)]).toEqual([late, "2026-11-04", "2026-11-04"]);
+  });
   it("moves to the newer date when a corrected game was read again", () => {
     const first = nightly("2026-11-04T07:31:00Z", [D]), again = manual("2026-11-20T15:00:00Z", `${MANUAL_JOB}?date=${D}`);
     expect(on(first)).toBe("2026-11-04"); expect(on(first, again)).toBe("2026-11-20"); expect(on(again, first)).toBe("2026-11-20");
