@@ -897,7 +897,7 @@ for (const width of [1440, 520]) test(`Game Grid UI corrections keep info readab
   await help.press('Enter');
   await expect(dialog).toBeVisible();
   await expect(dialog).toBeFocused();
-  await expect(dialog.getByText(/^Week Score ranks each team/)).toBeVisible();
+  await expect(dialog.getByText("Ranks teams by", { exact: true })).toBeVisible();
   const readable = async () => {
     const bounds = await dialog.evaluate(node => {
       const box = node.getBoundingClientRect();
@@ -1491,7 +1491,7 @@ for (const width of [1440, 390]) test(`Week Score v5 in the selected schedule at
   try {
     await fixture(page);
     await page.goto("/?complete-schedule=1");
-    await expect(page.getByText("Week Score v5 · Schedule guide", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("Week Score · Schedule guide", { exact: true }).first()).toBeVisible();
     const scores = page.getByRole("button", { name: /Week Score v5.*rank/i });
     const score = scores.first();
     const details = page.getByTestId("week-score-breakdown");
@@ -1500,7 +1500,7 @@ for (const width of [1440, 390]) test(`Week Score v5 in the selected schedule at
     await page.getByRole("heading", { name: /Game Grid/i }).first().evaluate(el =>
       window.scrollBy(0, el.getBoundingClientRect().top - 18));
     const shot = (state: string) => page.screenshot({ path: testInfo.outputPath(`week-score-${width}-${state}.png`) });
-    await expect(page.getByText("Week Score v5 · Schedule guide", { exact: true }).first()).toBeInViewport();
+    await expect(page.getByText("Week Score · Schedule guide", { exact: true }).first()).toBeInViewport();
     await shot("closed");
     if (width === 390) {
       const box = await score.boundingBox();
@@ -1537,11 +1537,25 @@ for (const width of [1440, 390]) test(`Week Score v5 in the selected schedule at
     await expect(score).toBeFocused();
     await expect(page.getByText(/schedule-v[45]-/)).toHaveCount(0);
     await page.mouse.move(0, 0);
-    if (width === 390) await page.getByText("Week Score v5 · Schedule guide", { exact: true }).first().tap();
+    if (width === 390) await page.getByText("Week Score · Schedule guide", { exact: true }).first().tap();
     else await page.getByRole("button", { name: "Week Score i", exact: true }).click();
+    const calculation = page.getByText("How it's calculated", { exact: true });
+    await expect(calculation).toBeVisible();
+    const version = page.getByText("Week Score v5", { exact: true });
+    await expect(version).toBeHidden();
+    if (width === 390) await calculation.tap();
+    else {
+      await page.keyboard.press("Tab");
+      await expect(calculation).toBeFocused();
+      await page.keyboard.press("Enter");
+    }
+    await expect(version).toBeVisible();
     await expect(page.getByText(/Montréal.*7, 13, 14.*Boston.*2, 14, 15/)).toBeVisible();
     await shot("method");
-    if (width === 390) await page.getByText("Week Score v5 · Schedule guide", { exact: true }).first().tap();
+    if (width === 390) await calculation.tap();
+    else await page.keyboard.press("Space");
+    await expect(version).toBeHidden();
+    if (width === 390) await page.getByText("Week Score · Schedule guide", { exact: true }).first().tap();
     else await page.keyboard.press("Escape");
     await (width === 390 ? page.getByRole("radio", { name: "10 days" }) :
       page.getByRole("button", { name: "10-Day", exact: true })).click();

@@ -155,8 +155,39 @@ it("names the ten-day score window beside Week Score and preserves the seven-day
   const { default: GameGrid } = await import("./GameGrid");
   const page = render(<GameGrid mode="10-Day-Forecast" setMode={vi.fn()} />);
   const windowLabel = await page.findByText("Score window Dec 28 – Jan 6");
-  expect(windowLabel.parentElement!.textContent).toContain("Week Score v5 · Schedule guide");
+  expect(windowLabel.parentElement!.textContent).toContain("Week Score · Schedule guide");
+  expect(windowLabel.parentElement!.textContent).not.toContain("v5");
   expect(page.getByLabelText("Selected week range").textContent).toMatch(/Dec 28\s*–\s*Jan 3/);
   page.rerender(<GameGrid mode="7-Day-Forecast" setMode={vi.fn()} />);
   expect(page.queryByText(/Score window/)).toBeNull();
+});
+
+it("shows the short Week Score guide before the formula", async () => {
+  const { ScoreMethod } = await import("./WeekScore");
+  const page = render(<ScoreMethod />);
+  expect(page.getByText("Ranks teams by")).toBeTruthy();
+  expect(page.getAllByRole("listitem").map(item => item.textContent)).toEqual([
+    "most games", "most off-nights (8 or fewer NHL games)", "least busy game nights",
+  ]);
+  expect(page.getByText("One very busy night can outweigh a quiet one, so a team with a quieter average can still rank lower.")).toBeTruthy();
+  expect(page.getByText("This is a schedule guide, not a projection of player starts. Opponents and win odds don't count.")).toBeTruthy();
+  expect(page.getByText("- = no games. No rank while the schedule is incomplete.")).toBeTruthy();
+});
+
+it("keeps the Week Score v5 calculation closed until requested", async () => {
+  const { ScoreMethod } = await import("./WeekScore");
+  const page = render(<ScoreMethod />);
+  const toggle = page.getByText("How it's calculated", { selector: "summary" });
+  const formula = toggle.closest("details")!;
+  expect(formula.open).toBe(false);
+  toggle.click();
+  expect(formula.open).toBe(true);
+  expect(formula.textContent).toContain("Week Score v5");
+  expect(formula.textContent).toContain("six points per game above or below the league average");
+  expect(formula.textContent).toContain("divide by 15 and square it");
+  expect(formula.textContent).toContain("multiply by five and divide by the team’s games plus one");
+  expect(formula.textContent).toContain("Ranks use unrounded scores. Ties share a rank and sort by team name A–Z.");
+  expect(formula.textContent).toContain("Montréal (7, 13, 14) ranks ahead of Boston (2, 14, 15)");
+  toggle.click();
+  expect(formula.open).toBe(false);
 });

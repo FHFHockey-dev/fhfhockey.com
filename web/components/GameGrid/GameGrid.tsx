@@ -786,6 +786,7 @@ function GameGridInternal({
     document.addEventListener("focusin", dismissOutside);
     document.addEventListener("keydown", dismissOnEscape);
     const observer = new ResizeObserver(place);
+    if (weekScoreHelpContentRef.current) observer.observe(weekScoreHelpContentRef.current);
     document.querySelectorAll<HTMLElement>("[data-site-header], #gg-bottom-drawer").forEach((element) => observer.observe(element));
     return () => {
       window.removeEventListener("resize", place);
@@ -984,7 +985,7 @@ function GameGridInternal({
             <div className={styles.scheduleGridContainer}>
               {loadingStatus}
               <details className={scoreStyles.method}>
-                <summary><span>{SCORE_TITLE}</span> · How it’s counted</summary>
+                <summary><span>{SCORE_TITLE}</span></summary>
                 <ScoreMethod />
               </details>
               {compactSort}

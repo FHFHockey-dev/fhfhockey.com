@@ -1251,11 +1251,11 @@
   // Portaled to body to escape the controls bar's z-index: 4 stacking context.
   position: fixed;
   box-sizing: border-box;
-  width: min(320px, calc(100vw - 16px));
+  width: min(408px, calc(100vw - 16px));
   max-height: calc(100dvh - 16px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 12px 14px;
+  padding: 10px 14px;
   border: 1px solid rgba(v.$secondary-color, 0.22);
   background: gg.$panel;
   color: v.$text-primary;
@@ -1263,17 +1263,7 @@
     0 14px 28px rgba(v.$color-black, 0.34),
     inset 0 1px 0 rgba(v.$color-white, 0.04);
   z-index: v.$mobile-z-index-modal;
-
-  p {
-    margin: 0;
-    font-size: 0.78rem;
-    line-height: 1.45;
-    color: v.$text-secondary;
-  }
-
-  p + p {
-    margin-top: 8px;
-  }
+  font: 700 16px/1.25 v.$font-family-primary;
 }
 .legendSwatch {
   width: 14px;

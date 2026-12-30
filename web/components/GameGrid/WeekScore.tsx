@@ -3,21 +3,33 @@ import { createPortal } from "react-dom";
 import type { GridScore } from "./utils/scheduleSummary";
 import styles from "./WeekScore.module.scss";
 
-export const SCORE_TITLE = "Week Score v5 · Schedule guide";
+export const SCORE_TITLE = "Week Score · Schedule guide";
 
 export function ScoreMethod() {
-  return <>
-    <p>Week Score ranks each team by games first, then off-nights, then how busy the schedule is on its game days.
-      This schedule guide does not predict player starts.</p>
-    <p>Only selected regular-season dates count. Games contribute six points per game above or below the league average
-      (league games divided by 16). Off-nights have eight or fewer league games, including this team’s game.</p>
-    <p>For each game, take the number of other games that night, divide by 15 and square it. Subtract this penalty
-      from one. Average those values, add the off-night count, multiply by five and divide by the team’s games plus one.</p>
-    <p>Each extra game costs more on a busy night. A busier average can still win. In the week of November 23, 2026,
-      Montréal (7, 13, 14) ranks ahead of Boston (2, 14, 15). Both have three games and one off-night.</p>
-    <p>Ranks use unrounded scores. Ties share a rank and sort by team name A–Z. A dash means no games.
-      Incomplete schedules have no rank. Opponents and win odds play no part. Week Score is not a fantasy projection.</p>
-  </>;
+  return <div className={styles.guide}>
+    <div>
+      <p>Ranks teams by</p>
+      <ol>
+        <li>most games</li>
+        <li>most off-nights (8 or fewer NHL games)</li>
+        <li>least busy game nights</li>
+      </ol>
+    </div>
+    <p>One very busy night can outweigh a quiet one, so a team with a quieter average can still rank lower.</p>
+    <p>This is a schedule guide, not a projection of player starts. Opponents and win odds don&apos;t count.</p>
+    <p>- = no games. No rank while the schedule is incomplete.</p>
+    <details>
+      <summary>How it&apos;s calculated</summary>
+      <strong>Week Score v5</strong>
+      <p>Only selected regular-season dates count. Games contribute six points per game above or below the league average
+        (league games divided by 16). Off-nights have eight or fewer league games, including this team’s game.</p>
+      <p>For each game, take the number of other games that night, divide by 15 and square it. Subtract this penalty
+        from one. Average those values, add the off-night count, multiply by five and divide by the team’s games plus one.</p>
+      <p>Ranks use unrounded scores. Ties share a rank and sort by team name A–Z.</p>
+      <p>Each extra game costs more on a busy night. A busier average can still win. In the week of November 23, 2026,
+        Montréal (7, 13, 14) ranks ahead of Boston (2, 14, 15). Both have three games and one off-night.</p>
+    </details>
+  </div>;
 }
 
 export function ScoreBreakdown({ score, team, rank }: { score: GridScore; team: string; rank: number }) {
