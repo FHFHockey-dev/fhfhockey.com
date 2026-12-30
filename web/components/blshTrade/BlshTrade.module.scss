@@ -84,6 +84,13 @@
 .cardHeader { display: flex; gap: 8px; align-items: flex-start; justify-content: space-between; }
 .playerName { margin: 0; font-size: 1rem; }
 
+/* What happened: solid and neutral, so it reads as neither a forecast (blue frame) nor BLSH's own evidence (dashed). */
+.actualGames { display: grid; gap: 8px; padding: 10px; border: 1px solid v.$border-soft; border-radius: 6px; min-width: 0; }
+.actualGames .kicker { color: v.$text-primary; }
+.actualGames abbr { text-decoration: none; }
+.actualGames th small { display: block; margin-top: 2px; color: v.$text-secondary; font-size: v.$font-size-xs; font-weight: 400; white-space: nowrap; }
+.actualGames tfoot th, .actualGames tfoot td { border-bottom: 0; font-weight: 700; }
+
 /* Forecast and recorded evidence use different frames and labels so they are never read as one thing. */
 .forecast { display: grid; gap: 6px; padding: 10px; border: 1px solid v.$primary-color; border-radius: 6px; }
 .evidence { position: relative; display: grid; gap: 6px; padding: 10px 10px 10px 16px; border: 1px dashed v.$border-secondary; border-radius: 6px; background: v.$background-dark; }
