@@ -10,7 +10,7 @@ type Pool = { against: string; table?: string; card?: string; gameBased?: boolea
 type Evidence = { pool: Pool | null; rating?: string; withoutSpot?: boolean };
 
 const leagueSpot = "Each skater is ranked against all skaters in the league in the same spot in their last game, such as first line or second pair";
-const teamSpot = "Each skater is ranked against skaters on his team in the same spot in their last game, such as first line or second pair";
+const teamSpot = "Each skater is ranked against his teammates in the same spot in their last game, such as first line or second pair";
 const unavailable = "Ranking group unavailable";
 const mixed = {
   matrix: "Each skater is ranked against his own group; it can differ by column",
@@ -145,7 +145,14 @@ function joinNames(names: string[]) {
   return names.length < 2 ? names[0] : names.slice(0,-1).join(", ") + " and " + names[names.length-1];
 }
 
-function describe(evidence: Evidence[], view: View, mode?: Mode) {
+function exceptionGroup(group: string, mode?: Mode) {
+  if (mode === "deployment" && (group === "forwards" || group === "defensemen" || group === "his teammates")) {
+    return "all " + group;
+  }
+  return group;
+}
+
+function describe(evidence: Evidence[], view: View, mode?: Mode, context?: SkaterRankContext) {
   const stats = new Set<string>(), statPools = new Set<string>(), fallbacks = new Set<string>();
   const ratings = new Map<string, Set<string>>();
   let unknown = false;
@@ -165,30 +172,31 @@ function describe(evidence: Evidence[], view: View, mode?: Mode) {
   const mixedStats = stats.size > 1 || fallbacks.size > 1;
   const clauses = mixedStats ? [mixed[view]] : [...stats];
   const fallback = fallbacks.size === 1 ? [...fallbacks][0] : undefined;
+  const filteredSpot = mode === "deployment" && /^(?:L[1-4]|P[1-3])$/.test(context?.deployment ?? "") && !fallback;
   const ratingGroups = new Map<string, string[]>();
   for (const name of Object.values(ratingNames)) {
     const groups = ratings.get(name);
     if (!groups) continue;
     if (groups.size !== 1) return mixed[view];
     const [group] = groups;
-    if (mode === "overall" && statPools.size === 1 && statPools.has(group)) continue;
+    if ((mode === "overall" || filteredSpot) && statPools.size === 1 && statPools.has(group)) continue;
     ratingGroups.set(group, [...(ratingGroups.get(group) ?? []), name]);
   }
   const exceptions: string[] = [];
   if (fallback && view === "snapshot") {
     const shared = ratingGroups.get(fallback);
     const basis = shared ? " for " + joinNames(["stats", ...shared]) : "";
-    exceptions.push("No last-game spot. Ranked with " + fallback + basis);
+    exceptions.push("No last-game spot. Ranked with " + exceptionGroup(fallback, mode) + basis);
     ratingGroups.delete(fallback);
   }
   for (const [group, names] of ratingGroups) {
     const shared = view === "matrix" && group === fallback;
     const subjects = shared ? [...names, "skaters without a spot"] : names;
-    const against = shared ? group.replace("his ", "their ") : group;
+    const against = exceptionGroup(group, mode);
     exceptions.push(joinNames(subjects) + (subjects.length === 1 ? " is" : " are") + " ranked against " + against);
   }
   if (fallback && view === "matrix" && !ratingGroups.has(fallback)) {
-    exceptions.push("Skaters without a spot are ranked against " + fallback.replace("his ", "their "));
+    exceptions.push("Skaters without a spot are ranked against " + exceptionGroup(fallback, mode));
   }
   const label = [...clauses, ...exceptions].join(". ");
   if (!label) return unavailable;
@@ -197,11 +205,11 @@ function describe(evidence: Evidence[], view: View, mode?: Mode) {
 }
 
 export function matrixRankBasis(rows: PlayerMatrixRow[], mode: Mode, visibleMetrics: readonly string[], context?: SkaterRankContext) {
-  return describe(rows.flatMap(row => rowEvidence(row, mode, visibleMetrics, true, context)), "matrix", mode);
+  return describe(rows.flatMap(row => rowEvidence(row, mode, visibleMetrics, true, context)), "matrix", mode, context);
 }
 
 export function snapshotRankBasis(row: PlayerMatrixRow, mode: Mode, context?: SkaterRankContext) {
-  return describe(rowEvidence(row, mode, Object.keys(row.metrics), false, context), "snapshot", mode);
+  return describe(rowEvidence(row, mode, Object.keys(row.metrics), false, context), "snapshot", mode, context);
 }
 
 export function comparisonRankBasis(rows: (PlayerMatrixRow | null)[], metric: string, context?: SkaterRankContext) {
