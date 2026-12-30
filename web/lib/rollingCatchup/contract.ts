@@ -10,7 +10,7 @@ export const BUDGET = { claimMs: 180_000, deadlineMs: 220_000, functionMs: 240_0
 export type ClaimedUnit = { unitId: number; playerId: number; token: number; start: string; reasons: string[] };
 export type ClaimResult = { held: string | null; cutoff?: string; taken?: number; units: ClaimedUnit[] };
 export type CommitResult =
-  | { outcome: "committed"; written: number; noop: number; deleted: number; state: string }
+  | { outcome: "committed"; databaseStartedMs?: number; written: number; noop: number; deleted: number; state: string }
   | { outcome: "stale_commit_rejected" }
   | { outcome: "input_drift_rejected" }
   | { outcome: "gate_held"; reason: string };
@@ -33,7 +33,7 @@ export type TickTelemetry = {
   runId: string; mode: string; gitSha: string; closureSha256: string; inputHighWater: string;
   changesConsumed: number; unitsEnqueued: number; unitsClaimed: number; playersProcessed: number; playersRemaining: number; playersAbandoned: number;
   rowsWouldWrite: number; rowsWouldDelete: number; rowsWritten: number; rowsNoop: number; rowsDeleted: number; unitErrors: number;
-  releaseOwnershipLost: number; changedReads: number; reorderedReads: number; parkedReads: number;
+  lateSaveAcks: number; releaseOwnershipLost: number; changedReads: number; reorderedReads: number; parkedReads: number;
   staleCommits: number; driftRejections: number; sweepCompared: number; sweepMismatched: number; otherWriterPlayers: number; killedTicks: number;
   deferredK1: number; needsApproval: number; absorbedWithoutApproval: number; unitsFailedState: number;
   resumePosition: string; coverage: string; coverageReasons: string; caughtUp: boolean; runnableExhausted: boolean; stopReason: string;

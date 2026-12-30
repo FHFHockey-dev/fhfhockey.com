@@ -293,7 +293,7 @@ export const defineTickSuite = (label: string, stampTriggers: boolean) => descri
       expect(max).toBe(1); // no committed pair was written twice
     });
 
-    describe("stops at 17:15Z with no write after it, by the database's clock", () => {
+    describe("checks admission and the 17:15Z stop by the database clock", () => {
       const iso = (ms: number) => new Date(ms).toISOString();
       const databaseNow = async () => Math.ceil((await world.sql<{ ms: number }>("select (extract(epoch from clock_timestamp()) * 1000)::float8 as ms"))[0].ms);
       const waitUntil = (ms: number) => `pg_catalog.pg_sleep(greatest(0, extract(epoch from timestamptz '${iso(ms)}' - pg_catalog.clock_timestamp())) + 0.002)`;
@@ -313,6 +313,71 @@ export const defineTickSuite = (label: string, stampTriggers: boolean) => descri
         expect(await world.differenceFromRebuild()).toEqual(NO_DIFFERENCE);
         return first;
       };
+
+      const directStore = (runId: string) => createCatchupStore({ rpc: async (_name, a) => ({
+        data: (await world.sql("select public.rolling_catchup_commit($1,$2,$3,$4,$5,$6,$7,$8) as result",
+          [a.p_run, a.p_unit, a.p_token, a.p_through, JSON.stringify(a.p_metrics), JSON.stringify(a.p_support), a.p_not_after, a.p_inputs]))[0].result,
+        error: null,
+      }) }, runId, SEASON);
+      // A fresh copy of the settled database per case. Test only once across the two suites.
+      if (stampTriggers) {
+        const paths = ["rest", "direct"] as const;
+        const delays = [1.5, 12, 20];
+        const cases = paths.flatMap(path => ["save", "deferred"].flatMap(stage => delays.map(delay => ({path, stage, delay}))));
+        cases.push({path: "rest", stage: "lock", delay: 12});
+        it.each(cases)("admission: $path $stage $delay seconds", async ({path, stage, delay}) => {
+          await correct();
+          const before = await world.pairs("true");
+          const runId = randomUUID();
+          const store = createCatchupStore(createClient(lab.shim.url, "local-test-key", { auth: { persistSession: false } }) as unknown as RpcClient, runId, SEASON);
+          if (stage !== "lock") {
+            await world.sql(`create function public.pause_progress() returns trigger language plpgsql as $$ begin
+              perform pg_sleep(${delay}); return new; end $$;
+              create ${stage === "save" ? "trigger pause before" : "constraint trigger pause after"} update of progress_date
+              on rolling_catchup.units ${stage === "save" ? "" : "deferrable initially deferred"}
+              for each row when (old.state = 'claimed') execute function public.pause_progress()`);
+          }
+          let observed = "", elapsed = 0, visibleBy = 0;
+          const commit: CatchupStore["commit"] = async args => {
+            if (observed) throw Error("ROLLING_CATCHUP_HARD_STOP");
+            const lock = stage === "lock" ? await world.db.connect() : null;
+            if (lock) {
+              await lock.query("begin");
+              await lock.query("select 1 from rolling_catchup.units where unit_id=$1 for update", [args.unitId]);
+            }
+            const start = await databaseNow();
+            const admission = start + 1000;
+            try {
+              const result = await (path === "rest" ? store : directStore(runId)).commit({ ...args, notAfterMs: admission });
+              observed = result.outcome;
+              return result;
+            } catch (error) {
+              observed = String(error);
+              throw Error("ROLLING_CATCHUP_HARD_STOP"); // no retry of the injected stall
+            } finally {
+              if (lock) await lock.end();
+              elapsed = await databaseNow() - start;
+              visibleBy = elapsed - 16000;
+            }
+          };
+          await world.tick({ runId, concurrency: 1, store: { ...store, commit } });
+          console.info("admission", path, stage, delay, observed, elapsed, visibleBy);
+          const stored = await world.pairs("true");
+          if (path === "rest" && delay >= 12) {
+            expect(observed).toMatch(/statement timeout/);
+            expect(elapsed).toBeGreaterThanOrEqual(11900);
+            expect(elapsed).toBeLessThan(16000);
+            expect(stored).toEqual(before);
+          } else if (delay === 20) {
+            expect(observed).toMatch(/ROLLING_CATCHUP_HARD_STOP/);
+            expect(stored).toEqual(before);
+          } else {
+            expect(observed).toBe("committed");
+            expect(visibleBy).toBeLessThan(0);
+            expect(stored).not.toEqual(before);
+          }
+        });
+      }
 
       it("before the first batch: nothing is written, and the next day does the whole player", async () => {
         await correct();
@@ -348,24 +413,26 @@ export const defineTickSuite = (label: string, stampTriggers: boolean) => descri
         const store = createCatchupStore(createClient(lab.shim.url, "local-test-key", { auth: { persistSession: false } }) as unknown as RpcClient, runId, SEASON);
         const asked: number[] = [], answers: string[] = [];
         // The limit is set once the first batch has been answered, so no machine is too slow or too fast for this test.
-        let limit = hardStopAt;
+        let limit = hardStopAt - 15_000;
         const commit: CatchupStore["commit"] = async (args) => {
           asked.push(args.notAfterMs);
           if (answers.length === 1) {
             limit = await databaseNow() + (inside ? 2_000 : 0);
             // The progress is a batch's last write: holding it there until the limit leaves only the closing check.
-            if (inside) await world.sql(`create function public.wait_for_limit() returns trigger language plpgsql as $$ begin perform ${waitUntil(limit)}; return new; end $$;
+            if (inside) await world.sql(`create function public.wait_for_limit() returns trigger language plpgsql as $$ begin perform ${waitUntil(limit + 15_000)}; return new; end $$;
               create trigger zz_wait_for_limit before update of progress_date on rolling_catchup.units for each row execute function public.wait_for_limit()`);
             else await world.sql(`select ${waitUntil(limit)}`);
           }
           try {
-            const result = await store.commit({ ...args, notAfterMs: limit });
+            // Exercise the final clock check directly. HTTP cuts the 17 s stall off at 12 s.
+            const transport = inside && answers.length === 1 ? directStore(runId) : store;
+            const result = await transport.commit({ ...args, notAfterMs: limit });
             answers.push(result.outcome === "gate_held" ? result.reason : result.outcome);
             return result;
           } catch (error) { answers.push(String(error)); throw error; }
         };
         const tick = await world.tick({ runId, hardStopAt, lastTick: true, maxPairs: 10, concurrency: 1, store: { ...store, commit } });
-        expect(new Set(asked)).toEqual(new Set([hardStopAt])); // the tick gives every batch its own limit
+        expect(new Set(asked)).toEqual(new Set([hardStopAt - 15_000])); // the tick gives every batch its own limit
         expect(tick.outcome).toBe("continued");
         expect(inside ? answers[1].includes("ROLLING_CATCHUP_HARD_STOP") : answers[1] === "hard_stop").toBe(true);
         expect(answers[0]).toBe("committed");

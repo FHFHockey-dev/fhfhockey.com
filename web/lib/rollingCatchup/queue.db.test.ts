@@ -25,11 +25,11 @@ describe.skipIf(!hasLocalPostgres)("the queue migration", () => {
     await db.drop();
   });
 
-  it("gives every tick function its own 30 s statement timeout and an empty search path", async () => {
+  it("sets only the save timeout to 12 s and an empty search path", async () => {
     const db = await cluster.database();
     const { rows } = await db.owner.query("select proname, proconfig, prosecdef from pg_proc where pronamespace = 'public'::regnamespace and starts_with(proname, 'rolling_catchup_')");
     expect(rows).toHaveLength(13);
-    for (const row of rows) expect(row, row.proname).toMatchObject({ prosecdef: true, proconfig: expect.arrayContaining(['search_path=""', "statement_timeout=30s"]) });
+    for (const row of rows) expect(row, row.proname).toMatchObject({ prosecdef: true, proconfig: expect.arrayContaining(['search_path=""', row.proname === "rolling_catchup_commit" ? "statement_timeout=12s" : "statement_timeout=30s"]) });
     await db.drop();
   });
 

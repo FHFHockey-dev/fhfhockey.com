@@ -66,9 +66,13 @@ async function answer(client: PoolClient, method: string, url: URL, body: string
     const name = path.slice(4);
     const args = body ? JSON.parse(body) as Record<string, unknown> : {};
     const { rows: [fn] } = await client.query(
-      `select p.proargnames as names, p.proretset as retset, array(select pg_catalog.format_type(t, null) from unnest(p.proargtypes) with ordinality u(t, i) order by i) as types
+      `select (select split_part(k, '=', 2) from unnest(p.proconfig) k where k like 'statement_timeout=%') as request_timeout,
+              p.proargnames as names, p.proretset as retset, array(select pg_catalog.format_type(t, null) from unnest(p.proargtypes) with ordinality u(t, i) order by i) as types
          from pg_catalog.pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = $1`, [name]);
     if (!fn) throw Object.assign(new Error(`Could not find the function public.${name}`), { code: "PGRST202", status: 404 });
+    // PostgREST hoists the routine setting into the request transaction.
+    // A SET on the routine alone is too late to arm this statement's timer.
+    if (fn.request_timeout) await client.query("select set_config('statement_timeout', $1, true)", [fn.request_timeout]);
     const inputs = (fn.names ?? []).slice(0, fn.types.length) as string[];
     const unknown = Object.keys(args).filter((key) => !inputs.includes(key));
     if (unknown.length) throw Object.assign(new Error(`Unknown argument ${unknown.join(",")}`), { code: "PGRST202", status: 404 });

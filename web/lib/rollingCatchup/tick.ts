@@ -8,7 +8,7 @@ import type { CatchupStore } from "./store";
 
 export type TickOptions = {
   runId: string; mode: CatchupMode; season: number; gitSha: string; closureSha256: string;
-  /** Epoch ms: no commit starts or finishes after this (17:15Z). */
+  /** Absolute stop in epoch ms (17:15Z). Stop admitting saves 15 seconds earlier. */
   hardStopAt: number;
   /** The day's last scheduled start: work still held now was held all day. */
   lastTick?: boolean;
@@ -24,13 +24,14 @@ export async function runCatchupTick(options: TickOptions): Promise<TickResult> 
   const { store, runId, season } = options;
   const now = options.now ?? Date.now;
   const startedAt = now();
-  const deadlineAt = Math.min(startedAt + (options.deadlineMs ?? BUDGET.deadlineMs), options.hardStopAt);
+  const admission = options.hardStopAt - 15_000;
+  const deadlineAt = Math.min(startedAt + (options.deadlineMs ?? BUDGET.deadlineMs), admission);
   const claimUntil = Math.min(startedAt + (options.claimMs ?? BUDGET.claimMs), deadlineAt);
   const concurrency = options.concurrency ?? 4;
   const telemetry: TickTelemetry = {
     runId, mode: options.mode, gitSha: options.gitSha, closureSha256: options.closureSha256, inputHighWater: "none",
     changesConsumed: 0, unitsEnqueued: 0, unitsClaimed: 0, playersProcessed: 0, playersRemaining: 0, playersAbandoned: 0,
-    rowsWouldWrite: 0, rowsWouldDelete: 0, rowsWritten: 0, rowsNoop: 0, rowsDeleted: 0, unitErrors: 0, releaseOwnershipLost: 0, changedReads: 0, reorderedReads: 0, parkedReads: 0, staleCommits: 0, driftRejections: 0, sweepCompared: 0, sweepMismatched: 0, otherWriterPlayers: 0, killedTicks: 0,
+    rowsWouldWrite: 0, rowsWouldDelete: 0, rowsWritten: 0, rowsNoop: 0, rowsDeleted: 0, unitErrors: 0, lateSaveAcks: 0, releaseOwnershipLost: 0, changedReads: 0, reorderedReads: 0, parkedReads: 0, staleCommits: 0, driftRejections: 0, sweepCompared: 0, sweepMismatched: 0, otherWriterPlayers: 0, killedTicks: 0,
     deferredK1: 0, needsApproval: 0, absorbedWithoutApproval: 0, unitsFailedState: 0,
     resumePosition: "none", coverage: "unknown", coverageReasons: "not_read", caughtUp: false, runnableExhausted: false, stopReason: "none",
   };
@@ -67,7 +68,7 @@ export async function runCatchupTick(options: TickOptions): Promise<TickResult> 
   const abortTimer = setTimeout(() => abort.abort(), Math.max(0, deadlineAt - now()));
 
   const processUnit = async (unit: ClaimedUnit, cutoff: string, shared: SharedReads) => {
-    const release = async (hardStop = now() >= options.hardStopAt) => {
+    const release = async (hardStop = now() >= admission) => {
       timeUp = hardStop ? "hard_stop" : timeUp ?? "budget";
       telemetry.playersAbandoned += 1;
       resume ??= `${unit.playerId}@${unit.start}`;
@@ -81,8 +82,9 @@ export async function runCatchupTick(options: TickOptions): Promise<TickResult> 
       for (const part of packed.shared) if (!(await store.keepShared(part.sha256))) await store.retainShared(part);
       for (const chunk of chunkByDate(value, cutoff, options.maxPairs ?? 60)) {
         if (now() >= deadlineAt) return release();
+        const sent = performance.now();
         const result = await store.commit({ unitId: unit.unitId, token: unit.token, through: chunk.through, metrics: chunk.metrics, support: chunk.support,
-          notAfterMs: options.hardStopAt, inputs: packed.inputs });
+          notAfterMs: admission, inputs: packed.inputs });
         if (result.outcome === "stale_commit_rejected") { telemetry.staleCommits += 1; return; }
         if (result.outcome === "input_drift_rejected") { telemetry.driftRejections += 1; return; }
         if (result.outcome === "gate_held") {
@@ -98,6 +100,14 @@ export async function runCatchupTick(options: TickOptions): Promise<TickResult> 
         } else {
           telemetry.rowsWritten += result.written;
           telemetry.rowsDeleted += result.deleted;
+          // The DB clock at entry plus the entire round trip bounds visibility
+          // even on a slow worker clock. A late reply can also be network delay.
+          const upperBound = result.databaseStartedMs === undefined ? 0 : result.databaseStartedMs + (performance.now() - sent);
+          if (result.written + result.deleted > 0 && Math.max(now(), upperBound) >= options.hardStopAt) {
+            telemetry.lateSaveAcks++;
+            timeUp = "hard_stop";
+            if (result.state === "claimed") return release(true);
+          }
         }
         telemetry.rowsNoop += result.noop;
       }
@@ -118,7 +128,7 @@ export async function runCatchupTick(options: TickOptions): Promise<TickResult> 
   let counts: QueueCounts;
   try {
     for (;;) {
-      if (now() >= claimUntil) { telemetry.stopReason = now() >= options.hardStopAt ? "hard_stop" : "budget"; break; }
+      if (now() >= claimUntil) { telemetry.stopReason = now() >= admission ? "hard_stop" : "budget"; break; }
       const detected = await store.consume(1500);
       telemetry.changesConsumed += detected.consumed;
       telemetry.unitsEnqueued += detected.enqueued;
@@ -177,6 +187,7 @@ export async function runCatchupTick(options: TickOptions): Promise<TickResult> 
   if (held) telemetry.stopReason = held;
   // Every alarm that applies, in one reason: a killed tick is reported only once, so nothing may hide it.
   const alarms = [
+    telemetry.lateSaveAcks ? `late_save_ack:${telemetry.lateSaveAcks}` : null,
     failure ? "error" : null,
     // Coverage and the two below are not tick errors, so they never trip the breaker. They are failures all the same:
     // nobody may read this day as complete, and nobody works on a failed player until somebody retries it.

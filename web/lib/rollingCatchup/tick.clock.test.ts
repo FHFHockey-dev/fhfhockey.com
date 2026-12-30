@@ -16,7 +16,7 @@ const counts: QueueCounts = { mode: "write", by_state: {}, unresolved: 1, runnab
 const unit = (id: number): ClaimedUnit => ({ unitId: id, playerId: 8470000 + id, token: 1, start: "2026-12-01", reasons: [] });
 
 /** Consume number i ends at consumeEnds[i]; every one but the last says there is more. Each claim hands out the same players. */
-async function run(consumeEnds: number[], options: { release?: CatchupStore["release"]; finished?: () => void; lastTick?: boolean; players?: number; hardStopAt?: number; computeMs?: number; commit?: CatchupStore["commit"] } = {}) {
+async function run(consumeEnds: number[], options: { advanceAfterCommit?: number; release?: CatchupStore["release"]; finished?: () => void; lastTick?: boolean; players?: number; hardStopAt?: number; computeMs?: number; commit?: CatchupStore["commit"] } = {}) {
   let clock = 0, consumes = 0, prunes = 0;
   const claims: { at: number; limit: number; lease: number }[] = [], computed: number[] = [], released: number[] = [];
   const store: CatchupStore = {
@@ -33,7 +33,7 @@ async function run(consumeEnds: number[], options: { release?: CatchupStore["rel
       return { held: null, cutoff: "2026-12-20", taken: options.players, units: Array.from({ length: options.players }, (_, index) => unit(index + 1)) };
     },
     keepShared: async () => true, retainShared: async () => true,
-    commit: options.commit ?? (async () => ({ outcome: "committed", written: 1, noop: 0, deleted: 0, state: "done" })),
+    commit: options.commit ? async args => { const saved = await options.commit!(args); clock += options.advanceAfterCommit ?? 0; return saved; } : (async () => ({ outcome: "committed", written: 1, noop: 0, deleted: 0, state: "done" })),
     release: options.release ?? (async (unitId) => { released.push(unitId); return true; }),
     fail: async (_unit, _token, error) => { throw new Error(`counted as an error: ${error}`); },
     checkOutputs: async () => ({ otherWriter: 0, unverified: 0 }), sweep: async () => ({ phase: "done" }) as Awaited<ReturnType<CatchupStore["sweep"]>>,
@@ -128,4 +128,27 @@ it("drains already-started workers but does not dequeue after a release error", 
 it("identifies lost release ownership separately", async () => {
   const {result} = await run([0], {players: 1, release: async () => false, commit: async () => { throw Error("ROLLING_CATCHUP_HARD_STOP"); }});
   expect(result.telemetry).toMatchObject({releaseOwnershipLost: 1});
+});
+
+it("sends the 15-second admission margin and records a late acknowledgement", async () => {
+  let sent = 0;
+  const { result } = await run([0], { players: 1, hardStopAt: 60_000, advanceAfterCommit: 61_000,
+    commit: async args => {
+      sent = args.notAfterMs;
+      return { outcome: "committed", state: "done", written: 1, noop: 0, deleted: 0 };
+    } });
+  expect(sent).toBe(45_000);
+  expect(result).toMatchObject({outcome:"failure", telemetry:{lateSaveAcks:1, stopReason:"late_save_ack:1"}});
+});
+
+it("flags a possibly late save even if the worker clock is slow", async () => {
+  let elapsed = 0;
+  const monotonic = vi.spyOn(performance, "now").mockImplementation(() => elapsed);
+  try {
+    const { result } = await run([0], { players: 1, hardStopAt: 60_000, commit: async () => {
+      elapsed += 17_000;
+      return { outcome: "committed", state: "done", written: 1, noop: 0, deleted: 0, databaseStartedMs: 44_000 };
+    } });
+    expect(result.telemetry.lateSaveAcks).toBe(1);
+  } finally { monotonic.mockRestore(); }
 });

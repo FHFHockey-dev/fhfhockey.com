@@ -45,7 +45,7 @@ export function createCatchupStore(client: RpcClient, runId: string, season: num
     commit: (args: { unitId: number; token: number; through: string; metrics: PairRow[]; support: PairRow[]; notAfterMs: number; inputs: RetainedInputs }) =>
       call<CommitResult>("commit", { p_run: runId, p_unit: args.unitId, p_token: args.token, p_through: args.through, p_metrics: args.metrics, p_support: args.support,
         p_not_after: new Date(args.notAfterMs).toISOString(), p_inputs: args.inputs }, (value) => value?.outcome === "committed"
-          ? [value.written, value.noop, value.deleted].every(count)
+          ? [value.written, value.noop, value.deleted, value.databaseStartedMs].every(count)
           : value?.outcome === "gate_held" ? !!value.reason && typeof value.reason === "string"
           : ["stale_commit_rejected", "input_drift_rejected"].includes(value?.outcome)),
     release: (unitId: number, token: number) => call<boolean>("release", { p_run: runId, p_unit: unitId, p_token: token }, (value) => typeof value === "boolean"),

@@ -651,7 +651,7 @@ begin
     perform rolling_catchup.release_unit(p_unit, false);
     return jsonb_build_object('outcome', 'gate_held', 'reason', 'mode_changed');
   end if;
-  if pg_catalog.clock_timestamp() >= p_not_after then
+  if p_not_after is null or pg_catalog.clock_timestamp() >= p_not_after then
     perform rolling_catchup.release_unit(p_unit, false);
     return jsonb_build_object('outcome', 'gate_held', 'reason', 'hard_stop');
   end if;
@@ -793,8 +793,12 @@ begin
     completed_at = case when next_state in ('done', 'skipped_noop') then pg_catalog.clock_timestamp() end
   where unit_id = p_unit;
   if next_state <> 'claimed' then delete from rolling_catchup.claim_fingerprints where unit_id = p_unit; end if;
-  if pg_catalog.clock_timestamp() >= p_not_after then raise exception using errcode = 'P0001', message = 'ROLLING_CATCHUP_HARD_STOP'; end if;
-  return jsonb_build_object('outcome', 'committed', 'written', written, 'noop', noops, 'deleted', deleted, 'state', next_state);
+  -- p_not_after is the admission boundary. Flush deferred work while the
+  -- request limit still applies, then check the absolute stop before returning.
+  set constraints all immediate;
+  if pg_catalog.clock_timestamp() >= p_not_after + interval '15 seconds' then raise exception using errcode = 'P0001', message = 'ROLLING_CATCHUP_HARD_STOP'; end if;
+  return jsonb_build_object('outcome', 'committed', 'databaseStartedMs', ceil(extract(epoch from stamp) * 1000)::bigint,
+    'written', written, 'noop', noops, 'deleted', deleted, 'state', next_state);
 end $$;
 
 create function public.rolling_catchup_release(p_run uuid, p_unit bigint, p_token bigint) returns boolean
@@ -1141,7 +1145,8 @@ begin
     execute format('revoke all on function %s from public, anon, authenticated, service_role', target);
     execute format('grant execute on function %s to service_role', target);
     -- PostgREST applies a function's own statement_timeout to its request, in place of the authenticator's 8 s.
-    execute format('alter function %s set statement_timeout = %L', target, '30s');
+    execute format('alter function %s set statement_timeout = %L', target,
+      case when (select proname from pg_catalog.pg_proc where oid = target) = 'rolling_catchup_commit' then '12s' else '30s' end);
   end loop;
 end $$;
 commit;
