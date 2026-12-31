@@ -2,8 +2,6 @@ import type {
   PlayerMatrixMetricCell,
   PlayerMatrixResponse,
   PlayerMatrixRow,
-  PlayerMatrixRankScope,
-  PlayerMatrixRankScopes,
 } from "lib/rankings/playerMatrix";
 import {
   formatDeploymentLabel,
@@ -21,7 +19,7 @@ import {
 } from "lib/rankings/skaterCompositeMethodology";
 
 import { getScoreTileTone } from "./matrixScoreFormatting";
-import { snapshotRankBasis, type SkaterRankContext } from "./skaterRankBasis";
+import { snapshotMetricRanks, snapshotRankBasis, type SkaterRankContext } from "./skaterRankBasis";
 
 import styles from "styles/Rankings.module.scss";
 
@@ -71,69 +69,57 @@ function selectedRow(
 
 type SnapshotMetricCell = {
   cell: PlayerMatrixMetricCell;
-  scope: PlayerMatrixRankScope;
+} & ReturnType<typeof snapshotMetricRanks>;
+type RankedSnapshotMetricCell = SnapshotMetricCell & {
+  scope: NonNullable<SnapshotMetricCell["scope"]>;
 };
-
-function scopedRank(args: {
-  rankScopes: PlayerMatrixRankScopes | undefined;
-  fallbackRank: number | null;
-  fallbackPercentile: number | null;
-  fallbackPeerCount: number;
-  mode: SnapshotRankMode;
-}): PlayerMatrixRankScope {
-  const scope = args.rankScopes?.[args.mode];
-  return {
-    rank: scope?.rank ?? args.fallbackRank,
-    percentile: scope?.percentile ?? args.fallbackPercentile,
-    qualifiedPeerCount: scope?.qualifiedPeerCount ?? args.fallbackPeerCount,
-    peerGroupKey: scope?.peerGroupKey ?? null,
-  };
-}
 
 function scopeLabel(mode: SnapshotRankMode) {
   return mode === "deployment" ? "deployment" : "overall";
 }
 
-function metricScope(
-  cell: PlayerMatrixMetricCell,
-  rankMode: SnapshotRankMode,
-) {
-  return scopedRank({
-    rankScopes: cell.rankScopes,
-    fallbackRank: cell.rank,
-    fallbackPercentile: cell.percentile,
-    fallbackPeerCount: cell.qualifiedPeerCount,
-    mode: rankMode,
-  });
+function unavailablePercentile(mode: SnapshotRankMode) {
+  return mode === "deployment" ? "Deployment percentile unavailable" : "Overall percentile unavailable";
+}
+
+function displayMode(mode: SnapshotRankMode) {
+  return mode === "deployment" ? "Deployment" : "Overall";
+}
+
+function metricEntries(row: PlayerMatrixRow, rankMode: SnapshotRankMode, context?: SkaterRankContext): SnapshotMetricCell[] {
+  return Object.values(row.metrics).map((cell) => ({ cell, ...snapshotMetricRanks(row, cell, rankMode, context) }));
 }
 
 function availableMetricCells(
-  row: PlayerMatrixRow,
-  rankMode: SnapshotRankMode,
-): SnapshotMetricCell[] {
-  return Object.values(row.metrics)
-    .map((cell) => ({ cell, scope: metricScope(cell, rankMode) }))
-    .filter(
-      (entry) =>
-        entry.cell.availabilityState === "available" &&
-        entry.scope.percentile != null,
-    )
-    .sort((a, b) => (b.scope.percentile ?? 0) - (a.scope.percentile ?? 0));
+  entries: SnapshotMetricCell[],
+): RankedSnapshotMetricCell[] {
+  return entries.filter((entry): entry is RankedSnapshotMetricCell => entry.scope != null)
+    .sort((a, b) => b.scope.percentile - a.scope.percentile);
 }
 
-function topStrengths(row: PlayerMatrixRow, rankMode: SnapshotRankMode) {
-  const cells = availableMetricCells(row, rankMode);
-  const elite = cells
-    .filter((entry) => (entry.scope.percentile ?? 0) >= 80)
-    .slice(0, 4);
+function topStrengths(entries: SnapshotMetricCell[]) {
+  const cells = availableMetricCells(entries);
+  const elite = cells.filter((entry) => entry.scope.percentile >= 80).slice(0, 4);
   return elite.length > 0 ? elite : cells.slice(0, 3);
 }
 
-function weakSpots(row: PlayerMatrixRow, rankMode: SnapshotRankMode) {
-  return availableMetricCells(row, rankMode)
-    .sort((a, b) => (a.scope.percentile ?? 0) - (b.scope.percentile ?? 0))
-    .filter((entry) => (entry.scope.percentile ?? 0) <= 39)
+function weakSpots(entries: SnapshotMetricCell[]) {
+  return availableMetricCells(entries)
+    .sort((a, b) => a.scope.percentile - b.scope.percentile)
+    .filter((entry) => entry.scope.percentile <= 39)
     .slice(0, 4);
+}
+
+// These scores (and the unranked tier / optional luck index) are not
+// ordinary statistic scopes. Their own cards disclose availability.
+const SNAPSHOT_COMPOSITE_METRICS = new Set([
+  "offense_rating", "defense_rating", "mcm_score", "beast_tier",
+  "shoot_first_score", "pass_first_score", "play_driver_score", "results_luck_index",
+]);
+
+function missingScope(entries: SnapshotMetricCell[]) {
+  return !entries.length || entries.some((entry) =>
+    !SNAPSHOT_COMPOSITE_METRICS.has(entry.cell.metricKey) && entry.scope == null);
 }
 
 function caveats(row: PlayerMatrixRow) {
@@ -158,17 +144,23 @@ function caveats(row: PlayerMatrixRow) {
   return Array.from(notes).slice(0, 5);
 }
 
-function profileSummary(row: PlayerMatrixRow, rankMode: SnapshotRankMode) {
-  const strengths = topStrengths(row, rankMode);
-  const weak = weakSpots(row, rankMode);
-  if (!strengths.length) return "No live percentile strengths are available in this context.";
+function profileSummary(entries: SnapshotMetricCell[], rankMode: SnapshotRankMode) {
+  const strengths = topStrengths(entries);
+  const weak = weakSpots(entries);
+  const missing = missingScope(entries);
+  if (!strengths.length) {
+    return missing ? `None of these stats have a ${displayMode(rankMode)} value.`
+      : "No live strengths are available for this filter set.";
+  }
 
   const leader = strengths[0];
   const strengthText = `${leader.cell.fullLabel} (${formatPercentile(leader.scope.percentile)} ${scopeLabel(rankMode)})`;
   if (!weak.length) {
-    return `Best live signal is ${strengthText}; no major weak spot appears in the visible metric set.`;
+    return missing
+      ? `Best live signal is ${strengthText}. Some stats have no ${displayMode(rankMode)} value. Weak spots cannot be ruled out.`
+      : `Best live signal is ${strengthText}; no major weak spot appears in the visible metric set.`;
   }
-  return `Best live signal is ${strengthText}; weakest visible area is ${weak[0].cell.fullLabel} (${formatPercentile(weak[0].scope.percentile)} ${scopeLabel(rankMode)}).`;
+  return `Best live signal is ${strengthText}; weakest visible area is ${weak[0].cell.fullLabel} (${formatPercentile(weak[0].scope.percentile)} ${scopeLabel(rankMode)}).${missing ? ` Some stats have no ${displayMode(rankMode)} value.` : ""}`;
 }
 
 function sourceState(cell: PlayerMatrixMetricCell) {
@@ -179,7 +171,7 @@ function sourceState(cell: PlayerMatrixMetricCell) {
 }
 
 function metricBullet(
-  entry: SnapshotMetricCell,
+  entry: RankedSnapshotMetricCell,
   mode: "strength" | "weakness",
   rankMode: SnapshotRankMode,
 ) {
@@ -210,7 +202,7 @@ function MetricList({
   rankMode,
 }: {
   title: string;
-  cells: SnapshotMetricCell[];
+  cells: RankedSnapshotMetricCell[];
   emptyText: string;
   mode: "strength" | "weakness";
   rankMode: SnapshotRankMode;
@@ -233,16 +225,17 @@ function MetricList({
   );
 }
 
-function snapshotMetricCells(
-  row: PlayerMatrixRow,
-  rankMode: SnapshotRankMode,
-): SnapshotMetricCell[] {
+function snapshotMetricCells(entries: SnapshotMetricCell[]): SnapshotMetricCell[] {
   const preferred = SNAPSHOT_METRICS.flatMap((metricKey) => {
-    const cell = row.metrics[metricKey];
-    return cell ? [{ cell, scope: metricScope(cell, rankMode) }] : [];
+    const entry = entries.find(({ cell }) => cell.metricKey === metricKey);
+    return entry ? [entry] : [];
   });
   if (preferred.length > 0) return preferred;
-  return availableMetricCells(row, rankMode).slice(0, 8);
+  return [...availableMetricCells(entries), ...entries.filter((entry) => !entry.scope)].slice(0, 8);
+}
+
+function cohortLabel(cohort: NonNullable<SnapshotMetricCell["cohort"]>) {
+  return `${formatPercentile(cohort.percentile)} among ${cohort.against}`;
 }
 
 function statusLabel(value: number | string | null | undefined) {
@@ -260,6 +253,7 @@ function compositeCards(row: PlayerMatrixRow) {
   return [
     {
       title: "Offense Rating",
+      metricKey: "offense_rating",
       value: row.composite?.offenseRating == null ? null : row.composite.offenseRating.toFixed(1),
       text: row.composite?.offenseRating == null
         ? row.composite
@@ -269,6 +263,7 @@ function compositeCards(row: PlayerMatrixRow) {
     },
     {
       title: "Defensive Impact",
+      metricKey: "defense_rating",
       value: row.composite?.defenseRating == null ? null : row.composite.defenseRating.toFixed(1),
       text: row.composite?.defenseRating == null
         ? row.composite
@@ -278,6 +273,7 @@ function compositeCards(row: PlayerMatrixRow) {
     },
     {
       title: "MCM / BEAST",
+      metricKey: "mcm_score",
       value: row.composite?.beastTier
         ? `${row.composite.beastTier} · ${row.composite.mcmScore?.toFixed(1) ?? "-"}`
         : row.composite?.mcmScore?.toFixed(1) ?? null,
@@ -287,6 +283,7 @@ function compositeCards(row: PlayerMatrixRow) {
     },
     {
       title: "Results Luck Index",
+      metricKey: "results_luck_index",
       value: row.composite?.resultsLuckIndex == null
         ? null
         : row.composite.resultsLuckIndex.toFixed(1),
@@ -321,10 +318,13 @@ export default function PlayerSnapshotPanel({
     );
   }
 
-  const strengths = topStrengths(row, rankMode);
-  const weaknesses = weakSpots(row, rankMode);
+  const context = rankContext ?? payload?.request;
+  const entries = metricEntries(row, rankMode, context);
+  const strengths = topStrengths(entries);
+  const weaknesses = weakSpots(entries);
+  const missing = missingScope(entries);
   const caveatItems = caveats(row);
-  const metricCells = snapshotMetricCells(row, rankMode);
+  const metricCells = snapshotMetricCells(entries);
   const cards = compositeCards(row);
 
   return (
@@ -360,7 +360,7 @@ export default function PlayerSnapshotPanel({
           <dt>Deployment</dt>
           <dd>
             {formatDeploymentLabel(row.deployment)}
-            <p className={styles.snapshotMuted}>{snapshotRankBasis(row, rankMode, rankContext ?? payload?.request)}</p>
+            <p className={styles.snapshotMuted}>{snapshotRankBasis(row, rankMode, context)}</p>
           </dd>
         </div>
         <div>
@@ -379,13 +379,13 @@ export default function PlayerSnapshotPanel({
 
       <section className={styles.snapshotProfile}>
         <h3>Profile Read</h3>
-        <p>{profileSummary(row, rankMode)}</p>
+        <p>{profileSummary(entries, rankMode)}</p>
       </section>
 
       <MetricList
         title="Live Strengths"
         cells={strengths}
-        emptyText="No live strengths are available for this filter set."
+        emptyText={missing ? `${unavailablePercentile(rankMode)} for the visible metric set.` : "No live strengths are available for this filter set."}
         mode="strength"
         rankMode={rankMode}
       />
@@ -393,7 +393,7 @@ export default function PlayerSnapshotPanel({
       <MetricList
         title="Weak Spots"
         cells={weaknesses}
-        emptyText="No sub-40th percentile weak spot appears in the visible metric set."
+        emptyText={missing ? `${unavailablePercentile(rankMode)} for some or all metrics; weak spots cannot be ruled out.` : "No sub-40th percentile weak spot appears in the visible metric set."}
         mode="weakness"
         rankMode={rankMode}
       />
@@ -413,41 +413,47 @@ export default function PlayerSnapshotPanel({
 
       <section className={styles.snapshotMetricBars} aria-label="Key advanced metrics">
         <h3>Key Metric Percentiles</h3>
-        {metricCells.map(({ cell, scope }) => {
-          const pct = scope.percentile ?? 0;
-          return (
-            <div
-              key={cell.metricKey}
-              className={`${styles.snapshotMetricBar} ${
-                cell.availabilityState === "available"
-                  ? getScoreTileTone(scope.percentile)
-                  : styles.scoreToneMuted
-              }`}
-            >
-              <span>{cell.shortLabel}</span>
-              <div>
-                <i style={{ width: `${Math.max(4, Math.min(100, pct))}%` }} />
-              </div>
-              <strong>
-                {cell.availabilityState === "available"
-                  ? formatPercentile(scope.percentile)
-                  : "N/A"}
-              </strong>
+        {metricCells.map(({ cell, scope, cohort }) => (
+          <div
+            key={cell.metricKey}
+            className={`${styles.snapshotMetricBar} ${scope ? getScoreTileTone(scope.percentile) : styles.scoreToneMuted}`}
+          >
+            <span>{cell.shortLabel}</span>
+            <div>
+              <i style={{ width: `${scope?.percentile ?? 0}%` }} />
             </div>
-          );
-        })}
+            <strong>{scope ? formatPercentile(scope.percentile) : "–"}</strong>
+            {!scope && (
+              <small className={styles.snapshotMetricContext}>
+                {`No ${displayMode(rankMode)} value${cohort ? " · " + cohortLabel(cohort) : ""}`}
+              </small>
+            )}
+          </div>
+        ))}
       </section>
 
       <section className={styles.snapshotScores} aria-label="Composite status">
         <h3>Composite Status</h3>
         <div>
-          {cards.map((card) => (
-            <article key={card.title} className={styles.snapshotScoreCard}>
-              <span>{card.title}</span>
-              <strong>{statusLabel(card.value)}</strong>
-              <small>{card.text}</small>
-            </article>
-          ))}
+          {cards.map((card) => {
+            const entry = entries.find(({ cell }) => cell.metricKey === card.metricKey);
+            return (
+              <article key={card.title} className={styles.snapshotScoreCard}>
+                <span>{card.title}</span>
+                <strong>{statusLabel(card.value)}</strong>
+                <small>{card.text}</small>
+                {entry?.cohort && (
+                  <small>
+                    {cohortLabel(entry.cohort)}
+                    {!entry.scope && ` · no ${displayMode(rankMode)} value`}
+                  </small>
+                )}
+                {(entry || card.value != null) && !entry?.scope && !entry?.cohort && (
+                  <small>{`No ${displayMode(rankMode)} value`}</small>
+                )}
+              </article>
+            );
+          })}
         </div>
       </section>
     </aside>

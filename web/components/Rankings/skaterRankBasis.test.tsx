@@ -146,17 +146,23 @@ describe("skater rank basis on the existing three readers", () => {
     expectLabels(draw([row]), [groupText.defense,"Ranked with defensemen",groupText.defense]);
   });
 
-  it("identifies mixed groups if rank and percentile use different pools", () => {
+  it("identifies mixed groups in Matrix but never pairs a rank and percentile from two pools in Snapshot", () => {
     const row = skater("all");
     const partial = {rank: 1, percentile: null, peerGroupKey: "L1", qualifiedPeerCount: 7};
     row.sort.rankScopes = row.metrics[metric].rankScopes = {overall: null, deployment: partial};
-    expectLabels(draw([row]), [groupText.mixed,groupText.snapshotMixed,groupText.all]);
+    const html = draw([row]);
+    expectLabels(html, [groupText.mixed,"Ranked with all skaters",groupText.all]);
+    expect(html[1]).toContain("No Deployment value · 75.0% among all skaters");
+    expect(html[1]).not.toContain("75.0% deployment percentile");
   });
 
   it("treats an unlabelled scoped value as unknown, without matching by number", () => {
     const row = skater("L1");
     row.metrics[metric].rankScopes!.deployment!.peerGroupKey = null;
-    expectLabels(draw([row]), [groupText.unknown,groupText.unknown,groupText.ev]);
+    const html = draw([row]);
+    expectLabels(html, [groupText.unknown,shortLine,groupText.ev]);
+    expect(html[1]).toContain("No Deployment value · 75.0% among first lines across the league");
+    expect(html[1]).not.toContain("75.0% deployment percentile");
   });
 
   it("does not invent a last-game role from a conflicting EV badge", () => {
@@ -175,7 +181,10 @@ describe("skater rank basis on the existing three readers", () => {
     const row = skater("L1");
     row.metrics.goals_per_60 = {...row.metrics[metric], metricKey: "goals_per_60",
       rankScopes: {overall: null, deployment: {rank: 2, percentile: 70, qualifiedPeerCount: 8, peerGroupKey: "all"}}};
-    expectLabels(draw([row]), [groupText.ev, groupText.snapshotMixed, groupText.ev]);
+    const actual = draw([row]);
+    expectLabels(actual, [groupText.ev, shortLine, groupText.ev]);
+    expect(actual[1]).toContain("No Deployment value");
+    expect(actual[1]).not.toContain("70.0% deployment percentile");
     const page = matrix([row]);
     page.meta.metricColumns.push(getMatrixMetricColumn("goals_per_60")!);
     const html = renderToStaticMarkup(<PlayerMatrixTable payload={page} selectedPlayerId={701} isLoading={false}
@@ -310,11 +319,13 @@ describe("league and team pools of the displayed skater numbers", () => {
     row.metrics.offense_rating.rankScopes!.deployment = {
       rank: 1, percentile: null, peerGroupKey: "forward", qualifiedPeerCount: 7,
     };
-    expectLabels(draw([row], "deployment", page), [
+    const actual = draw([row], "deployment", page);
+    expectLabels(actual, [
       "Each skater is ranked against his own group; it can differ by column.",
-      "Ranked with his own group; it can differ by column.",
+      shortLine + ". Off is ranked against all skaters.",
       "Each skater is ranked against all skaters.",
     ]);
+    expect(actual[1]).toContain("75.0% among all skaters · no Deployment value");
   });
 
   it.each([["F", "forwards"], ["D", "defensemen"]] as const)("names both team and %s in all three readers", (position, noun) => {
@@ -486,7 +497,10 @@ it("withholds an indistinguishable team Overall fallback while naming the raw fi
   const row = skater("8100");
   const page = seasonPage([row]);
   Object.assign(page.request, {teamId: 8100, deployment: "L1", peerGroupType: "team"});
-  expectLabels(draw([row], "overall", page), [
-    groupText.unknown, groupText.unknown, "Each skater is ranked against his team's first line",
+  const html = draw([row], "overall", page);
+  expectLabels(html, [
+    groupText.unknown, "Ranked with his team's first line", "Each skater is ranked against his team's first line",
   ]);
+  expect(html[1].replaceAll("&#x27;", "'")).toContain("No Overall value · 75.0% among his team's first line");
+  expect(html[1]).not.toContain("75.0% overall percentile");
 });

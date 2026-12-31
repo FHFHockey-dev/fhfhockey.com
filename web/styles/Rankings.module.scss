@@ -2382,6 +2382,14 @@ td.stickyPlayerCell {
   }
 }
 
+.snapshotMetricContext {
+  grid-column: 2 / -1;
+  color: $text-soft;
+  font-size: 11px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
 .snapshotBullets {
   ul {
     margin: 0;

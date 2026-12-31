@@ -1,4 +1,4 @@
-import type { PlayerMatrixMetricCell, PlayerMatrixRequest, PlayerMatrixRow } from "lib/rankings/playerMatrix";
+import type { PlayerMatrixMetricCell, PlayerMatrixRankScope, PlayerMatrixRequest, PlayerMatrixRow } from "lib/rankings/playerMatrix";
 
 type Mode = "overall" | "deployment";
 type View = "matrix" | "snapshot" | "comparison";
@@ -98,6 +98,78 @@ function ratingKey(row: PlayerMatrixRow, context?: SkaterRankContext) {
   if (context.teamId != null || context.team?.trim()) return row.team.id == null ? null : String(row.team.id);
   if (context.deployment !== "all") return context.deployment;
   return context.position === "F" || context.position === "D" ? context.position : "all";
+}
+
+type SnapshotRank = PlayerMatrixRankScope & {
+  rank: number;
+  percentile: number;
+  peerGroupKey: string;
+};
+
+type SnapshotCohort = {
+  percentile: number;
+  against: string;
+};
+
+function completeSnapshotRank(scope: PlayerMatrixRankScope | null | undefined): scope is SnapshotRank {
+  return scope != null && scope.rank != null && Number.isInteger(scope.rank) &&
+    scope.rank > 0 && Number.isInteger(scope.qualifiedPeerCount) &&
+    scope.qualifiedPeerCount >= scope.rank && scope.percentile != null &&
+    Number.isFinite(scope.percentile) && scope.percentile >= 0 &&
+    scope.percentile <= 100 && !!scope.peerGroupKey?.trim();
+}
+
+// A Snapshot's selected percentile must be from that scope. The Matrix can
+// return current-cohort ranks, including separate composite-score midranks;
+// those are useful context, not a substitute for a missing selected scope.
+export function snapshotMetricRanks(
+  row: PlayerMatrixRow, cell: PlayerMatrixMetricCell, mode: Mode, context?: SkaterRankContext,
+): { scope: SnapshotRank | null; cohort: SnapshotCohort | null } {
+  if (cell.availabilityState !== "available" || cell.availabilityReason) {
+    return { scope: null, cohort: null };
+  }
+  const sortDate = row.metrics[row.sort.metricKey]?.snapshotDate;
+  const sameEdition = !!sortDate && cell.snapshotDate === sortDate;
+  const cohortRank = !!ratingNames[cell.metricKey] || cell.metricKey === "results_luck_index";
+  const rawScope = {
+    rank: cell.rank, percentile: cell.percentile, qualifiedPeerCount: cell.qualifiedPeerCount,
+    peerGroupKey: cohortRank ? ratingKey(row, context) ?? null : row.peerGroup?.key ?? null,
+  };
+  const rawPool = completeSnapshotRank(rawScope) && poolFor(row, rawScope.peerGroupKey, context, true);
+  const cohort = rawPool && (!rawPool.gameBased || sameEdition)
+    ? { percentile: rawScope.percentile!, against: rawPool.against }
+    : null;
+
+  // Composite midranks are computed in the current requested cohort (the
+  // producer leaves rankScopes empty). Without a line or unit filter that
+  // cohort is the requested Overall group, not an alternative scope.
+  if (cohortRank && mode === "overall" && context?.deployment === "all" &&
+      rawPool && !rawPool.gameBased && completeSnapshotRank(rawScope)) {
+    return { scope: rawScope, cohort };
+  }
+
+  const selected = cell.rankScopes?.[mode];
+  if (!completeSnapshotRank(selected)) return { scope: null, cohort };
+  const pool = poolFor(row, selected.peerGroupKey, context, false);
+  // The producer can copy the current row into a missing Overall scope.
+  // An identical narrower group and values cannot prove that it was the
+  // requested broader pool. Keep A1's actual-group rule for distinct scopes.
+  const key = selected.peerGroupKey;
+  const onTeam = teamMatches(row, context);
+  const overallMatches = onTeam === true ? key === String(row.team.id)
+    : context?.position === "F" ? key === "F" || key === "forward"
+    : context?.position === "D" ? key === "D" || key === "defense"
+    : context?.position === "all" ? key === "all" || key === "all_skaters"
+    : true;
+  const sameRaw = key === row.peerGroup?.key && selected.rank === cell.rank &&
+    selected.percentile === cell.percentile && selected.qualifiedPeerCount === cell.qualifiedPeerCount;
+  const ambiguousOverallScope = mode === "overall" && !cohortRank && sameRaw &&
+    (!overallMatches || (context && context.deployment !== "all" &&
+      row.team.id != null && key === String(row.team.id)));
+  const selectedPool = pool && (mode === "deployment"
+    ? pool.gameBased && sameEdition
+    : !pool.gameBased && !ambiguousOverallScope);
+  return { scope: selectedPool ? selected : null, cohort };
 }
 
 function readValue(row: PlayerMatrixRow, value: RankedValue, mode: Mode | undefined, context?: SkaterRankContext): Evidence[] {
@@ -209,7 +281,21 @@ export function matrixRankBasis(rows: PlayerMatrixRow[], mode: Mode, visibleMetr
 }
 
 export function snapshotRankBasis(row: PlayerMatrixRow, mode: Mode, context?: SkaterRankContext) {
-  return describe(rowEvidence(row, mode, Object.keys(row.metrics), false, context), "snapshot", mode, context);
+  const evidence: Evidence[] = [];
+  for (const cell of Object.values(row.metrics)) {
+    if (cell.availabilityState !== "available" || cell.availabilityReason) continue;
+    const { scope, cohort } = snapshotMetricRanks(row, cell, mode, context);
+    if (scope) {
+      evidence.push(...readValue(row, { ...cell, rank: null, percentile: null,
+        rankScopes: { overall: null, deployment: null, [mode]: scope } }, mode, context));
+    } else if (cohort) {
+      // The card labels this fallback separately as a current-cohort percentile.
+      evidence.push(...readValue(row, { ...cell, rankScopes: undefined }, mode, context));
+    } else if (cell.rank != null || cell.percentile != null || cell.rankScopes?.[mode]) {
+      evidence.push({ pool: null });
+    }
+  }
+  return describe(evidence.length ? evidence : [{ pool: null }], "snapshot", mode, context);
 }
 
 export function comparisonRankBasis(rows: (PlayerMatrixRow | null)[], metric: string, context?: SkaterRankContext) {
