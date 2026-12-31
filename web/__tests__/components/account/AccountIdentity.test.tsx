@@ -13,10 +13,12 @@ const db = vi.hoisted(() => {
     rows: {} as Record<string, Row[]>,
     requests: [] as Request[],
     hold: null as null | ((request: Request) => Promise<void> | void),
+    afterTeamRead: null as null | (() => Promise<void> | void),
+    teamReceipt: null as null | ((rows: Row[], request: Request) => Row[] | null),
     fail: null as null | ((request: Request) => boolean),
     query: {} as Record<string, string>,
   };
-  const run = async (request: Request, single: boolean) => {
+  const run = async (request: Request, single: boolean, returning: boolean) => {
     state.requests.push(request);
     const fails = state.fail?.(request) ?? false;
     await state.hold?.(request);
@@ -26,6 +28,7 @@ const db = vi.hoisted(() => {
     const match = (row: Row) => mine(row) && Object.entries(request.filters).every(([key, value]) => row[key] === value);
     if (request.op === "select") {
       const found = rows.filter(match).map((row) => ({ ...row }));
+      if (request.table === "user_saved_teams") await state.afterTeamRead?.();
       return { data: single ? (found[0] ?? null) : found, count: found.length, error: null };
     }
     if (request.payload && "user_id" in request.payload && !mine(request.payload)) {
@@ -36,17 +39,22 @@ const db = vi.hoisted(() => {
       if (existing) Object.assign(existing, request.payload);
       else rows.push({ ...request.payload });
     } else if (request.op === "insert") rows.push({ id: `row-${rows.length + 1}`, created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z", ...request.payload });
-    else if (request.op === "update") rows.filter(match).forEach((row) => Object.assign(row, request.payload));
+    else if (request.op === "update") {
+      const changed = rows.filter(match).map((row) => ({ ...Object.assign(row, request.payload) }));
+      if (request.table === "user_saved_teams" && returning) {
+        return { data: state.teamReceipt ? state.teamReceipt(changed, request) : changed, error: null };
+      }
+    }
     else state.rows[request.table] = rows.filter((row) => !match(row));
     return { data: null, error: null };
   };
   const from = (table: string) => {
-    let op = "select"; let payload: Row | undefined; let single = false; const filters: Row = {};
+    let op = "select"; let payload: Row | undefined; let single = false; let returning = false; const filters: Row = {};
     const builder: any = {
-      select: () => builder, order: () => builder, limit: () => builder,
+      select: () => { returning = true; return builder; }, order: () => builder, limit: () => builder,
       eq: (key: string, value: unknown) => { filters[key] = value; return builder; },
       maybeSingle: () => { single = true; return builder; },
-      then: (ok: any, bad: any) => run({ table, op, payload, filters, actor: state.session?.user.id ?? null }, single).then(ok, bad),
+      then: (ok: any, bad: any) => run({ table, op, payload, filters, actor: state.session?.user.id ?? null }, single, returning).then(ok, bad),
     };
     for (const name of ["upsert", "insert", "update", "delete"]) builder[name] = (next?: Row) => { op = name; payload = next; return builder; };
     return builder;
@@ -101,7 +109,7 @@ const failReads = (table: string, id: string) => { db.state.fail = (request) => 
 const formValues = () => [...document.querySelectorAll<HTMLInputElement>("input, textarea")].map((input) => input.value).join("|");
 
 beforeEach(() => {
-  Object.assign(db.state, { session: null, requests: [], hold: null, fail: null, query: {} });
+  Object.assign(db.state, { session: null, requests: [], hold: null, afterTeamRead: null, teamReceipt: null, fail: null, query: {} });
   db.state.listeners.clear();
   db.getSession.mockReset().mockImplementation(async () => ({ data: { session: db.state.session }, error: null }));
   db.state.rows = {
@@ -391,6 +399,100 @@ describe("saved teams", () => {
     await settle();
   };
 
+  it("discards a late return list without waiting for it to show the post-delete list", async () => {
+    const view = await open("saved-teams"); await screen.findByText("Alice Second");
+    const session = deferred();
+    db.getSession.mockImplementationOnce(async () => {
+      await session.promise;
+      return { data: { session: db.state.session }, error: null };
+    });
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[1]);
+    await go(view, "profile"); await screen.findByDisplayValue("Alice Saved");
+    const visit = deferred();
+    db.state.afterTeamRead = vi.fn().mockImplementationOnce(() => visit.promise);
+    await go(view, "saved-teams");
+    await waitFor(() => expect(db.state.afterTeamRead).toHaveBeenCalledOnce());
+    await act(async () => session.release());
+    await screen.findByText('"Alice Second" was removed.');
+    const ready = !!screen.queryByText("Alice Team") && !(screen.getByRole("button", { name: "Save Team" }) as HTMLButtonElement).disabled;
+    await act(async () => visit.release()); await settle();
+    expect(screen.queryByText("Alice Second")).toBeNull();
+    expect(ready).toBe(true);
+    expect(screen.queryByRole("button", { name: "Make Default" })).toBeNull();
+    expect(writes().map((r) => [r.actor, r.op, r.filters.id])).toEqual([["alice", "delete", "alice-second"]]);
+  });
+
+  it.each(["rows", "error"])("keeps the newer visit when an older post-delete read returns %s", async (answer) => {
+    const view = await open("saved-teams"); await screen.findByText("Alice Second");
+    const refresh = deferred();
+    db.state.afterTeamRead = vi.fn().mockImplementationOnce(async () => {
+      await refresh.promise;
+      if (answer === "error") throw new Error("late read failed");
+    });
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[1]);
+    await waitFor(() => expect(db.state.afterTeamRead).toHaveBeenCalledOnce());
+    await go(view, "profile"); await screen.findByDisplayValue("Alice Saved");
+    row("user_saved_teams", "alice")!.name = "Newer name";
+    await go(view, "saved-teams"); await screen.findByText("Newer name");
+    await act(async () => refresh.release()); await settle();
+    expect(screen.getByText("Newer name")).toBeTruthy();
+    expect(screen.queryByText("Alice Team")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect((screen.getByRole("button", { name: "Delete" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(writes().map((r) => [r.actor, r.op, r.filters.id])).toEqual([["alice", "delete", "alice-second"]]);
+  });
+
+  const neutral = "We couldn't load this account's latest details. Refresh the page to continue.";
+  it.each(["Edit", "Edit and promote", "Make Default"])("protects the previous default if the target disappeared during %s", async (action) => {
+    await open("saved-teams"); await screen.findByText("Alice Second");
+    if (action !== "Make Default") {
+      fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[1]); await settle();
+      type("Team Name", "Replacement");
+      if (action === "Edit and promote") fireEvent.click(field("Set as default team"));
+    }
+    db.state.rows.user_saved_teams = db.state.rows.user_saved_teams.filter((team) => team.id !== "alice-second");
+    fireEvent.click(screen.getByRole("button", { name: action === "Make Default" ? action : "Update Saved Team" }));
+    await settle();
+    expect(db.state.rows.user_saved_teams.filter((team) => team.is_default).map((team) => team.id)).toEqual(["alice-team", "bob-team"]);
+    expect(screen.queryByText(/Saved team updated|is now the default team/)).toBeNull();
+    expect(screen.getByRole("alert").textContent).toBe(neutral);
+    expect(writes().map((r) => [r.actor, r.filters])).toEqual([["alice", { id: "alice-second", user_id: "alice" }]]);
+  });
+
+  it.each(["absent", "duplicate", "other row", "other owner", "wrong default"])("rejects a bad target receipt (%s) before clearing the default", async (fault) => {
+    await open("saved-teams"); await screen.findByText("Alice Second");
+    db.state.teamReceipt = ([team]) => {
+      if (fault === "absent") return null;
+      if (fault === "duplicate") return [team, team];
+      if (fault === "other row") return [{ ...team, id: "alice-team" }];
+      if (fault === "other owner") return [{ ...team, user_id: "bob" }];
+      return [{ ...team, is_default: true }];
+    };
+    fireEvent.click(screen.getByRole("button", { name: "Make Default" })); await settle();
+    expect(writes().map((r) => r.filters.id)).toEqual(["alice-second"]);
+    expect(db.state.rows.user_saved_teams.filter((team) => team.is_default).map((team) => team.id)).toEqual(["alice-team", "bob-team"]);
+    expect(screen.getByRole("alert").textContent).toBe(neutral);
+    expect(screen.queryByText(/is now the default team/)).toBeNull();
+  });
+
+  it("does not claim an edit when the returned row still has the old name", async () => {
+    await open("saved-teams"); await screen.findByText("Alice Second");
+    fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[1]); await settle();
+    type("Team Name", "Replacement");
+    db.state.teamReceipt = ([team]) => [{ ...team, name: "Alice Second" }];
+    fireEvent.click(screen.getByRole("button", { name: "Update Saved Team" })); await settle();
+    expect(screen.queryByText("Saved team updated.")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toBe(neutral);
+  });
+
+  it("does not confirm a promotion with no final row returned", async () => {
+    await open("saved-teams"); await screen.findByText("Alice Second");
+    db.state.teamReceipt = (rows, request) => request.payload?.is_default === true ? [] : rows;
+    fireEvent.click(screen.getByRole("button", { name: "Make Default" })); await settle();
+    expect(screen.queryByText(/is now the default team/)).toBeNull();
+    expect(screen.getByRole("alert").textContent).toBe(neutral);
+  });
+
   it("waits for this visit's list before submitting a team", async () => {
     const view = await open("saved-teams"); await screen.findByText("Alice Team");
     await go(view, "profile");
@@ -511,7 +613,13 @@ describe("saved teams", () => {
     expect(aliceTeams().map((team) => team.name)).toEqual(remaining);
     expect(defaults()).toEqual([expectedDefault]);
     expect(row("user_saved_teams", "bob")).toMatchObject({ id: "bob-team", is_default: true });
-    expect(writes().map((request) => request.actor)).toEqual(action === "Delete" ? ["alice", "alice"] : ["alice", "alice", "alice"]);
+    const operations = writes().map((r) => [r.actor, r.op, r.filters.id, r.payload?.is_default]);
+    const initial = action === "Delete" ? [["alice", "delete", "alice-second", undefined]] : [
+      ...(action === "Make Default" ? [["alice", "update", "alice-second", undefined]] : []),
+      ["alice", "update", "alice-team", false],
+      action === "Make Default" ? ["alice", "update", "alice-second", true] : ["alice", "insert", undefined, true],
+    ];
+    expect(operations).toEqual([...initial, ["alice", "delete", "alice-third", undefined]]);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -562,14 +670,19 @@ describe("saved teams", () => {
     expect((screen.getByRole("button", { name: "Save Team" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("stops part-way when the person changes between the two writes of one save", async () => {
+  it.each(["alice-second", "alice-team"])("stops part-way when the person changes after writing %s", async (id) => {
     await open("saved-teams"); await screen.findByText("Alice Team"); await settle();
-    db.state.hold = (request) => { if (request.op === "update") store(person("bob")); };
+    db.state.hold = (request) => {
+      if (request.op === "update" && request.filters.id === id) store(person("bob"));
+    };
     fireEvent.click(screen.getByRole("button", { name: "Make Default" }));
     await settle();
-    expect(writes()).toHaveLength(1);
+    const expected = [["alice", "alice-second"]];
+    if (id === "alice-team") expected.push(["alice", "alice-team"]);
+    expect(writes().map((r) => [r.actor, r.filters.id])).toEqual(expected);
     expect(document.body.textContent).not.toMatch(/nothing was changed/i);
-    expect(writes()[0].actor).toBe("alice");
+    expect(screen.getByRole("alert").textContent).toBe(neutral);
+    expect(row("user_saved_teams", "bob")!.is_default).toBe(true);
   });
 });
 

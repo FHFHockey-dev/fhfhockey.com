@@ -641,11 +641,13 @@ function AccountSettings({ accountId }: { accountId: string }) {
   const providerSyncEligible = syncAccess.status === "ready" && Boolean(syncAccess.access?.eligible);
   const userId = accountId;
   const yahooRead = useRef(0);
+  const savedTeamsRead = useRef(0);
   const latestActions = useRef(new Map<string, symbol>());
   useEffect(() => {
     const actions = latestActions.current;
     return () => {
       actions.clear();
+      savedTeamsRead.current++;
       yahooRead.current++;
     };
   }, []);
@@ -1022,54 +1024,52 @@ function AccountSettings({ accountId }: { accountId: string }) {
     };
   }, [leagueLoadAttempt, userId]);
 
+  // A visit and the refresh after a write can overlap. Only the latest
+  // request owns the list, including its loading and error state.
+  const reloadSavedTeams = useCallback(async (source: "visit" | "action" = "action") => {
+    const read = ++savedTeamsRead.current;
+    if (source === "visit") setIsSavedTeamsLoading(true);
+    const { data, error } = await readAsAccount(userId, () =>
+      supabase
+        .from("user_saved_teams")
+        .select("*")
+        .eq("user_id", userId)
+        .order("created_at", { ascending: false }),
+    ).catch((error: unknown) => ({ data: null, error }));
+
+    if (read !== savedTeamsRead.current) return null;
+    setIsSavedTeamsLoading(false);
+    if (error) {
+      setSavedTeamsRecordState("error");
+      if (source === "action") throw error;
+      return null;
+    }
+
+    const nextTeams = data || [];
+    setSavedTeamsRecordState("present");
+    setSavedTeams(nextTeams);
+    if (source === "visit" && !editingSavedTeamId) {
+      setSavedTeamForm((current) => ({
+        ...current,
+        isDefault: nextTeams.length === 0,
+      }));
+    }
+    return nextTeams;
+  }, [editingSavedTeamId, userId]);
+
   useEffect(() => {
-    if (!userId || activeSection !== "saved-teams") {
-      setSavedTeamsRecordState("unknown");
-      return;
-    }
+    // A refresh while away from this section cannot authorize a new visit.
+    setSavedTeamsRecordState("unknown");
+  }, [activeSection]);
 
-    const currentUserId = userId;
-    let isMounted = true;
-
-    async function loadSavedTeams() {
-      setIsSavedTeamsLoading(true);
-
-      const { data, error } = await readAsAccount(currentUserId, () =>
-        supabase
-          .from("user_saved_teams")
-          .select("*")
-          .eq("user_id", currentUserId)
-          .order("created_at", { ascending: false }),
-      ).catch((error: unknown) => ({ data: null, error }));
-
-      if (!isMounted) {
-        return;
-      }
-
-      if (error) {
-        setSavedTeamsRecordState("error");
-        setIsSavedTeamsLoading(false);
-        return;
-      }
-
-      const nextTeams = data || [];
-      setSavedTeamsRecordState("present");
-      setSavedTeams(nextTeams);
-      if (!editingSavedTeamId) {
-        setSavedTeamForm((current) => ({
-          ...current,
-          isDefault: nextTeams.length === 0,
-        }));
-      }
-      setIsSavedTeamsLoading(false);
-    }
-
-    void loadSavedTeams();
-
+  useEffect(() => {
+    if (!userId || activeSection !== "saved-teams") return;
+    void reloadSavedTeams("visit");
+    const visit = savedTeamsRead.current;
     return () => {
-      isMounted = false;
+      if (visit === savedTeamsRead.current) savedTeamsRead.current++;
     };
-  }, [activeSection, editingSavedTeamId, savedTeamsLoadAttempt, userId]);
+  }, [activeSection, reloadSavedTeams, savedTeamsLoadAttempt, userId]);
 
   useEffect(() => {
     setYahooConnectedAccount(null); setYahooLeagues([]); setYahooTeams([]);
@@ -1376,29 +1376,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
     }));
   }
 
-  async function reloadSavedTeams() {
-    if (!user?.id) {
-      return [];
-    }
-
-    const { data, error } = await readAsAccount(user.id, () =>
-      supabase
-        .from("user_saved_teams")
-        .select("*")
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: false }),
-    );
-
-    if (error) {
-      throw error;
-    }
-
-    const nextTeams = data || [];
-    setSavedTeams(nextTeams);
-    return nextTeams;
-  }
-
-  // A default change spans two writes. Claim the list before React can render
+  // A default change spans multiple writes. Claim the list before React can render
   // disabled buttons so another action cannot cancel the first one midway.
   function beginTeamAction() {
     if (latestActions.current.has("teams")) return null;
@@ -1414,6 +1392,32 @@ function AccountSettings({ accountId }: { accountId: string }) {
     setIsSavedTeamSaving(false);
   }
 
+  async function updateSavedTeam(
+    id: string,
+    changes: Database["public"]["Tables"]["user_saved_teams"]["Update"],
+    expectedDefault: boolean,
+  ) {
+    const { data, error } = await supabase
+      .from("user_saved_teams")
+      .update(changes)
+      .eq("id", id)
+      .eq("user_id", userId)
+      .select("id, user_id, is_default, name");
+
+    const updated = data?.length === 1 ? data[0] : null;
+    if (
+      error ||
+      updated?.id !== id ||
+      updated.user_id !== userId ||
+      updated.is_default !== expectedDefault ||
+      (changes.name !== undefined && updated.name !== changes.name)
+    ) {
+      throw new Error(
+        "We couldn't load this account's latest details. Refresh the page to continue.",
+      );
+    }
+  }
+
   async function clearOtherDefaultSavedTeams(
     isCurrent: () => boolean,
     nextDefaultId?: string | null,
@@ -1422,14 +1426,17 @@ function AccountSettings({ accountId }: { accountId: string }) {
     let cleared = false;
     for (const team of teams) {
       if (!team.is_default || team.id === nextDefaultId) continue;
-      if (cleared) await confirmAccount(userId);
+      if (!cleared && nextDefaultId) {
+        // The unique index permits only one default. Confirm a writable
+        // target first without overwriting any of its editable fields.
+        await requireAccountSession(userId);
+        if (!isCurrent()) return;
+        await updateSavedTeam(nextDefaultId, { id: nextDefaultId }, false);
+      }
+      if (cleared || nextDefaultId) await confirmAccount(userId);
       else await requireAccountSession(userId);
       if (!isCurrent()) return;
-      const { error } = await supabase
-        .from("user_saved_teams")
-        .update({ is_default: false })
-        .eq("id", team.id);
-      if (error) throw error;
+      await updateSavedTeam(team.id, { is_default: false }, false);
       cleared = true;
     }
     return cleared;
@@ -1484,14 +1491,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
       else await requireAccountSession(user.id);
       if (!isCurrent()) return;
       if (editingSavedTeamId) {
-        const { error } = await supabase
-          .from("user_saved_teams")
-          .update(payload)
-          .eq("id", editingSavedTeamId);
-
-        if (error) {
-          throw error;
-        }
+        await updateSavedTeam(editingSavedTeamId, payload, shouldBeDefault);
       } else {
         const { error } = await supabase
           .from("user_saved_teams")
@@ -1548,14 +1548,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
       if (cleared) await confirmAccount(user.id);
       else await requireAccountSession(user.id);
       if (!isCurrent()) return;
-      const { error } = await supabase
-        .from("user_saved_teams")
-        .update({ is_default: true })
-        .eq("id", team.id);
-
-      if (error) {
-        throw error;
-      }
+      await updateSavedTeam(team.id, { is_default: true }, true);
 
       await reloadSavedTeams();
       if (!isCurrent()) return;
@@ -1604,7 +1597,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
       }
 
       const nextTeams = await reloadSavedTeams();
-      if (!isCurrent()) return;
+      if (!isCurrent() || !nextTeams) return;
       if (editingSavedTeamId === team.id) {
         resetSavedTeamForm(nextTeams.length > 0);
       }
@@ -1917,7 +1910,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
 
     try {
       const currentSavedTeams = await reloadSavedTeams();
-      if (!isCurrent()) return;
+      if (!isCurrent() || !currentSavedTeams) return;
       const existingSavedTeam = currentSavedTeams.find(
         (savedTeam) =>
           savedTeam.provider === YAHOO_PROVIDER &&

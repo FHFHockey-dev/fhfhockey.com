@@ -184,22 +184,28 @@ vi.mock("lib/supabase/client", () => ({
             accountState.savedTeamsRows = [row, ...accountState.savedTeamsRows];
             return Promise.resolve({ error: null });
           },
-          update: (payload: any) => ({
-            eq: (field: string, value: string) => {
-              accountState.savedTeamsUpdate(payload, field, value);
-              accountState.savedTeamsRows = accountState.savedTeamsRows.map(
-                (row) =>
-                  row[field] === value
-                    ? {
-                        ...row,
-                        ...payload,
-                        updated_at: "2026-03-27T13:00:00.000Z",
-                      }
-                    : row,
+          update: (payload: any) => {
+            const filters: Record<string, string> = {};
+            const run = () => {
+              accountState.savedTeamsUpdate(payload, "id", filters.id);
+              const changed = accountState.savedTeamsRows.filter((row) =>
+                Object.entries(filters).every(([field, value]) => row[field] === value),
               );
-              return Promise.resolve({ error: null });
-            },
-          }),
+              for (const row of changed) {
+                Object.assign(row, payload, { updated_at: "2026-03-27T13:00:00.000Z" });
+              }
+              return { data: changed, error: null };
+            };
+            const query = {
+              eq(field: string, value: string) {
+                filters[field] = value;
+                return query;
+              },
+              select: run,
+              then: (resolve: (value: ReturnType<typeof run>) => void) => resolve(run()),
+            };
+            return query;
+          },
           delete: () => ({
             eq: (field: string, value: string) => {
               accountState.savedTeamsDelete(field, value);
@@ -1291,6 +1297,11 @@ describe("AccountSettingsPage profile section", () => {
       );
     });
 
+    expect(accountState.savedTeamsUpdate.mock.calls).toEqual([
+      [{ id: "team-2" }, "id", "team-2"],
+      [{ is_default: false }, "id", "team-1"],
+      [expect.objectContaining({ name: "Redraft Rockets", is_default: true }), "id", "team-2"],
+    ]);
     expect(await screen.findByText("Saved team updated.")).toBeTruthy();
     expect(screen.getByText("Redraft Rockets")).toBeTruthy();
   });
