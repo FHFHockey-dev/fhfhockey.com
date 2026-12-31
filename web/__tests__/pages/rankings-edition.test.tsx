@@ -1,7 +1,7 @@
 // The real page on the real readers, with made-up skaters: every part stays on one edition
 // while a publication lands during the load, and in a tab left open past one.
 import React from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { completeRankingMarkers, type FakeDb } from "lib/rankings/__acceptance__/fakeSupabase";
@@ -222,4 +222,29 @@ it("asks seasons without markers exactly as before", async () => {
   db.tables.ranking_publications = []; await open(); await go({ page: "2" });
   expect(vi.mocked(fetch).mock.calls.every(([url]) => !/as_of_date|#/.test(String(url)))).toBe(true);
   expect(names()[0]).toBe(11);
+});
+
+describe("backlog55 R2 real Off column selection with the observed ranked-value gaps", () => {
+  it("sorts by Offense Rating in the real page and gives Comparison a plain group sentence", async()=>{
+    expect(METRICS).toHaveLength(21);
+    // Invented analog of REC's counts-only live gap: SAX has no raw value
+    // and nine in ten composite inputs are missing. Leave other stats valid.
+    for (const row of db.tables.entity_metric_rankings) {
+      if (row.position_group === "defense") row.deployment_bucket = "P1";
+      if (row.metric_key === "sax_percentage" && Number(row.entity_id)%10) row.raw_value=null;
+    }
+    for (const row of db.tables.skater_composite_ratings) {
+      if (Number(row.player_id)%10) row.offense_rating_overall=null;
+    }
+    freshServer();
+    await open();
+    const off=screen.getByRole("button",{name:/^Off$/});
+    expect(off).toBeTruthy();
+    await act(async()=>{fireEvent.click(off);}); await settle(); await settle();
+    expect(new URL(newestAnswer("comparison")!.url,"https://fhfh.test").searchParams.get("sort_metric")).toBe("offense_rating");
+    const cmp=within(screen.getByRole("complementary",{name:"Comparison context"}));
+    expect(cmp.getByText("Each skater is ranked against all skaters.",{exact:true})).toBeTruthy();
+    expect(cmp.queryByText(/for some values the group isn't known/)).toBeNull();
+    expect(screen.getByRole("complementary",{name:"Player snapshot"})).toBeTruthy();
+  });
 });

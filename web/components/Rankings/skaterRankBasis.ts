@@ -200,13 +200,27 @@ function readValue(row: PlayerMatrixRow, value: RankedValue, mode: Mode | undefi
   return evidence;
 }
 
+// A present cell without any rank or percentile is not a ranked value
+// with an unknown group, regardless of its availability/reason metadata.
+// Missing cells or actual partial ranks stay on the conservative path.
+function explicitlyEmpty(cell: PlayerMatrixMetricCell | undefined) {
+  return cell != null &&
+    cell.rank == null && cell.percentile == null &&
+    cell.rankScopes?.overall?.rank == null && cell.rankScopes?.overall?.percentile == null &&
+    cell.rankScopes?.deployment?.rank == null && cell.rankScopes?.deployment?.percentile == null;
+}
+
 function rowEvidence(row: PlayerMatrixRow, mode: Mode, keys: readonly string[], includeSort: boolean, context?: SkaterRankContext) {
   const evidence = includeSort ? readValue(row, row.sort, mode, context) : [];
   for (const key of keys) {
     const cell = row.metrics[key];
     if (cell?.availabilityState === "available" && !cell.availabilityReason) evidence.push(...readValue(row, cell, mode, context));
   }
-  return evidence.length ? evidence : [{pool: null}];
+  if (evidence.length) return evidence;
+  // The sort rank itself is displayed, even when its metric column is hidden.
+  const displayed = includeSort ? [...new Set([...keys, row.sort.metricKey])] : keys;
+  return displayed.length > 0 && displayed.every(key => explicitlyEmpty(row.metrics[key]))
+    ? [] : [{pool: null}];
 }
 
 function sentence(pool: Pool, view: View) {
@@ -277,7 +291,8 @@ function describe(evidence: Evidence[], view: View, mode?: Mode, context?: Skate
 }
 
 export function matrixRankBasis(rows: PlayerMatrixRow[], mode: Mode, visibleMetrics: readonly string[], context?: SkaterRankContext) {
-  return describe(rows.flatMap(row => rowEvidence(row, mode, visibleMetrics, true, context)), "matrix", mode, context);
+  const evidence = rows.flatMap(row => rowEvidence(row, mode, visibleMetrics, true, context));
+  return rows.length > 0 && !evidence.length ? "No ranked values to show." : describe(evidence, "matrix", mode, context);
 }
 
 export function snapshotRankBasis(row: PlayerMatrixRow, mode: Mode, context?: SkaterRankContext) {
@@ -303,7 +318,7 @@ export function comparisonRankBasis(rows: (PlayerMatrixRow | null)[], metric: st
   const evidence = rows.flatMap(row => {
     const cell = row?.metrics[metric];
     const values = row && cell ? readValue(row, cell, undefined, context) : [];
-    return values.length ? values : [{pool: null}];
+    return values.length ? values : explicitlyEmpty(cell) ? [] : [{pool: null}];
   });
-  return describe(evidence, "comparison");
+  return rows.length > 0 && !evidence.length ? "No ranked values to show." : describe(evidence, "comparison");
 }

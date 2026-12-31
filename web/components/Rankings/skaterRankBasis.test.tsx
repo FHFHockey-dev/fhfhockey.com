@@ -175,7 +175,7 @@ describe("skater rank basis on the existing three readers", () => {
     const row = skater("L1");
     row.sort = {...row.sort, rank: null, percentile: null, rankScopes: undefined};
     row.metrics[metric] = {...row.metrics[metric], rank: null, percentile: null, rankScopes: undefined};
-    expectLabels(draw([row]), [groupText.unknown,groupText.unknown,groupText.unknown]);
+    expectLabels(draw([row]), ["No ranked values to show.",groupText.unknown,"No ranked values to show."]);
   });
 
   it("checks the other visible metric groups, independent of the selected sort", () => {
@@ -564,20 +564,121 @@ describe("56B R2 empty values are not unknown ranking groups", () => {
     row.metrics={sax_percentage:row.metrics.sax_percentage};
     row.sort={metricKey:"sax_percentage",rank:null,percentile:null,rankScopes:row.metrics.sax_percentage.rankScopes};
     expect(snapshotRankBasis(row,mode,cleanContext)).toBe(groupText.unknown+".");
-    expect(matrixRankBasis([row],mode,Object.keys(row.metrics),cleanContext)).toBe(groupText.unknown+".");
-    expect(comparisonRankBasis([row],"sax_percentage",cleanContext)).toBe(groupText.unknown+".");
+    expect(matrixRankBasis([row],mode,Object.keys(row.metrics),cleanContext)).toBe("No ranked values to show.");
+    expect(comparisonRankBasis([row],"sax_percentage",cleanContext)).toBe("No ranked values to show.");
   });
 
   it("retains Comparison's exact proven and all-empty group controls", () => {
     const known=saxGapRow(702), blank=saxGapRow();
     Object.assign(known.metrics.sax_percentage,{rank:3,percentile:75,qualifiedPeerCount:9});
     expect(comparisonRankBasis([known],"sax_percentage",cleanContext)).toBe(groupText.all+".");
-    expect(comparisonRankBasis([blank,blank],"sax_percentage",cleanContext)).toBe(groupText.unknown+".");
+    expect(comparisonRankBasis([blank,blank],"sax_percentage",cleanContext)).toBe("No ranked values to show.");
     for (const field of ["rank","percentile"] as const) {
       const unknown=saxGapRow();
       unknown.peerGroup.key="unproved";
       unknown.metrics.sax_percentage[field]=field==="rank"?3:75;
       expect(comparisonRankBasis([known,unknown],"sax_percentage",cleanContext)).toBe(groupText.all+partialGroup+".");
+    }
+  });
+});
+
+// 55: table sorting and showing only SAX, and comparison by SAX. Use the
+// exact previously observed available-empty shape, no real data.
+const saxColumn=getMatrixMetricColumn("sax_percentage")!;
+function saxOnly(id=701, valid=false) {
+  const row=saxGapRow(id);
+  const cell=row.metrics.sax_percentage;
+  if(valid) Object.assign(cell,{rawValue:2.4,formattedValue:"2.4",rank:3,percentile:75,qualifiedPeerCount:9,
+    rankScopes:{overall:{rank:3,percentile:75,qualifiedPeerCount:9,peerGroupKey:"all"},
+      deployment:{rank:3,percentile:75,qualifiedPeerCount:9,peerGroupKey:"L1"}}});
+  row.metrics={sax_percentage:cell};
+  row.sort={metricKey:"sax_percentage",rank:cell.rank,percentile:cell.percentile,rankScopes:cell.rankScopes};
+  return row;
+}
+function saxReaders(rows: PlayerMatrixRow[], mode: "overall"|"deployment") {
+  const page=matrix(rows);
+  Object.assign(page.request,cleanContext,{sortMetric:"sax_percentage"});
+  Object.assign(page.meta,{sortMetric:"sax_percentage",metricColumns:[saxColumn]});
+  const comparison: ContextualRankingComparisonResponse={
+    success:true,version:"contextual_ranking_comparison_v1",status:"available",
+    request:{entity:"skaters",season:20902091,window:"last10",metric:"sax_percentage",subjectCount:rows.length},
+    metricColumns:[{metricKey:"sax_percentage",label:"SAX%",lowerIsBetter:false,source:"invented"}],source:null,
+    subjects:rows.map(row=>({key:String(row.entity.id),label:row.entity.name!,row,status:"available",reason:null,caveats:[]})),caveats:[],
+  };
+  return [
+    renderToStaticMarkup(<PlayerMatrixTable payload={page} selectedPlayerId={701} isLoading={false}
+      rankMode={mode} onPageChange={vi.fn()} onPageSizeChange={vi.fn()} onSelectPlayer={vi.fn()} onSortMetric={vi.fn()}/>),
+    renderToStaticMarkup(<ComparisonSummaryPanel payload={comparison} isLoading={false} rankContext={page.request}/>),
+  ];
+}
+
+describe.each(["overall","deployment"] as const)("55 empty displayed rankings in %s", mode=>{
+  const expected=mode==="overall"?groupText.all:groupText.ev;
+  it("ignores an available-empty SAX row beside a genuinely ranked row in actual table and Comparison",()=>{
+    const rows=[saxOnly(701),saxOnly(702,true)];
+    const frozen=JSON.stringify(rows);
+    expectLabels(saxReaders(rows,mode),[expected,groupText.all]);
+    expect(JSON.stringify(rows)).toBe(frozen);
+  });
+  it("does not claim a group exists or is unknown when all shown SAX ranks and percentiles are absent",()=>{
+    expectLabels(saxReaders([saxOnly(701),saxOnly(702)],mode),["No ranked values to show.","No ranked values to show."]);
+  });
+  it("keeps actual unknown groups from rank-only or percentile-only evidence",()=>{
+    const known=saxOnly(702,true);
+    for(const field of ["rank","percentile"] as const){
+      const unknown=saxOnly(701);
+      unknown.peerGroup.key="unproved";
+      const cell=unknown.metrics.sax_percentage;
+      cell[field]=field==="rank"?3:0; // genuine zero percentile is evidence
+      unknown.sort[field]=cell[field];
+      expectLabels(saxReaders([known,unknown],mode),[expected+partialGroup,groupText.all+partialGroup]);
+      expectLabels(saxReaders([unknown],mode),[groupText.unknown,groupText.unknown]);
+    }
+  });
+  it("keeps missing cells and subjects careful while ignoring unavailable-empty evidence",()=>{
+    const known=saxOnly(702,true), unavailable=saxOnly(701), absent=saxOnly(703);
+    Object.assign(unavailable.metrics.sax_percentage,{availabilityState:"unavailable",availabilityReason:"source pending"});
+    delete absent.metrics.sax_percentage;
+    expectLabels(saxReaders([known,unavailable],mode),[expected,groupText.all]);
+    expectLabels(saxReaders([unavailable],mode),["No ranked values to show.","No ranked values to show."]);
+    expect(matrixRankBasis([absent],mode,["sax_percentage"],cleanContext)).toBe(groupText.unknown+".");
+    expect(comparisonRankBasis([saxOnly(),null],"sax_percentage",cleanContext)).toBe(groupText.unknown+".");
+    expect(matrixRankBasis([],mode,["sax_percentage"],cleanContext)).toBe(groupText.unknown+".");
+    expect(comparisonRankBasis([],"sax_percentage",cleanContext)).toBe(groupText.unknown+".");
+  });
+  it("keeps a genuine hidden sort rank because its rank column is still shown",()=>{
+    const row=saxGapRow();
+    expect(matrixRankBasis([row],mode,["sax_percentage"],cleanContext)).toBe(expected+".");
+  });
+});
+
+describe.each(["overall","deployment"] as const)("55 R2 unavailable empty values and real evidence in %s", mode=>{
+  const expected=mode==="overall"?groupText.all:groupText.ev;
+  it.each([
+    ["available","unavailable reason"],
+    ["unavailable",null],
+    ["unavailable","missing inputs"],
+  ] as const)("does not infer unknown group from %s with reason %s and no ranked fields",(availabilityState,availabilityReason)=>{
+    const blank=saxOnly(), known=saxOnly(702,true);
+    Object.assign(blank.metrics.sax_percentage,{availabilityState,availabilityReason});
+    expectLabels(saxReaders([known,blank],mode),[expected,groupText.all]);
+    expectLabels(saxReaders([blank],mode),["No ranked values to show.","No ranked values to show."]);
+  });
+  it("does not discard actual raw rank/zero percentile or opposite-scope evidence",()=>{
+    const known=saxOnly(702,true);
+    const opposite=mode==="overall"?"deployment":"overall";
+    const unavailable=saxOnly();
+    Object.assign(unavailable.metrics.sax_percentage,{availabilityState:"unavailable",availabilityReason:"missing inputs"});
+    unavailable.metrics.sax_percentage.rankScopes![opposite]={...emptySaxScope,rank:3};
+    unavailable.sort.rankScopes=unavailable.metrics.sax_percentage.rankScopes;
+    expect(matrixRankBasis([known,unavailable],mode,["sax_percentage"],cleanContext)).toBe(expected+partialGroup+".");
+    expect(comparisonRankBasis([known,unavailable],"sax_percentage",cleanContext)).toBe(groupText.all+partialGroup+".");
+    for(const field of ["rank","percentile"] as const){
+      const partial=saxOnly();
+      partial.peerGroup.key="unproved";
+      Object.assign(partial.metrics.sax_percentage,{availabilityState:"unavailable",availabilityReason:"missing inputs",[field]:field==="rank"?3:0});
+      partial.sort[field]=partial.metrics.sax_percentage[field];
+      expectLabels(saxReaders([known,partial],mode),[expected+partialGroup,groupText.all+partialGroup]);
     }
   });
 });
