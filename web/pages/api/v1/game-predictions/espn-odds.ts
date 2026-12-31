@@ -40,7 +40,7 @@ function getServerClient(): SupabaseClient<Database> {
 
 export default async function handler(
   req: NextApiRequest,
-  res: NextApiResponse<EspnOddsPayload>,
+  res: NextApiResponse<EspnOddsPayload & { code?: "GAME_PREDICTION_ESPN_ODDS_UNAVAILABLE" }>,
 ) {
   if (req.method !== "GET") {
     res.setHeader("Allow", "GET");
@@ -95,7 +95,8 @@ export default async function handler(
       generatedAt: new Date().toISOString(),
       count: 0,
       odds: [],
-      error: error?.message ?? "Unable to load ESPN odds",
+      code: "GAME_PREDICTION_ESPN_ODDS_UNAVAILABLE",
+      error: "Unable to load ESPN odds",
     });
   }
 }
