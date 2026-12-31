@@ -411,6 +411,14 @@ export const VERIFIED_FORGE_PRODUCER_CLOSURES: readonly VerifiedForgeProducerClo
     verifierVersion: "forge-release-sha-verifier-v1",
     note: "Rolling averages store how many of a season's games have known shot attempts, and accept a game's ice time that differs from the NHL's by up to 90 seconds, restacked on 4480e1a5c. The exact release verifier cleared all 247 producer modules.",
   },
+  {
+    closureSha256: "acea02f2ec0bf951fd1b6319768bbcd0665cd8ef1b36f3ca265017e59099e465",
+    commit: "7f333f59df62a6e056b1953d78653ff985860143",
+    receipt: "tasks/artifacts/forge-release-reverification-2026-11-16/7f333f59df62a6e056b1953d78653ff985860143.json",
+    receiptSha256: "b8c3fddae387d6fdbb6cce2649899af18ae61c6853da14655746e2cfb2fce991",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "Valid repeated shift records compare exact JSON fields independent of storage key order, retaining strict content checks. The exact release verifier cleared all 247 producer modules.",
+  },
 ];
 
 const FULL_SHA = /^[0-9a-f]{40}$/, SHA256 = /^[0-9a-f]{64}$/;
