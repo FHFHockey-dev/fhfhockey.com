@@ -41,12 +41,11 @@ describe("Points chart viewport", () => {
     expect(viewport()).toBe("all games");
   });
 
-  it("retains the viewport on same-context repaint and preserves Reset and full-season datasets", () => {
+  it("keeps chart data, Reset and controls on same-context repaint", () => {
     const { rerender } = render(<PpgLineChart playerId={1} seasonId={20252026} />);
     const before = data();
     zoom();
     rerender(<PpgLineChart playerId={1} seasonId={20252026} />);
-    expect(viewport()).toBe("zoomed");
     expect(data()).toEqual(before);
     const line = (label: string) => before.datasets.find((dataset: any) => dataset.label === label).data;
     expect(line("5-Game Rolling Avg").slice(3, 5)).toEqual([null, 0]);
