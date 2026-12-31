@@ -281,16 +281,16 @@ describe("Game Grid team previews", () => {
     expect(document.body.textContent).not.toMatch(/Completed|In progress|slate:|Test Arena/);
   });
 
-  it("does not count same-day games without a future start or next-week games in either mode", () => {
+  it("separates both dated untimed games and excludes next-week games in either mode", () => {
     const schedule: WeekData = {
       WED: game(1, dates[2]), SUN: game(2, dates[6]), nMON: game(3, "2026-10-12"),
     };
     const { rerender } = render(<TeamDetails {...defaults} schedule={schedule} />);
-    expect(screen.getByText("At least 1 game left through Sun, Oct 11")).toBeTruthy();
+    expect(screen.getByText("0 games left through Sun, Oct 11, 2 more without a start time")).toBeTruthy();
     expect(screen.getByText(/Start time unclear/)).toBeTruthy();
     expect(within(screen.getByRole("list")).getAllByRole("listitem")).toHaveLength(2);
     rerender(<TeamDetails {...defaults} schedule={schedule} extended />);
-    expect(screen.getByText("At least 1 game left through Sun, Oct 11")).toBeTruthy();
+    expect(screen.getByText("0 games left through Sun, Oct 11, 2 more without a start time")).toBeTruthy();
     expect(within(screen.getByRole("list")).getAllByRole("listitem")).toHaveLength(3);
     rerender(<TeamDetails {...defaults} schedule={schedule} />);
     expect(within(screen.getByRole("list")).getAllByRole("listitem")).toHaveLength(2);
@@ -302,18 +302,17 @@ describe("Game Grid team previews", () => {
     { label: "with an invalid start time", startTimeUTC: "unavailable", expectedGames: 0, uncertain: true },
     { label: "at its verified start", startTimeUTC: defaults.asOf, expectedGames: 0, uncertain: false },
     { label: "after its verified start", startTimeUTC: "2026-10-07T15:59:59Z", expectedGames: 0, uncertain: false },
-  ])("handles a PRE game $label without fabricating an empty remaining week", ({ startTimeUTC, expectedGames, uncertain }) => {
+  ])("handles a PRE game $label with dated untimed games separate", ({ startTimeUTC, expectedGames, uncertain }) => {
     render(<TeamDetails {...defaults} schedule={{ WED: game(1, dates[2], "PRE", { startTimeUTC }) }} />);
-    expect(screen.getByText(uncertain ? "Games left unknown through Sun, Oct 11"
+    expect(screen.getByText(uncertain ? "0 games left through Sun, Oct 11, 1 more without a start time"
       : new RegExp(`${expectedGames} games? left through`))).toBeTruthy();
-    if (uncertain) expect(screen.queryByText(/0 games left/)).toBeNull();
     expect(screen.queryByText(/Start time unclear/) !== null).toBe(uncertain);
     expect(screen.queryAllByRole("listitem")).toHaveLength(uncertain ? 1 : expectedGames);
   });
 
-  it("keeps a future-day PRE game without a start time unknown", () => {
+  it("keeps a dated future-day PRE game without a start time in its separate group", () => {
     render(<TeamDetails {...defaults} schedule={{ THU: game(1, dates[3], "PRE") }} />);
-    expect(screen.getByText("Games left unknown through Sun, Oct 11")).toBeTruthy();
+    expect(screen.getByText("0 games left through Sun, Oct 11, 1 more without a start time")).toBeTruthy();
     expect(screen.getByText(/Start time unclear/)).toBeTruthy();
   });
 
@@ -593,4 +592,246 @@ describe("Game Grid team disclosures", () => {
     expect(document.getElementById("game-grid-team-details-13")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Open Florida Panthers Team HQ" }).getAttribute("href")).toBe("/stats/team/FLA");
   });
+});
+
+// P53 CW216: Dec 31 decision supersedes old untimed-Sunday count.
+// These cases reproduced red on the unchanged base before the repair.
+describe("P53 CW216 newer user rule", () => {
+  const wed = game(8, dates[2], "FUT", { startTimeUTC: "2026-10-07T23:00:00Z" });
+  const thu = forecastSchedule.THU;
+  const sunUntimed = game(2, dates[6], "FUT");
+  const sunTimed = forecastSchedule.SUN;
+  const forecastRows = ready(totals(8, { date: dates[2], startsAt: "2026-10-07T23:00:00Z" }), totals(1), totals(2));
+  const cardsOn = (date: string) => screen.queryAllByRole("listitem")
+    .filter(item => item.querySelector("time")?.dateTime === date);
+  it.each([false, true])("separates an untimed Sunday from two timed games, then counts it once (extended=%s)", extended => {
+    const nextDates = [...dates, "2026-10-12", "2026-10-13", "2026-10-14"];
+    const coveredDates = extended ? nextDates : dates;
+    const view = (replacement: PreviewFixture) => <TeamDetails {...defaults}
+      extended={extended} coveredDates={coveredDates} scheduleCoverage={{ known: coveredDates.length, expected: coveredDates.length }}
+      schedule={{ WED: wed, THU: thu, SUN: replacement, nMON: game(9, "2026-10-12", "FUT") }} forecasts={forecastRows} />;
+    const { rerender } = render(view(sunUntimed));
+    expect.soft(section().textContent).toMatch(/2 games left.*1 more without a start time/);
+    expect.soft(cardsOn(dates[6])).toHaveLength(1);
+    expect.soft(screen.queryByRole("group", { name: "Game 2 team forecast" })).toBeNull();
+    expect.soft(screen.queryAllByRole("group", { name: /^Game \d+ team forecast$/ })).toHaveLength(2);
+    // Same dated replacement acquires a proven start. Never accumulate the prior unknown.
+    rerender(view(sunTimed));
+    expect.soft(screen.getByText("3 games left through Sun, Oct 11")).toBeTruthy();
+    expect.soft(section().textContent).not.toMatch(/more without a start time/);
+    expect.soft(cardsOn(dates[6])).toHaveLength(1);
+    expect.soft(screen.queryAllByRole("group", { name: "Game 2 team forecast" })).toHaveLength(1);
+  });
+
+  const paused = game(2, dates[0], "POSTPONED", { gameScheduleState: "PPD" });
+  it.each([false, true])("keeps original Monday postponement beside the untimed Sunday replacement, input reversed=%s", reverse => {
+    const schedule = (replacement: PreviewFixture): WeekData => Object.fromEntries(reverse
+      ? [["SUN", replacement], ["THU", thu], ["MON", paused]]
+      : [["MON", paused], ["THU", thu], ["SUN", replacement]]);
+    const { rerender } = render(<TeamDetails {...defaults} schedule={schedule(sunUntimed)} forecasts={forecastRows} />);
+    const notices = screen.queryAllByText("Postponed");
+    expect.soft(notices).toHaveLength(1);
+    expect.soft(notices[0]?.closest("p")?.querySelector("time")?.dateTime).toBe(dates[0]);
+    expect.soft(cardsOn(dates[6])).toHaveLength(1);
+    expect.soft(screen.queryByRole("group", { name: "Game 2 team forecast" })).toBeNull();
+    rerender(<TeamDetails {...defaults} schedule={schedule(sunTimed)} forecasts={forecastRows} />);
+    expect.soft(screen.queryByText("Postponed")).toBeNull();
+    expect.soft(cardsOn(dates[6])).toHaveLength(1);
+    expect.soft(screen.queryAllByRole("group", { name: "Game 2 team forecast" })).toHaveLength(1);
+    expect.soft(screen.getByText("2 games left through Sun, Oct 11")).toBeTruthy();
+  });
+
+  it("keeps an excluded untimed Sunday and next-week date out of the separate count", () => {
+    const nextDates = [...dates, "2026-10-12", "2026-10-13", "2026-10-14"];
+    render(<TeamDetails {...defaults} extended coveredDates={nextDates} scheduleCoverage={{ known: 10, expected: 10 }}
+      excludedDays={["SUN"]} schedule={{ WED: wed, THU: thu, SUN: sunUntimed, nMON: game(9, "2026-10-12", "FUT") }}
+      forecasts={forecastRows} />);
+    expect(screen.getByText("2 games left through Sun, Oct 11")).toBeTruthy();
+    expect(section().textContent).not.toMatch(/more without a start time/);
+    expect(cardsOn(dates[6])[0].textContent).toContain("Excluded date");
+    expect(cardsOn("2026-10-12")[0].textContent).toContain("Next week");
+    expect(screen.queryByRole("group", { name: "Game 2 team forecast" })).toBeNull();
+  });
+
+  it("preserves covered bye, unavailable schedule and cancelled controls", () => {
+    const { rerender } = render(<TeamDetails {...defaults} />);
+    expect(screen.getByText("0 games left through Sun, Oct 11")).toBeTruthy();
+    expect(screen.getByText("No upcoming games in this selection.")).toBeTruthy();
+    rerender(<TeamDetails {...defaults} coveredDates={undefined} scheduleCoverage={undefined}/>);
+    expect(screen.getByText("Games left unknown through Sun, Oct 11")).toBeTruthy();
+    expect(screen.queryByText(/0 games left/)).toBeNull();
+    rerender(<TeamDetails {...defaults} schedule={{ SUN: game(2, dates[6], "CNCL") }} forecasts={forecastRows} />);
+    expect(screen.getByText("0 games left through Sun, Oct 11")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Game 2 team forecast" })).toBeNull();
+    expect(screen.queryByRole("listitem")).toBeNull();
+  });
+});
+
+describe("P53 CW216 guard controls", () => {
+  it("keeps unknown schedule distinct from a dated untimed-only selection", () => {
+    const untimed = game(2, dates[6], "FUT");
+    const { rerender } = render(<TeamDetails {...defaults} schedule={{ SUN: untimed }} />);
+    expect(screen.getByText("0 games left through Sun, Oct 11, 1 more without a start time")).toBeTruthy();
+    rerender(<TeamDetails {...defaults} scheduleCoverage={undefined} coveredDates={undefined} schedule={{ SUN: untimed }} />);
+    expect(screen.getByText("Games left unknown through Sun, Oct 11, 1 more without a start time")).toBeTruthy();
+    rerender(<TeamDetails {...defaults} schedule={{ SUN: game(2, "", "FUT") }} />);
+    expect(screen.getByText("Games left unknown through Sun, Oct 11")).toBeTruthy();
+    rerender(<TeamDetails {...defaults} schedule={{ SUN: game(2, dates[6], "UNKNOWN") }} />);
+    expect(screen.getByText("Games left unknown through Sun, Oct 11")).toBeTruthy();
+  });
+  it("keeps a postponement visible for conflicting timed copies and suppresses forecasts", () => {
+    const paused = game(2, dates[0], "POSTPONED", { gameScheduleState: "PPD" });
+    const conflict = game(2, dates[4], "FUT", { startTimeUTC: dates[4] + "T23:00:00Z" });
+    render(<TeamDetails {...defaults} schedule={{ MON: paused, FRI: conflict, SUN: forecastSchedule.SUN }}
+      forecasts={ready(totals(2))} />);
+    expect(screen.getAllByText("Postponed")).toHaveLength(1);
+    expect(screen.getByText("Games left unknown through Sun, Oct 11")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Game 2 team forecast" })).toBeNull();
+  });
+  it("resolves identical timed copies as one, and retains two distinct original postponed dates until timed", () => {
+    const paused = game(2, dates[0], "POSTPONED", { gameScheduleState: "PPD" });
+    const pausedAgain = game(2, dates[1], "POSTPONED", { gameScheduleState: "PPD" });
+    const untimed = game(2, dates[6], "FUT");
+    const { rerender } = render(<TeamDetails {...defaults} schedule={{ MON: paused, TUE: pausedAgain, SUN: untimed }} />);
+    expect(screen.getAllByText("Postponed")).toHaveLength(2);
+    rerender(<TeamDetails {...defaults} schedule={{ MON: paused, TUE: pausedAgain, SAT: forecastSchedule.SUN, SUN: forecastSchedule.SUN }}
+      forecasts={ready(totals(2))} />);
+    expect(screen.queryByText("Postponed")).toBeNull();
+    expect(screen.getByText("1 game left through Sun, Oct 11")).toBeTruthy();
+    expect(screen.getAllByRole("group", { name: "Game 2 team forecast" })).toHaveLength(1);
+  });
+});
+
+it("P53 CW216 keeps date-only starts untimed and applies exclusions to the real dated duplicate", () => {
+  const dateOnly = game(2, dates[6], "FUT", { startTimeUTC: dates[6] });
+  const { rerender } = render(<TeamDetails {...defaults} schedule={{ SUN: dateOnly }} forecasts={ready(totals(2))} />);
+  expect(screen.getByText("0 games left through Sun, Oct 11, 1 more without a start time")).toBeTruthy();
+  expect(screen.queryByRole("group", { name: "Game 2 team forecast" })).toBeNull();
+  rerender(<TeamDetails {...defaults} excludedDays={["SAT"]} schedule={{ SAT: forecastSchedule.SUN, SUN: forecastSchedule.SUN }} forecasts={ready(totals(2))} />);
+  expect(screen.getByText("1 game left through Sun, Oct 11")).toBeTruthy();
+  expect(screen.getAllByRole("group", { name: "Game 2 team forecast" })).toHaveLength(1);
+  rerender(<TeamDetails {...defaults} excludedDays={["SUN"]} schedule={{ SAT: forecastSchedule.SUN, SUN: forecastSchedule.SUN }} forecasts={ready(totals(2))} />);
+  expect(screen.getByText("0 games left through Sun, Oct 11")).toBeTruthy();
+});
+
+describe("P53 R2 stale timed copy is not the replacement", () => {
+  it.each([[false,false],[false,true],[true,false],[true,true]])("keeps original and later untimed across window extended=%s, insertion reversed=%s", (extended, reverse) => {
+    const paused = game(2, dates[0], "POSTPONED", { gameScheduleState: "PPD" });
+    const stale = game(2, dates[1], "FUT", { startTimeUTC: dates[1] + "T23:00:00Z" });
+    const untimed = game(2, dates[6], "FUT");
+    const timed = forecastSchedule.SUN;
+    const coveredDates = extended ? [...dates, "2026-10-12", "2026-10-13", "2026-10-14"] : dates;
+    const schedule = (sun: PreviewFixture): WeekData => {
+      const entries = [["MON", paused], ["TUE", stale], ["THU", forecastSchedule.THU], ["SUN", sun]] as const;
+      return Object.fromEntries(reverse ? [...entries].reverse() : entries);
+    };
+    const view = (sun: PreviewFixture) => <TeamDetails {...defaults} extended={extended}
+      coveredDates={coveredDates} scheduleCoverage={{ known: coveredDates.length, expected: coveredDates.length }}
+      schedule={schedule(sun)} forecasts={ready(totals(1),totals(2),totals(2,{date:dates[1],startsAt:dates[1]+"T23:00:00Z"}))}/>;
+    const { rerender } = render(view(untimed));
+    expect.soft(screen.queryByText("1 game left through Sun, Oct 11, 1 more without a start time")).toBeTruthy();
+    expect.soft(screen.queryByText("Postponed")?.closest("p")?.querySelector("time")?.dateTime).toBe(dates[0]);
+    expect.soft(screen.queryAllByRole("listitem").map(el=>el.querySelector("time")?.dateTime)).toEqual([dates[3],dates[6]]);
+    expect.soft(screen.queryByRole("group",{name:"Game 2 team forecast"})).toBeNull();
+    rerender(view(timed));
+    expect.soft(screen.queryByText("2 games left through Sun, Oct 11")).toBeTruthy();
+    expect.soft(screen.queryByText("Postponed")).toBeNull();
+    expect.soft(screen.queryAllByRole("listitem").map(el=>el.querySelector("time")?.dateTime)).toEqual([dates[3],dates[6]]);
+    expect.soft(screen.queryAllByRole("group",{name:"Game 2 team forecast"})).toHaveLength(1);
+  });
+});
+
+it("P53 R2 competing still-future older time remains unclear until it elapses", () => {
+  const paused=game(2,dates[0],"POSTPONED",{gameScheduleState:"PPD"});
+  const older=game(2,dates[3],"FUT",{startTimeUTC:dates[3]+"T23:00:00Z"});
+  const untimed=game(2,dates[6],"FUT");
+  const view=(sun:PreviewFixture,asOf=defaults.asOf)=> <TeamDetails {...defaults} asOf={asOf}
+    schedule={{MON:paused,THU:older,SUN:sun}} forecasts={ready(totals(2))}/>;
+  const {rerender}=render(view(untimed));
+  expect(screen.getByText("Games left unknown through Sun, Oct 11")).toBeTruthy();
+  expect(screen.getByText("Postponed")).toBeTruthy();
+  expect(screen.queryByRole("group",{name:"Game 2 team forecast"})).toBeNull();
+  rerender(view(forecastSchedule.SUN));
+  expect(screen.getByText("Games left unknown through Sun, Oct 11")).toBeTruthy();
+  expect(screen.getByText("Postponed")).toBeTruthy();
+  rerender(view(forecastSchedule.SUN,"2026-10-09T16:00:00Z"));
+  expect(screen.getByText("1 game left through Sun, Oct 11")).toBeTruthy();
+  expect(screen.queryByText("Postponed")).toBeNull();
+  expect(screen.getAllByRole("group",{name:"Game 2 team forecast"})).toHaveLength(1);
+});
+
+describe("P53 R3 NHL timing and inactive-copy controls", () => {
+  it.each([undefined,"2026-10-11T23:00:00Z"])("TBD replacement with start %s is not a forecast or total", startTimeUTC => {
+    const paused=game(2,dates[0],"POSTPONED",{gameScheduleState:"PPD"});
+    const pending=game(2,dates[6],"FUT",{gameScheduleState:"TBD",startTimeUTC});
+    const view=(sun:PreviewFixture)=><TeamDetails {...defaults} schedule={{MON:paused,THU:forecastSchedule.THU,SUN:sun}} forecasts={ready(totals(1),totals(2))}/>;
+    const {rerender}=render(view(pending));
+    expect.soft(screen.queryByText("1 game left through Sun, Oct 11, 1 more without a start time")).toBeTruthy();
+    expect.soft(screen.queryByText("Postponed")).toBeTruthy();
+    expect.soft(screen.queryByRole("group",{name:"Game 2 team forecast"})).toBeNull();
+    expect.soft(screen.queryByText("TBD")).toBeTruthy();
+    rerender(view({...forecastSchedule.SUN,gameScheduleState:"OK"}));
+    expect.soft(screen.queryByText("2 games left through Sun, Oct 11")).toBeTruthy();
+    expect.soft(screen.queryByText("Postponed")).toBeNull();
+    expect.soft(screen.queryAllByRole("group",{name:"Game 2 team forecast"})).toHaveLength(1);
+  });
+  it.each([["PPD","POSTPONED",true],["CNCL","FUT",false]] as const)("later %s removes an elapsed old FUT copy", (gameScheduleState,gameState,postponed)=>{
+    render(<TeamDetails {...defaults} schedule={{
+      TUE:game(2,dates[1],"FUT",{startTimeUTC:dates[1]+"T23:00:00Z"}),
+      SAT:game(2,dates[5],gameState,{gameScheduleState})
+    }} forecasts={ready(totals(2,{date:dates[1],startsAt:dates[1]+"T23:00:00Z"}))}/>);
+    expect.soft(screen.queryByText("0 games left through Sun, Oct 11")).toBeTruthy();
+    expect.soft(!!screen.queryByText("Postponed")).toBe(postponed);
+    expect.soft(screen.queryByRole("group",{name:"Game 2 team forecast"})).toBeNull();
+  });
+});
+
+it.each(["PPD","CNCL"])("P53 R5 later inactive %s preserves an earlier open timed copy",state=>{
+  const older=game(2,dates[3],"FUT",{startTimeUTC:dates[3]+"T23:00:00Z"});
+  const newer=game(2,dates[5],"FUT",{gameScheduleState:state});
+  render(<TeamDetails {...defaults} schedule={{THU:older,SAT:newer}} forecasts={ready(totals(2,{date:dates[3],startsAt:dates[3]+"T23:00:00Z"}))}/>);
+  expect(screen.getByText("1 game left through Sun, Oct 11")).toBeTruthy();
+  expect(screen.queryByText("Postponed")).toBeNull();
+  expect(screen.getAllByRole("group",{name:"Game 2 team forecast"})).toHaveLength(1);
+  expect(screen.getAllByRole("listitem")).toHaveLength(1);
+});
+
+describe("P53 R4 same-date copies use the most cautious state",()=>{
+  it.each(["TBD","PPD","CNCL"].flatMap(state=>[false,true].flatMap(reverse=>[false,true].map(extended=>[state,reverse,extended] as const))))(
+    "same date %s overrides timed OK, slots reversed=%s, extended=%s",(state,reverse,extended)=>{
+      const paused=game(2,dates[0],"POSTPONED",{gameScheduleState:"PPD"});
+      const ok={...forecastSchedule.SUN,gameScheduleState:"OK"};
+      const cautious={...ok,gameScheduleState:state};
+      const coveredDates=extended?[...dates,"2026-10-12","2026-10-13","2026-10-14"]:dates;
+      const view=(conflict:boolean)=><TeamDetails {...defaults} extended={extended} coveredDates={coveredDates}
+        schedule={{MON:paused,THU:forecastSchedule.THU,SAT:reverse?ok:conflict?cautious:ok,SUN:reverse&&conflict?cautious:ok}}
+        scheduleCoverage={{known:coveredDates.length,expected:coveredDates.length}}
+        forecasts={ready(totals(1),totals(2))}/>;
+      const {rerender}=render(view(true));
+      expect.soft(screen.queryByText("1 game left through Sun, Oct 11"+(state==="TBD"?", 1 more without a start time":""))).toBeTruthy();
+      expect.soft(screen.queryAllByText("Postponed").some(el=>el.closest("p")?.querySelector("time")?.dateTime===dates[0])).toBe(true);
+      expect.soft(screen.queryByRole("group",{name:"Game 2 team forecast"})).toBeNull();
+      expect.soft(screen.queryByText("TBD")!==null).toBe(state==="TBD");
+      rerender(view(false));
+      expect.soft(screen.queryByText("2 games left through Sun, Oct 11")).toBeTruthy();
+      expect.soft(screen.queryByText("Postponed")).toBeNull();
+      expect.soft(screen.queryAllByRole("group",{name:"Game 2 team forecast"})).toHaveLength(1);
+    });
+});
+
+describe("P53 R5 moved up to a real earlier game",()=>{
+  it.each([false,true].flatMap(played=>[false,true].map(reverse=>[played,reverse] as const)))(
+    "Saturday to Thursday, played=%s, insertion reversed=%s",(played,reverse)=>{
+      const moved=game(2,dates[3],played?"FINAL":"FUT",{gameScheduleState:"OK",startTimeUTC:dates[3]+"T23:00:00Z"});
+      const old=game(2,dates[5],"POSTPONED",{gameScheduleState:"PPD"});
+      const sun=game(3,dates[6],"FUT",{gameScheduleState:"OK",startTimeUTC:dates[6]+"T23:00:00Z"});
+      const slots=[["THU",moved],["SAT",old],["SUN",sun]] as const;
+      render(<TeamDetails {...defaults} asOf={played?"2026-10-09T16:00:00Z":defaults.asOf}
+        schedule={Object.fromEntries(reverse?[...slots].reverse():slots)}
+        forecasts={ready(totals(2,{date:dates[3],startsAt:dates[3]+"T23:00:00Z"}),totals(3,{date:dates[6],startsAt:dates[6]+"T23:00:00Z"}))}/>);
+      expect.soft(screen.queryByText((played?"1 game":"2 games")+" left through Sun, Oct 11")).toBeTruthy();
+      expect.soft(screen.queryByText("Postponed")).toBeNull();
+      expect.soft(screen.queryAllByRole("group",{name:"Game 2 team forecast"})).toHaveLength(played?0:1);
+      expect.soft(screen.queryAllByRole("group",{name:"Game 3 team forecast"})).toHaveLength(1);
+    });
 });

@@ -403,3 +403,21 @@
   background: rgba(v.$danger-color, 0.12);
   color: gg.$error-ink;
 }
+
+.postponedMark {
+  font-size: 0.6rem;
+  line-height: 1;
+  color: v.$text-primary;
+}
+
+// The extra untimed column must remain reachable on a phone. As in goalie
+// view, pin only Team at this width; other totals and dates scroll together.
+@media (max-width: 480px) {
+  .rangeTable.hasUntimed thead th:first-child, .rangeTable.hasUntimed tbody td:first-child {
+    background: v.$background-dark;
+  }
+  .rangeTable.hasUntimed thead th:nth-child(n + 2):nth-child(-n + 5),
+  .rangeTable.hasUntimed tbody td:nth-child(n + 2):nth-child(-n + 5) {
+    position: static;
+  }
+}

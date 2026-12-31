@@ -7,6 +7,7 @@ import { DAYS, EXTENDED_DAYS, EXTENDED_DAY_ABBREVIATION, GameData, WeekData } fr
 import { planningDay } from "lib/rosterScheduleOptimizer/planningDates";
 import { useTeam } from "./contexts/GameGridContext";
 import { isRegularScheduleGame } from "./utils/helper";
+import { gridGameState as gameStateLabel, validGameDate as validDate, gridGameStart, isKnownUntimedGame, resolveGridPreviewCopies } from "./utils/gridPreviewTiming";
 import TeamGameForecast, { issueTime, readSentence } from "./TeamGameForecast";
 import type { TeamForecasts } from "./utils/useTeamForecasts";
 import styles from "./TeamDetails.module.scss";
@@ -35,21 +36,6 @@ type PreviewGame = GameData & {
   venue?: string | { default?: string };
 };
 
-function validDate(value?: string) {
-  return value && /^\d{4}-\d{2}-\d{2}$/.test(value) && isValid(parseISO(value)) ? value : null;
-}
-
-function gameStateLabel(game: PreviewGame) {
-  const states = [game.gameScheduleState, game.gameState].map((state) => state?.toUpperCase());
-  if (states.some((state) => state === "PPD" || state === "POSTPONED")) return "Postponed";
-  if (states.some((state) => ["CNCL", "CANCELLED", "CANCELED"].includes(state ?? ""))) return "Cancelled";
-  if (["FINAL", "OFF", "OVER"].includes(game.gameState?.toUpperCase() ?? "")) return "Completed";
-  if (["LIVE", "CRIT", "IN_PROGRESS"].includes(game.gameState?.toUpperCase() ?? "")) return "In progress";
-  if (game.gameState?.toUpperCase() === "PRE") return "Pregame";
-  if (["FUT", "SCHEDULED"].includes(game.gameState?.toUpperCase() ?? "")) return "Scheduled";
-  return "Game state unavailable";
-}
-
 /** Uses the selected schedule snapshot; opening a team never starts a data read. */
 export default function TeamDetails({
   teamId, schedule, startDate, excludedDays = [], extended = false,
@@ -69,42 +55,47 @@ export default function TeamDetails({
     scheduleCoverage.known === scheduleCoverage.expected;
   const sourceDate = scheduleObservedAt ? parseISO(scheduleObservedAt) : null;
   const days = extended ? EXTENDED_DAYS : DAYS;
-  const byId = new Map<number, {
-    game: PreviewGame; date: string; inferred: boolean; day: EXTENDED_DAY_ABBREVIATION; index: number;
-  }>();
+  const entries: {
+    game: PreviewGame; date: string; inferred: boolean; day: EXTENDED_DAY_ABBREVIATION; index: number; slotDate: string;
+  }[] = [];
   days.forEach((day, index) => {
     const game = schedule[day] as PreviewGame | undefined;
     if (!game || !isValid(selectedStart)) return;
     const date = validDate(game.gameDate);
-    byId.set(game.id, { game, date: date ?? format(addDays(selectedStart, index), "yyyy-MM-dd"), inferred: !date, day, index });
+    const slotDate = format(addDays(selectedStart, index), "yyyy-MM-dd");
+    entries.push({ game, date: date ?? slotDate, inferred: !date, day, index, slotDate });
   });
-  const previews = [...byId.values()].sort((a, b) =>
+  const resolved = resolveGridPreviewCopies(entries, checkedAt.getTime());
+  const previews = resolved.selected.sort((a, b) =>
     a.date.localeCompare(b.date) || (a.game.startTimeUTC ?? "").localeCompare(b.game.startTimeUTC ?? "") || a.game.id - b.game.id);
   const selectedEnd = isValid(selectedStart) ? format(addDays(selectedStart, days.length - 1), "yyyy-MM-dd") : startDate;
   // A postponement belongs to its original selection, even after the old start has passed.
-  const postponed = previews.filter(({ game, date }) => game.gameType === 2 && date >= startDate &&
-    date <= selectedEnd && gameStateLabel(game) === "Postponed");
-  const upcoming = previews.filter(({ game, date }) => {
+  const postponed = resolved.postponed.filter(({ date }) => date >= startDate && date <= selectedEnd)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.game.id - b.game.id);
+  const upcoming = previews.filter(({ game, date, conflicted }) => {
     if (!today || date < startDate || date > selectedEnd || date < today || !isRegularScheduleGame(game)) return false;
     if (!["Scheduled", "Pregame", "Game state unavailable"].includes(gameStateLabel(game))) return false;
-    const start = Date.parse(game.startTimeUTC ?? "");
-    return !Number.isFinite(start) || start > checkedAt.getTime();
+    const start = gridGameStart(game);
+    return conflicted || !Number.isFinite(start) || start > checkedAt.getTime();
   });
-  const cards = upcoming.map(({ game, date, day, inferred }) => {
-    const start = Date.parse(game.startTimeUTC ?? "");
+  const cards = upcoming.map(entry => {
+    const { game, date, day, inferred, conflicted } = entry;
+    const start = gridGameStart(game);
     const state = gameStateLabel(game);
-    const uncertain = inferred || state === "Game state unavailable" || !Number.isFinite(start);
+    const untimed = isKnownUntimedGame(entry);
+    const uncertain = inferred || conflicted || state === "Game state unavailable" || !Number.isFinite(start);
     const home = game.homeTeam.id === teamId;
     const opponentId = home ? game.awayTeam.id : game.homeTeam.id;
     // A reschedule can keep the game ID. Both readers must agree on the date and future start.
     const totals = uncertain || forecasts?.status !== "ready" ? undefined : forecasts.games.find(item =>
       item.gameId === game.id && item.date === date && Date.parse(item.startsAt) === start &&
       (item.teamId === teamId || item.team === team?.abbreviation)) ?? null;
-    const confirmed = !uncertain || (!inferred && state === "Scheduled" && today && date > today);
-    return { game, date, day, start, home, opponentId, uncertain, totals, confirmed };
+    const confirmed = !uncertain;
+    return { game, date, day, start: conflicted ? NaN : start, home, opponentId, uncertain, untimed, totals, confirmed };
   });
   const selected = cards.filter(card => card.date <= weekEnd && !excludedDays.includes(card.day));
   const remaining = selected.filter(card => card.confirmed).length;
+  const untimedCount = selected.filter(card => card.untimed).length;
   const issued = new Set(cards.flatMap(({ totals }) => totals?.edition ? [totals.edition.issuedAt] : []));
   const singleIssue = issued.size === 1 ? [...issued][0] : null;
   const shades = forecastShades(forecasts?.status === "ready" ? forecasts.games : [], checkedAt.getTime());
@@ -121,7 +112,7 @@ export default function TeamDetails({
   const uncovered = (card: { date: string }) => coveredDates && !coveredDates.includes(card.date);
   // The warning covers all selected dates. The games-left count still ends on Sunday.
   const missing = !coverageComplete || cards.some(uncovered) || (extended && (coveredDates?.length ?? 0) < days.length);
-  const incomplete = !coverageComplete || !today || remaining < selected.length || selected.some(uncovered);
+  const incomplete = !coverageComplete || !today || selected.some(card => card.uncertain && !card.untimed) || selected.some(uncovered);
   const countLabel = incomplete && !remaining ? "Games left unknown"
     : `${incomplete ? "At least " : ""}${remaining} ${remaining === 1 ? "game" : "games"} left`;
 
@@ -133,7 +124,7 @@ export default function TeamDetails({
             {team?.logo && <Image src={team.logo} unoptimized alt="" width={32} height={32} />}
             {team?.name ?? `Team ${teamId}`}<span className={styles.srOnly}> game previews</span>
           </h2>
-          <span>{countLabel} through {endLabel}</span>
+          <span>{countLabel} through {endLabel}{untimedCount > 0 && `, ${untimedCount} more without a start time`}</span>
           <div className={styles.actions}>
             {singleIssue && <span>{issueTime(singleIssue, checkedAt)}</span>}
             <button type="button" aria-label="About team forecasts" title="About team forecasts"
@@ -159,7 +150,7 @@ export default function TeamDetails({
         </div>
         {(windowStart || postponed.length > 0) && <div className={styles.scheduleNotes}>
           {windowStart && <TenDayWindow start={windowStart} end={parseISO(selectedEnd)} excludedDays={excludedDays} />}
-          {postponed.map(({ game, date }) => <PostponedGame key={game.id} game={game} date={date} teamId={teamId} />)}
+          {postponed.map(({ game, date }) => <PostponedGame key={`${game.id}/${date}`} game={game} date={date} teamId={teamId} />)}
         </div>}
         {historical && <p className={styles.warning}>Historical selection — no live remaining forecasts.</p>}
         {oldSchedule && <p className={styles.warning}>This schedule was last loaded on {oldSchedule}, so a late change may be missing.</p>}

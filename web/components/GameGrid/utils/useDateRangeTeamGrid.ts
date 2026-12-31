@@ -4,36 +4,74 @@ import { addDays, eachDayOfInterval, format, parseISO, startOfWeek } from "date-
 import { getSchedule } from "lib/NHL/client";
 import { DAYS, GameData, WeekData } from "lib/NHL/types";
 import { isRegularScheduleGame } from "./helper";
+import { gridGameState, gridGameStart, isKnownUntimedGame, resolveGridPreviewCopies, validGameDate } from "./gridPreviewTiming";
 
 export type TeamDateGames = Record<number, Record<string, GameData>>;
+
+/** Selected date-range presentation only. The raw schedule and league slate counts stay unchanged. */
+export function dateRangeTiming(dates: readonly string[], gamesByDate: Record<string, GameData>, checkedAt = Date.now()) {
+  const included = new Set(dates);
+  const entries = dates.flatMap(date => {
+    const game = gamesByDate[date];
+    if (!game) return [];
+    const provenDate = validGameDate(game.gameDate);
+    return [{ game, date: provenDate ?? date, inferred: !provenDate, slotDate: date }];
+  });
+  const { selected, postponed } = resolveGridPreviewCopies(entries, checkedAt);
+  const visible: Record<string, GameData> = {};
+  const countable: Record<string, GameData> = {};
+  const untimed = new Set<number>();
+  for (const { game, date } of entries) {
+    if (included.has(date) && (!isRegularScheduleGame(game) || gridGameState(game) === "Cancelled") && (gridGameState(game) !== "Postponed" || game.gameType !== 2)) visible[date] = game;
+  }
+  for (const { game, date } of postponed) if (included.has(date)) visible[date] = game;
+  for (const entry of selected) {
+    const { game, date, inferred, conflicted } = entry;
+    if (!included.has(date)) continue;
+    // Unproven or conflicting dates must not display a guessed goalie forecast.
+    visible[date] = conflicted || isKnownUntimedGame(entry) ? { ...game, startTimeUTC: undefined } : game;
+    const state = gridGameState(game);
+    if (isKnownUntimedGame(entry) || (!inferred && !conflicted && state === "In progress" &&
+      !Number.isFinite(gridGameStart(game)))) { untimed.add(game.id); continue; }
+    // Completed games retain their historical counts. The old undated legacy
+    // shape is not inferred to be a dated future game from a missing timestamp.
+    if (conflicted || (!inferred && state !== "Completed" &&
+      !Number.isFinite(gridGameStart(game)))) continue;
+    countable[date] = game;
+  }
+  return { visible, countable, untimed: untimed.size };
+}
 
 /**
  * Per-team counts over the selected dates. Only regular-season games that are
  * not postponed or cancelled count toward off-nights, back-to-backs and
- * home/away (BC W1-12 A), the same definition as the weekly grid.
+ * home/away; dated untimed games stay separate from custom opportunity totals.
+ * Finished-game totals and the supplied slate thresholds remain unchanged.
  */
 export function summarizeTeamDateRange(
   dates: readonly string[],
   gamesByDate: Record<string, GameData>,
   dateMetaByDate: Record<string, { regularSeasonGames: number }>,
-  sourceIdSet: ReadonlySet<number>
+  sourceIdSet: ReadonlySet<number>,
+  checkedAt = Date.now()
 ) {
+  const { countable } = dateRangeTiming(dates, gamesByDate, checkedAt);
   const off = dates.reduce((acc, d) => {
-    const g = gamesByDate[d];
+    const g = countable[d];
     const meta = dateMetaByDate[d];
     if (isRegularScheduleGame(g) && (meta?.regularSeasonGames ?? 0) <= 8) return acc + 1;
     return acc;
   }, 0);
   let b2b = 0;
   for (let i = 0; i < dates.length - 1; i++) {
-    const a = gamesByDate[dates[i]];
-    const b = gamesByDate[dates[i + 1]];
+    const a = countable[dates[i]];
+    const b = countable[dates[i + 1]];
     if (isRegularScheduleGame(a) && isRegularScheduleGame(b)) b2b++;
   }
   let home = 0;
   let away = 0;
   dates.forEach((d) => {
-    const g = gamesByDate[d];
+    const g = countable[d];
     if (!isRegularScheduleGame(g)) return;
     if (sourceIdSet.has(g.homeTeam.id)) home++;
     if (sourceIdSet.has(g.awayTeam.id)) away++;

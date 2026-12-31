@@ -711,3 +711,24 @@ describe("Week Score desktop controls", () => {
     expect(idle.querySelector("button")).toBeNull();
   });
 });
+
+it("P53 R3 date-range No time column appears only when needed and blanks other team cells",()=>{
+  const {rerender}=render(<DateRangeTeamGrid start="2026-01-02" end="2026-01-02"/>);
+  const header=()=>screen.queryByRole("columnheader",{name:"NO TIME"});
+  expect.soft(header()).toBeNull();
+  const g={id:2,season:20252026,gameType:2,gameDate:"2026-01-02",gameState:"FUT",gameScheduleState:"TBD",startTimeUTC:"2026-01-02T23:00:00Z",homeTeam:{id:12},awayTeam:{id:13}};
+  const first=dateRangeState.teamDateGames;
+  try {
+    dateRangeState.teamDateGames={12:{"2026-01-02":g},13:{"2026-01-02":g}};
+    rerender(<DateRangeTeamGrid start="2026-01-02" end="2026-01-02"/>);
+    expect.soft(header()).toBeTruthy();
+    const car=screen.getByText("CAR").closest("tr")!;
+    const ana=screen.getByText("ANA").closest("tr")!;
+    expect.soft(car.children[5].textContent).toBe("1");
+    expect.soft(ana.children[5].textContent).toBe("");
+    dateRangeState.teamDateGames={12:{"2026-01-02":{...g,gameScheduleState:"OK"}},13:{"2026-01-02":{...g,gameScheduleState:"OK"}}};
+    rerender(<DateRangeTeamGrid start="2026-01-02" end="2026-01-02"/>);
+    expect.soft(header()).toBeNull();
+    expect.soft(screen.getByText("CAR").closest("tr")!.children.length).toBe(6);
+  } finally {dateRangeState.teamDateGames=first;}
+});

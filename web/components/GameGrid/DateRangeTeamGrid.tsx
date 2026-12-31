@@ -11,6 +11,7 @@ import { GameData } from "lib/NHL/types";
 import useDateRangeTeamGrid, {
   DateMeta,
   summarizeTeamDateRange,
+  dateRangeTiming,
   TeamDateGames,
 } from "./utils/useDateRangeTeamGrid";
 
@@ -19,6 +20,7 @@ import GameGridContext, { GoaliePresentationProvider } from "./contexts/GameGrid
 import GoalieMatchupCell from "./GoalieMatchupCell";
 import useGoalieGameView, { GoalieGridReader } from "./utils/useGoalieGameView";
 import { goalieScheduleKey } from "./utils/goalieGameView";
+import { gridGameState } from "./utils/gridPreviewTiming";
 
 type DateRangeTeamGridProps = {
   start: string;
@@ -123,17 +125,21 @@ export default function DateRangeTeamGrid({
         });
       });
 
+      const checkedAt = Date.now();
+      const timing = dateRangeTiming(dates, gamesByDate, checkedAt);
       const { off, b2b, home, away } = summarizeTeamDateRange(
         dates,
         gamesByDate,
         dateMetaByDate,
         sourceIdSet,
+        checkedAt,
       );
 
       return {
         teamId: canonicalId,
         team: t,
-        gamesByDate,
+        gamesByDate: timing.visible,
+        untimed: timing.untimed,
         off,
         b2b,
         home,
@@ -142,6 +148,8 @@ export default function DateRangeTeamGrid({
       };
     });
   }, [canonicalTeams, teams, teamDateGames, dates, dateMetaByDate]);
+
+  const hasUntimed = teamRows.some(row => row.untimed > 0);
 
   const sortedTeamRows = useMemo(() => {
     const rows = [...teamRows];
@@ -278,13 +286,14 @@ export default function DateRangeTeamGrid({
                   ))}
                 </div>
               )}
-              <table ref={tableRef} className={`${styles.rangeTable} ${goalieView ? styles.goalieRange : ""}`}>
+              <table ref={tableRef} className={`${styles.rangeTable} ${goalieView ? styles.goalieRange : ""}${hasUntimed ? " " + styles.hasUntimed : ""}`}>
                 <colgroup>
                   <col style={{ width: "var(--col-team)" }} />
                   <col style={{ width: "var(--col-metric)" }} />
                   <col style={{ width: "var(--col-metric)" }} />
                   <col style={{ width: "var(--col-metric)" }} />
                   <col style={{ width: "var(--col-metric)" }} />
+                  {hasUntimed && <col style={{ width: "var(--col-metric)" }} />}
                   {dates.map((d) => (
                     <col key={`col-${d}`} className={styles.dayCol} />
                   ))}
@@ -352,6 +361,7 @@ export default function DateRangeTeamGrid({
                         AWAY
                       </button>
                     </th>
+                    {hasUntimed && <th title="Games without a start time, excluded from totals">NO TIME</th>}
                     {dates.map((d) => {
                       const dt = parseISO(d);
                       const dayLabel = format(dt, "d");
@@ -413,6 +423,7 @@ export default function DateRangeTeamGrid({
                           <div className={styles.metricCell}>{row.away}</div>
                         </td>
 
+                        {hasUntimed && <td><div className={styles.metricCell} aria-label={row.untimed > 0 ? `${row.untimed} more without a start time` : undefined}>{row.untimed || null}</div></td>}
                         {dates.map((d) => {
                           const g = row.gamesByDate[d];
                           const meta = dateMetaByDate[d];
@@ -429,6 +440,7 @@ export default function DateRangeTeamGrid({
                             );
                           }
 
+                          if (gridGameState(g) === "Postponed") return <td key={`${row.teamId}-${d}`}><div className={wrapperClass} title={`Postponed · ${d}`}><div className={`${styles.dayCell} ${cls}`}><span className={styles.postponedMark} aria-label={`Postponed · ${d}`}>PPD</span></div></div></td>;
                           const opponentId = getOpponentTeamId(
                             row.sourceIdSet,
                             g,
