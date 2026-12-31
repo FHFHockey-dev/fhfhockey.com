@@ -36,6 +36,7 @@ import {
   formatWindowGames
 } from "lib/trends/trendsSurface";
 import { useRouter } from "next/router";
+import { hasTrendsView, readTrendsView, trendsViewQueryKey, writeTrendsView, type TrendsTab, type TrendsView } from "lib/trends/trendsUrlState";
 import supabase from "lib/supabase";
 import { getTeamAbbreviationById } from "lib/teamsInfo";
 import { fallbackTeamLogo } from "lib/images";
@@ -158,6 +159,7 @@ const formatPercent = (value: number) => `${value.toFixed(1)}%`;
 
 type TrendsPageProps = {
   initialDate: string;
+  initialView?: TrendsView;
 };
 
 const normalizeDashboardDate = (value: unknown): string | null => {
@@ -207,19 +209,24 @@ const TrendLineChart = ({
   keys,
   labelFor,
   ariaLabel,
-  className
+  className,
+  selectedKey,
+  onSelectKey
 }: {
   data: Array<Record<string, number>>;
   keys: Array<string | number>;
   labelFor: (key: string) => string;
   ariaLabel: string;
   className: string;
+  selectedKey?: string | null;
+  onSelectKey?: (key: string) => void;
 }) => {
   const [focused, setFocused] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const keyList = keys.map(String);
+  const selection = onSelectKey ? selectedKey : focused;
   const active =
-    preview ?? (focused && keyList.includes(focused) ? focused : keyList[0]);
+    preview ?? (selection && keyList.includes(selection) ? selection : keyList[0]);
 
   const renderTooltip = ({
     active: isActive,
@@ -306,7 +313,7 @@ const TrendLineChart = ({
             type="button"
             aria-pressed={key === active}
             className={styles.trendLegendButton}
-            onClick={() => setFocused(key)}
+            onClick={() => onSelectKey ? onSelectKey(key) : setFocused(key)}
             onMouseEnter={() => setPreview(key)}
             onMouseLeave={() => setPreview(null)}
           >
@@ -319,22 +326,24 @@ const TrendLineChart = ({
   );
 };
 
-const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate }) => {
+const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate, initialView }) => {
+  const router = useRouter();
+  const startingView = initialView ?? readTrendsView(router.query);
   const [date, setDate] = useState(initialDate ?? getTodayEt);
   const [projectionSource, setProjectionSource] = useState<"forge" | "legacy">(
     "forge"
   );
-  const [teamCategory, setTeamCategory] = useState<TrendCategoryId>("offense");
+  const [teamCategory, setTeamCategory] = useState<TrendCategoryId>(startingView.tab === "teams" ? startingView.category : "offense");
   const [skaterCategory, setSkaterCategory] =
-    useState<SkaterTrendCategoryId>("shotsPer60");
+    useState<SkaterTrendCategoryId>(startingView.tab === "skaters" ? startingView.category : "shotsPer60");
   const [goalieCategory, setGoalieCategory] =
     useState<GoalieTrendCategoryId>("savePct");
-  const [activeTrendTab, setActiveTrendTab] = useState<
-    "teams" | "skaters" | "goalies"
-  >("teams");
+  const [activeTrendTab, setActiveTrendTab] = useState<TrendsTab>(startingView.tab);
+  const [teamEntity, setTeamEntity] = useState<string | null>(startingView.tab === "teams" ? startingView.entity : null);
+  const [skaterEntity, setSkaterEntity] = useState<string | null>(startingView.tab === "skaters" ? startingView.entity : null);
   const [skaterPosition, setSkaterPosition] =
-    useState<SkaterPositionGroup>("forward");
-  const [skaterWindow, setSkaterWindow] = useState<SkaterWindowSize>(3);
+    useState<SkaterPositionGroup>(startingView.tab === "skaters" ? startingView.position : "forward");
+  const [skaterWindow, setSkaterWindow] = useState<SkaterWindowSize>(startingView.tab === "skaters" ? startingView.window : 3);
   // Goalie trends stop at 10 games: with 20 chosen for skaters, goalies are read over 10.
   const goalieWindow: SkaterWindowSize = skaterWindow === 20 ? 10 : skaterWindow;
   const [query, setQuery] = useState("");
@@ -347,7 +356,6 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate }) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const goalieShareRef = useRef<HTMLElement | null>(null);
   const [showGoalieShare, setShowGoalieShare] = useState(false);
-  const router = useRouter();
   const {
     data,
     error,
@@ -359,6 +367,97 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate }) => {
     skaterPosition,
     skaterWindow
   });
+
+  function currentMovementView(tab: TrendsTab = activeTrendTab): TrendsView {
+    if (tab === "goalies") return { tab };
+    return tab === "teams"
+      ? { tab, category: teamCategory, entity: teamEntity }
+      : { tab, category: skaterCategory, position: skaterPosition, window: skaterWindow, entity: skaterEntity };
+  }
+
+  function changeMovementView(view: TrendsView) {
+    setActiveTrendTab(view.tab);
+    if (view.tab === "teams") {
+      setTeamCategory(view.category);
+      setTeamEntity(view.entity);
+    } else if (view.tab === "skaters") {
+      setSkaterCategory(view.category);
+      setSkaterPosition(view.position);
+      setSkaterWindow(view.window);
+      setSkaterEntity(view.entity);
+    }
+  }
+
+  // Next's query can still be the old address while a shallow push is in flight.
+  // Track the latest user intent separately so returning to that address cancels
+  // the earlier choice instead of being mistaken for a no-op.
+  const pendingMovement = useRef<{ key: string; superseded: Set<string>; completed: boolean } | null>(null);
+  function chooseMovementView(view: TrendsView) {
+    changeMovementView(view);
+    const next = writeTrendsView(router.query, view);
+    const key = trendsViewQueryKey(next);
+    const previous = pendingMovement.current;
+    if (key !== (previous?.key ?? trendsViewQueryKey(router.query))) {
+      const superseded = new Set(previous?.superseded);
+      if (previous) superseded.add(previous.key);
+      const pending = { key, superseded, completed: false };
+      pendingMovement.current = pending;
+      void router.push({ pathname: "/trends", query: next }, undefined, { shallow: true, scroll: false })
+        .then((completed) => {
+          pending.completed = completed;
+          // A same-address return can complete without a query-key effect.
+          if (pendingMovement.current === pending &&
+            (!completed || trendsViewQueryKey(router.query) === key)) pendingMovement.current = null;
+        }, () => {
+          if (pendingMovement.current === pending) pendingMovement.current = null;
+        });
+    }
+  }
+
+  const movementQueryKey = trendsViewQueryKey(router.query);
+  useEffect(() => {
+    if (router.isReady === false) return;
+    const pending = pendingMovement.current;
+    if (pending) {
+      if (movementQueryKey !== pending.key && pending.superseded.has(movementQueryKey)) return;
+      // The same key can belong to an older push. Retain the latest intent until
+      // that push itself completes, not merely until its query first appears.
+      if (movementQueryKey !== pending.key || pending.completed) pendingMovement.current = null;
+    }
+    const incoming = readTrendsView(router.query);
+    changeMovementView(incoming);
+    // Existing goalie controls stay local; strip any supplied movement qualifiers without adding history.
+    if (incoming.tab === "goalies") {
+      const next = writeTrendsView(router.query, incoming);
+      if (trendsViewQueryKey(next) !== movementQueryKey) {
+        void router.replace({ pathname: "/trends", query: next }, undefined, { shallow: true, scroll: false })
+          .catch(() => undefined);
+      }
+    }
+    // A shallow Back/Forward or shared link is authoritative; no state-effect push loop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [movementQueryKey, router.isReady]);
+
+  useEffect(() => {
+    // Browser history is a new intent, even if it targets a superseded push.
+    // During a pending push, history may return to the unchanged router key,
+    // so read that destination directly rather than waiting for a key change.
+    const onPopState = () => {
+      if (!pendingMovement.current) return;
+      pendingMovement.current = null;
+      if (window.location.pathname.replace(/\/$/, "") !== "/trends") return;
+      const historyQuery: Record<string, string | string[]> = Object.create(null);
+      new URLSearchParams(window.location.search).forEach((value, key) => {
+        const prior = historyQuery[key];
+        historyQuery[key] = prior === undefined ? value : [...(Array.isArray(prior) ? prior : [prior]), value];
+      });
+      changeMovementView(readTrendsView(historyQuery));
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+    // State setters and the pending ref are stable across renders.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (router.isReady === false) return;
@@ -1269,7 +1368,7 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate }) => {
                     className={`${styles.tab} ${
                       activeTrendTab === tab.id ? styles.tabActive : ""
                     }`}
-                    onClick={() => setActiveTrendTab(tab.id)}
+                    onClick={() => chooseMovementView(currentMovementView(tab.id))}
                   >
                     {tab.label}
                   </button>
@@ -1308,7 +1407,7 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate }) => {
                           teamCategory === category.id ? styles.subTabActive : ""
                         }`}
                         aria-pressed={teamCategory === category.id}
-                        onClick={() => setTeamCategory(category.id)}
+                        onClick={() => chooseMovementView({ tab: "teams", category: category.id, entity: teamEntity })}
                       >
                         {category.label}
                       </button>
@@ -1365,6 +1464,8 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate }) => {
                           ariaLabel={`${activeTeamCategory.label} team percentile trend lines by games played`}
                           data={teamTrendSeries.series}
                           keys={teamTrendSeries.teams}
+                          selectedKey={teamEntity}
+                          onSelectKey={(entity) => chooseMovementView({ tab: "teams", category: teamCategory, entity })}
                           labelFor={(team) => team}
                         />
                         <div className={styles.teamRankStrip}>
@@ -1462,7 +1563,7 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate }) => {
                             : ""
                         }`}
                         aria-pressed={skaterCategory === category.id}
-                        onClick={() => setSkaterCategory(category.id)}
+                        onClick={() => chooseMovementView({ tab: "skaters", category: category.id, position: skaterPosition, window: skaterWindow, entity: skaterEntity })}
                       >
                         {category.label}
                       </button>
@@ -1484,7 +1585,7 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate }) => {
                                 : ""
                             }`}
                             aria-pressed={skaterPosition === group}
-                            onClick={() => setSkaterPosition(group)}
+                            onClick={() => chooseMovementView({ tab: "skaters", category: skaterCategory, position: group, window: skaterWindow, entity: skaterEntity })}
                           >
                             {group === "all"
                               ? "All"
@@ -1509,7 +1610,7 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate }) => {
                                   : ""
                               }`}
                               aria-pressed={skaterWindow === windowSize}
-                              onClick={() => setSkaterWindow(windowSize)}
+                              onClick={() => chooseMovementView({ tab: "skaters", category: skaterCategory, position: skaterPosition, window: windowSize, entity: skaterEntity })}
                             >
                               {windowSize} GP
                             </button>
@@ -1553,6 +1654,8 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate }) => {
                           ariaLabel={`${activeSkaterLabel} skater percentile trend lines by games played`}
                           data={skaterTrendSeries.series}
                           keys={skaterTrendSeries.players}
+                          selectedKey={skaterEntity}
+                          onSelectKey={(entity) => chooseMovementView({ tab: "skaters", category: skaterCategory, position: skaterPosition, window: skaterWindow, entity })}
                           labelFor={(id) =>
                             trendLegendName(data?.skaterTrends?.playerMetadata?.[id]?.fullName, id)
                           }
@@ -1937,7 +2040,8 @@ export const getServerSideProps: GetServerSideProps<
   const date = normalizeDashboardDate(query.date) ?? getTodayEt();
   return {
     props: {
-      initialDate: date
+      initialDate: date,
+      ...(hasTrendsView(query) ? { initialView: readTrendsView(query) } : {})
     }
   };
 };
