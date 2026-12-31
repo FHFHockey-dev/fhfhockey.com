@@ -266,6 +266,42 @@ function formatSeasonLabel(season: string) {
   return season;
 }
 
+// Keep an unfinished edit out of the URL (and out of data request keys).
+// A navigation to a different season clears the draft without remounting the input.
+function SeasonInput({ season, onChange }: { season: string; onChange: (season: string) => void }) {
+  const [edit, setEdit] = useState<{ base: string; draft: string | null }>({ base: season, draft: null });
+  if (edit.base !== season) setEdit({ base: season, draft: null });
+  const draft = edit.base === season ? edit.draft : null;
+  const discard = () => setEdit({ base: season, draft: null });
+  const finish = () => {
+    if (draft === "") onChange("");
+    discard();
+  };
+  return <input
+    inputMode="numeric"
+    pattern="[0-9]{4}-?[0-9]{4}"
+    value={draft ?? formatSeasonLabel(season)}
+    onChange={(event) => {
+      const typed = event.target.value;
+      setEdit({ base: season, draft: typed });
+      if (/^\d{4}-?\d{4}$/.test(typed)) {
+        const compact = typed.replace("-", "");
+        if (compact !== season) onChange(compact);
+      }
+    }}
+    onBlur={finish}
+    onKeyDown={(event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        finish();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        discard();
+      }
+    }}
+  />;
+}
+
 export default function RankingsFilters({
   value,
   onChange,
@@ -429,14 +465,7 @@ export default function RankingsFilters({
         <span>Season</span>
         <div className={styles.controlField}>
           <ToolbarIcon name="calendar" />
-          <input
-            inputMode="numeric"
-            pattern="[0-9]*"
-            value={formatSeasonLabel(value.season)}
-            onChange={(event) =>
-              onChange({ season: event.target.value.replace(/\D/g, "") })
-            }
-          />
+          <SeasonInput season={value.season} onChange={(season) => onChange({ season })} />
           <ToolbarIcon name="chevron" />
         </div>
       </label>

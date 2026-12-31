@@ -1797,6 +1797,74 @@ describe("RankingsPage interactions", () => {
     seasonState.isError = false;
   });
 
+  it("CW1482 holds each partial season keystroke locally and commits only eight digits", () => {
+    routerState.query = { season: "20252026", window: "last5", team: "BUF", page: "2" };
+    seasonState.data = { seasonId: 20262027 };
+    const view = render(<RankingsPage />);
+    const input = screen.getByRole("textbox", { name: "Season" }) as HTMLInputElement;
+    expect(input.value).toBe("2025-2026");
+    for (const partial of ["", "2", "20", "202", "2024", "20242", "202420", "2024202"]) {
+      fireEvent.change(input, { target: { value: partial } });
+      expect(input.value).toBe(partial);
+      expect(replaceMock).not.toHaveBeenCalled();
+    }
+    fireEvent.change(input, { target: { value: "20242025" } });
+    expect(replaceMock).toHaveBeenCalledTimes(1);
+    const location = replaceMock.mock.calls[0][0];
+    expect(location.query).toEqual(expect.objectContaining({ season: "20242025", window: "last5", team: "BUF", page: "1" }));
+    routerState.query = location.query;
+    view.rerender(<RankingsPage />);
+    expect((screen.getByRole("textbox", { name: "Season" }) as HTMLInputElement).value).toBe("2024-2025");
+    const requested = swrMock.mock.calls.map(([url]) => url).filter((url): url is string => typeof url === "string");
+    expect(requested.filter(url => url.includes("/matrix")).every(url => /season=(20252026|20242025)(?:&|$)/.test(url))).toBe(true);
+  });
+
+  it("CW1482 accepts a formatted season paste and keeps other filters", () => {
+    routerState.query = { season: "20252026", position: "F", strength: "pp" };
+    render(<RankingsPage />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Season" }), { target: { value: "2024-2025" } });
+    expect(replaceMock).toHaveBeenCalledTimes(1);
+    expect(replaceMock.mock.calls[0][0].query).toEqual(expect.objectContaining({ season: "20242025", position: "F", strength: "pp" }));
+  });
+
+  it("CW1482 allows clear while editing, then resets to resolved season on leaving the field", () => {
+    routerState.query = { season: "20242025", window: "last10" };
+    seasonState.data = { seasonId: 20262027 };
+    render(<RankingsPage />);
+    const input = screen.getByRole("textbox", { name: "Season" }) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "" } });
+    expect(input.value).toBe("");
+    expect(replaceMock).not.toHaveBeenCalled();
+    fireEvent.blur(input);
+    expect(replaceMock).toHaveBeenCalledTimes(1);
+    expect(replaceMock.mock.calls[0][0].query).toEqual(expect.objectContaining({ season: "20262027", window: "last10" }));
+  });
+
+  it("CW1482 discards invalid unfinished input without navigating", () => {
+    routerState.query = { season: "20242025" };
+    render(<RankingsPage />);
+    const input = screen.getByRole("textbox", { name: "Season" }) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "not a season" } });
+    expect(input.value).toBe("not a season");
+    expect(replaceMock).not.toHaveBeenCalled();
+    fireEvent.blur(input);
+    expect(input.value).toBe("2024-2025");
+    expect(replaceMock).not.toHaveBeenCalled();
+  });
+
+  it("CW1482 uses the direct URL season and discards a draft when browser history changes season", () => {
+    routerState.query = { season: "20242025", team: "BUF" };
+    const { rerender } = render(<RankingsPage />);
+    const initial = screen.getByRole("textbox", { name: "Season" }) as HTMLInputElement;
+    expect(initial.value).toBe("2024-2025");
+    fireEvent.change(initial, { target: { value: "202" } });
+    expect(initial.value).toBe("202");
+    routerState.query = { season: "20232024", team: "BOS" };
+    rerender(<RankingsPage />);
+    expect((screen.getByRole("textbox", { name: "Season" }) as HTMLInputElement).value).toBe("2023-2024");
+    expect(replaceMock).not.toHaveBeenCalled();
+  });
+
   it("waits for URL readiness before fetching the selected ranking context", async () => {
     swrMode.actual = true;
     routerState.isReady = false;
