@@ -48,6 +48,7 @@ import {
   type SkaterWindowScope,
   type SkaterWindowStrengthState,
 } from "./skaterWindowAggregation";
+import { attachRoleObservations, type ReadRoleArgs, type RolePageObservation } from "./skaterRoleObservationRead";
 import type { GamesKnown } from "./gamesKnown";
 import { CONTEXTUAL_RANKINGS_METHODOLOGY_UPDATED_AT } from "./rankingMetadata";
 import { defaultMinGpForWindow } from "./rankingUrlState";
@@ -198,6 +199,7 @@ export type PlayerMatrixResponse = {
     latestAvailableSnapshotDate: string | null;
     /** The complete publication every durable value in this response comes from. */
     editionDate?: string;
+    roleObservations?: RolePageObservation;
     /** Set only when the request named a date and a newer complete edition exists. */
     newerEditionDate?: string;
     snapshotUpdatedAt: string | null;
@@ -1063,13 +1065,24 @@ export async function buildPlayerMatrixSurface(
   request: PlayerMatrixRequest,
   comparisonPlayerIds?: ReadonlySet<number>,
 ): Promise<PlayerMatrixResponse> {
+  let page: PlayerMatrixResponse;
   try {
-    return await buildPlayerMatrixOnce(request, comparisonPlayerIds);
+    page = await buildPlayerMatrixOnce(request, comparisonPlayerIds);
   } catch (error) {
     if (!(error instanceof MixedRankingEditionError)) throw error;
     forgetRankingPublications();
-    return buildPlayerMatrixOnce(request, comparisonPlayerIds);
+    page = await buildPlayerMatrixOnce(request, comparisonPlayerIds);
   }
+  // Revalidate the optional observation after the ranked page cache, including warm reads.
+  return attachRoleObservations(page, async (args) => {
+    // Optional SQL proposal has no generated database type until separately installed.
+    const reader = supabase as unknown as {
+      rpc(name: "read_skater_role_observation", args: ReadRoleArgs): PromiseLike<{ data: unknown; error: unknown }>;
+    };
+    const { data, error } = await reader.rpc("read_skater_role_observation", args);
+    if (error) throw error;
+    return data;
+  }, process.env.RANKINGS_SKATER_ROLE_OBSERVATIONS === "1", comparisonPlayerIds);
 }
 
 async function buildPlayerMatrixOnce(

@@ -1,3 +1,4 @@
+import SkaterRoleObservation from "./SkaterRoleObservation";
 import type { ContextualRankingComparisonResponse } from "lib/rankings/comparison";
 import { formatPercentile, formatSampleConfidence, formatSampleMinimums, formatToiClock } from "lib/rankings/rankingFormatters";
 import type { TrendingResponse } from "lib/rankings/trending";
@@ -170,6 +171,7 @@ export default function ComparisonSummaryPanel({
                     <div>
                       <dt>Peer Context</dt>
                       <dd>{subjectMeta(subject.row)}</dd>
+                      {subject.row && "deployment" in subject.row && <SkaterRoleObservation row={subject.row} fact />}
                     </div>
                     <div>
                       <dt>Metric</dt>

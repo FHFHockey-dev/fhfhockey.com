@@ -1,3 +1,4 @@
+import SkaterRoleObservation from "./SkaterRoleObservation";
 import type {
   PlayerMatrixMetricCell,
   PlayerMatrixResponse,
@@ -447,6 +448,7 @@ function Row({
                 <DeploymentBadges deployment={row.deployment} />
               </span>
             </span>
+            <SkaterRoleObservation row={row} />
           </span>
           <span className={styles.rowBadges}>
             <DeploymentBadges deployment={row.deployment} />

@@ -1,3 +1,4 @@
+import SkaterRoleObservation from "./SkaterRoleObservation";
 import type {
   PlayerMatrixMetricCell,
   PlayerMatrixResponse,
@@ -367,6 +368,7 @@ export default function PlayerSnapshotPanel({
             {formatDeploymentLabel(row.deployment)}
             <p className={styles.snapshotMuted}>{snapshotRankBasis(row, rankMode, context)}</p>
           </dd>
+          <SkaterRoleObservation row={row} fact />
         </div>
         <div>
           <dt>GP</dt>

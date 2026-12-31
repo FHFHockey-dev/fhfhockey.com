@@ -8,6 +8,7 @@ import { formatCaveat, formatCaveats } from "components/Rankings/caveatLabels";
 import DeploymentTiersPanel from "components/Rankings/DeploymentTiersPanel";
 import ExperimentalToolkitPanel from "components/Rankings/ExperimentalToolkitPanel";
 import GoalieMatrixTable from "components/Rankings/GoalieMatrixTable";
+import { ServedRoleObservation } from "components/Rankings/SkaterRoleObservation";
 import PlayerMatrixTable from "components/Rankings/PlayerMatrixTable";
 import PlayerSnapshotPanel from "components/Rankings/PlayerSnapshotPanel";
 import RankingsFilters, {
@@ -1540,6 +1541,14 @@ export default function RankingsPage() {
     (url: string) => loadEdition<ContextualRankingComparisonResponse>(url),
     RANKINGS_SWR_OPTIONS,
   );
+  const servedRole = matrixData?.meta.roleObservations;
+  // Snapshot and Comparison borrow only the Matrix observation for this exact served rank.
+  // Their own durable rank responses still have to agree on the sport season, date and window.
+  const roleConflict = !!servedRole && [snapshotData, comparisonData].some(view => {
+    if (!view || view.status === "unavailable") return false;
+    return view.request?.season !== servedRole.season || view.request.window !== servedRole.window ||
+      view.source?.editionDate !== servedRole.date || view.source.snapshotDate !== servedRole.date;
+  });
   const { data: comparisonTrendingData } = useSWR<TrendingResponse>(
     comparisonOpportunityRequestPath,
     (url: string) => fetcher<TrendingResponse>(url),
@@ -2000,7 +2009,7 @@ export default function RankingsPage() {
         ) : null}
 
         {filters.entity === "skaters" && filters.tab === "rankings" ? (
-          <>
+          <ServedRoleObservation.Provider value={roleConflict ? undefined : servedRole}>
             <section className={workstationClassName}>
               <div className={styles.matrixMain}>
                 <h2 className={styles.visuallyHidden}>Rankings Matrix</h2>
@@ -2066,7 +2075,7 @@ export default function RankingsPage() {
               </div>
             </section>
             <ExperimentalToolkitPanel />
-          </>
+          </ServedRoleObservation.Provider>
         ) : null}
 
         {filters.entity === "skaters" && filters.tab === "metric_explorer" ? (
