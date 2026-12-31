@@ -2086,10 +2086,16 @@ describe("RosterScheduleOptimizer workspace", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Confirm manual lineup settings" })).toBeNull());
     const line = nextSteps();
     const button = line.queryByRole("button", { name: "Check adds left" });
+    if (["disputed reset", "waiver crosses reset", "overlap"].includes(state)) {
+      expect(line.getByText("Adds left for your chosen move are unknown.")).toBeTruthy();
+      expect(button).toBeTruthy();
+      expect(line.queryByText(/^No adds left /)).toBeNull();
+      expect(line.queryByText(/make your chosen move/)).toBeNull();
+      return;
+    }
     if (!blocked) {
       expect(button).toBeNull();
       expect(line.queryByText(/^No adds left /)).toBeNull();
-      if (["disputed reset", "waiver crosses reset", "overlap"].includes(state)) expect(line.getByText(/make your chosen move/)).toBeTruthy();
       if (state === "already made") expect(line.queryByText(/make your chosen move/)).toBeNull();
       if (state === "past") expect(line.getByText(/time of a chosen move has passed/)).toBeTruthy();
       return;
