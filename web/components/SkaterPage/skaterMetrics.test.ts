@@ -158,7 +158,7 @@ describe("buildSkaterAdvancedMetricsRows", () => {
     expect(rows[0].individualCorsiForPer60).toBeCloseTo(16, 10);
 
     const markup = renderToStaticMarkup(
-      React.createElement(SkaterAdvancedMetricsTable, { rows })
+      React.createElement(SkaterAdvancedMetricsTable, { rows, valuationLabel: "OWN%" })
     );
     expect(markup).toContain("iCF/60 (NHL puck-possession report)");
     expect(markup).not.toContain("5v5");
@@ -192,7 +192,7 @@ describe("buildSkaterAdvancedMetricsRows", () => {
     expect(rows[0].pointsPer60).toBeNull();
 
     const markup = renderToStaticMarkup(
-      React.createElement(SkaterAdvancedMetricsTable, { rows })
+      React.createElement(SkaterAdvancedMetricsTable, { rows, valuationLabel: "OWN%" })
     );
     expect(markup).not.toContain("<td>6.00</td>");
   });
@@ -316,7 +316,7 @@ describe("withSkaterValueOverviewBucketAverages", () => {
     const alone = withSkaterValueOverviewBucketAverages([row(1, "One game", null)]);
     expect(alone.find((entry) => entry.rowType === "bucket-average")).toMatchObject({ weeklyVariance: null, gameToGameVariance: null });
     const markup = renderToStaticMarkup(React.createElement(SkaterTable, {
-      rows: alone, variant: "value", sortKey: "weeklyVariance", sortDirection: "ascending", onSort: () => undefined
+      rows: alone, variant: "value", valuationLabel: "OWN%", sortKey: "weeklyVariance", sortDirection: "ascending", onSort: () => undefined
     }));
     expect(markup.match(/N\/A/g)).toHaveLength(4);
   });
@@ -331,6 +331,7 @@ describe("withSkaterValueOverviewBucketAverages", () => {
       React.createElement(SkaterTable, {
         rows: [],
         variant: "value",
+        valuationLabel: "OWN%",
         sortKey: "weekCounts.Quality",
         sortDirection: "descending",
         onSort: () => undefined
@@ -338,7 +339,8 @@ describe("withSkaterValueOverviewBucketAverages", () => {
     );
     const advancedMarkup = renderToStaticMarkup(
       React.createElement(SkaterAdvancedMetricsTable, {
-        rows: advancedRows
+        rows: advancedRows,
+        valuationLabel: "OWN%"
       })
     );
 

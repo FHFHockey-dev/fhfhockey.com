@@ -27,6 +27,7 @@ interface Column {
 interface SkaterTableProps {
   rows: SkaterTableRow[];
   variant: SkaterTableVariant;
+  valuationLabel: "OWN%" | "ADP";
   sortKey: SkaterTableSortKey;
   sortDirection: SortDirection;
   onSort: (key: SkaterTableSortKey) => void;
@@ -71,7 +72,7 @@ const valueColumns: Column[] = [
   { key: "tier", label: "Tier" },
   {
     key: "valuation",
-    label: "OWN%/ADP",
+    label: "Valuation",
     format: (value, row) =>
       row.valuationLabel === "OWN%" ? formatPercent(value) : formatNumber(value, 1)
   },
@@ -108,7 +109,7 @@ const metricsColumns: Column[] = [
   { key: "team", label: "Team" },
   {
     key: "valuation",
-    label: "OWN%/ADP",
+    label: "Valuation",
     format: (value, row) =>
       row.valuationLabel === "OWN%" ? formatPercent(value) : formatNumber(value, 1)
   },
@@ -290,6 +291,7 @@ const getRowClassName = (row: SkaterTableRow) => {
 export default function SkaterTable({
   rows,
   variant,
+  valuationLabel,
   sortKey,
   sortDirection,
   onSort
@@ -384,7 +386,7 @@ export default function SkaterTable({
                   type="button"
                   onClick={() => onSort(column.key)}
                 >
-                  {column.label}
+                  {column.key === "valuation" ? valuationLabel : column.label}
                   {sortKey === column.key
                     ? sortDirection === "ascending"
                       ? " ▲"

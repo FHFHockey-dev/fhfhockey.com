@@ -18,6 +18,7 @@ interface Column {
 
 interface SkaterAdvancedMetricsTableProps {
   rows: SkaterAdvancedMetricsRow[];
+  valuationLabel: "OWN%" | "ADP";
 }
 
 const formatNumber = (value: unknown, digits = 2) =>
@@ -36,7 +37,7 @@ const columns: Column[] = [
   { key: "team", label: "Team" },
   {
     key: "valuation",
-    label: "OWN%/ADP",
+    label: "Valuation",
     format: (value, row) =>
       row.valuationLabel === "OWN%"
         ? formatPercent(value)
@@ -87,7 +88,8 @@ const compareValues = (
 };
 
 export default function SkaterAdvancedMetricsTable({
-  rows
+  rows,
+  valuationLabel
 }: SkaterAdvancedMetricsTableProps) {
   const [sortKey, setSortKey] = useState<SortKey>("pointsPer60");
   const [sortDirection, setSortDirection] =
@@ -135,7 +137,7 @@ export default function SkaterAdvancedMetricsTable({
                   type="button"
                   onClick={() => requestSort(column.key)}
                 >
-                  {column.label}
+                  {column.key === "valuation" ? valuationLabel : column.label}
                   {sortKey === column.key
                     ? sortDirection === "ascending"
                       ? " ▲"

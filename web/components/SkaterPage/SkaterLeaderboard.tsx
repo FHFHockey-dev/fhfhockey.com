@@ -60,6 +60,7 @@ export default function SkaterLeaderboard({
   const [activeTab, setActiveTab] = useState<TabKey>("value");
   const [valuationMode, setValuationMode] =
     useState<SkaterValuationMode>("ownership");
+  const valuationLabel = valuationMode === "ownership" ? "OWN%" : "ADP";
   const [selectedScoringKeys, setSelectedScoringKeys] = useState<
     SkaterFantasyStatKey[]
   >([...DEFAULT_SELECTED_SKATER_SCORING_KEYS]);
@@ -389,6 +390,7 @@ export default function SkaterLeaderboard({
           <SkaterTable
             rows={valueRows}
             variant="value"
+            valuationLabel={valuationLabel}
             sortKey={valueSortKey}
             sortDirection={valueSortDirection}
             onSort={(key) => requestValueSort(key as keyof SkaterValueOverviewRow)}
@@ -403,6 +405,7 @@ export default function SkaterLeaderboard({
           <SkaterTable
             rows={metricsRows}
             variant="metrics"
+            valuationLabel={valuationLabel}
             sortKey={metricsSortKey}
             sortDirection={metricsSortDirection}
             onSort={(key) => requestMetricsSort(key as keyof SkaterMetricsRow)}
@@ -414,7 +417,7 @@ export default function SkaterLeaderboard({
         advancedRows.length === 0 ? (
           <p className={styles.statusText}>No skaters match the filters.</p>
         ) : (
-          <SkaterAdvancedMetricsTable rows={advancedRows} />
+          <SkaterAdvancedMetricsTable rows={advancedRows} valuationLabel={valuationLabel} />
         )
       ) : null}
     </section>
