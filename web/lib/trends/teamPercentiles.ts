@@ -80,13 +80,20 @@ function computeMetricPercentiles(
     return result;
   }
   const denom = sorted.length - 1;
-  sorted.forEach((entry, idx) => {
-    let percentile = (idx / denom) * 100;
-    if (!higherIsBetter) {
-      percentile = 100 - percentile;
+  // Equal values occupy the same midpoint of their sorted positions.
+  for (let start = 0; start < sorted.length; ) {
+    let end = start + 1;
+    while (end < sorted.length && sorted[end].value === sorted[start].value) {
+      end += 1;
     }
-    result.set(entry.team, percentile);
-  });
+    const midpoint = (start + end - 1) / 2;
+    const ascending = (midpoint / denom) * 100;
+    const percentile = higherIsBetter ? ascending : 100 - ascending;
+    for (let idx = start; idx < end; idx += 1) {
+      result.set(sorted[idx].team, percentile);
+    }
+    start = end;
+  }
   return result;
 }
 
@@ -144,12 +151,17 @@ function buildRankingsFromSeries(series: CategorySeries): RankingEntry[] {
     });
   });
 
-  latestEntries.sort((a, b) => b.percentile - a.percentile);
+  latestEntries.sort(
+    (a, b) => b.percentile - a.percentile || a.team.localeCompare(b.team)
+  );
   const rankings: RankingEntry[] = [];
 
   const prevSorted = latestEntries
     .filter((entry) => entry.previousPercentile !== null)
-    .sort((a, b) => b.previousPercentile! - a.previousPercentile!);
+    .sort(
+      (a, b) =>
+        b.previousPercentile! - a.previousPercentile! || a.team.localeCompare(b.team)
+    );
   const prevRankMap = new Map(
     prevSorted.map((entry, idx) => [entry.team, idx + 1])
   );
