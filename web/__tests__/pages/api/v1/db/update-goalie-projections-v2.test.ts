@@ -406,6 +406,63 @@ describe("update-goalie-projections-v2 endDate", () => {
     expect(rows.every((row: any) => row.games_played <= 1)).toBe(true);
   });
 
+  function mockTeamLogPage(start: number, payload: unknown) {
+    const normalFetch = fetchMock.getMockImplementation()!;
+    // The roster double ignores its ID filter. With no first page, only team 2 has a candidate.
+    if (start === 0) rosterState.rows = rosterState.rows.filter(row => row.teamId === 2);
+    const readPage = vi.fn(async () => payload);
+    fetchMock.mockImplementation(async (url: string) => {
+      const params = new URL(url).searchParams;
+      if (!params.get("cayenneExp")?.includes("franchiseId=23 ")) return normalFetch(url);
+      if (Number(params.get("start")) === start) return { ok: true, status: 200, json: readPage };
+      const { data } = await (await normalFetch(url)).json();
+      // Keep one eligible log before the next page, so the no-history guard cannot mask a truncated fetch.
+      const rows = Array.from({ length: TEAM_LOG_PAGE_SIZE }, (_, i) =>
+        i === TEAM_LOG_PAGE_SIZE - 1 ? data[0] : { ...data[0], gameDate: "2026-09-01" });
+      return { ok: true, status: 200, json: async () => ({ data: rows }) };
+    });
+    return readPage;
+  }
+
+  it.each([
+    { start: 0, payload: { message: "upstream timeout" } },
+    { start: TEAM_LOG_PAGE_SIZE, payload: { message: "upstream timeout" } },
+    { start: TEAM_LOG_PAGE_SIZE, payload: { data: null } },
+    { start: TEAM_LOG_PAGE_SIZE, payload: { data: "not a page" } },
+    { start: TEAM_LOG_PAGE_SIZE, payload: { data: {} } },
+  ])("rejects a malformed HTTP 200 team page at $start before any write ($payload)", async ({ start, payload }) => {
+    const readPage = mockTeamLogPage(start, payload);
+    const res = await run({ endDate: "2026-10-22" });
+    expect(readPage).toHaveBeenCalledOnce();
+    expect(res.statusCode).toBe(500);
+    expect(res.body.error).toContain("1 team log fetches failed");
+    expect(res.body.error).toContain("no data array");
+    expect(res.body.error).toContain("No rows written");
+    expect(upsertMock).not.toHaveBeenCalled();
+    expect(deleteMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps an empty first page distinct from a broken response and blocks teams without history", async () => {
+    const readPage = mockTeamLogPage(0, { data: [] });
+    const res = await run({});
+    expect(readPage).toHaveBeenCalledOnce();
+    expect(res.statusCode).toBe(422);
+    expect(res.body.missingGameTeams).toContainEqual({ gameId: 1, teamId: 1 });
+    expect(upsertMock).not.toHaveBeenCalled();
+    expect(deleteMock).not.toHaveBeenCalled();
+  });
+
+  it("accepts an empty terminal page after eligible history", async () => {
+    const readPage = mockTeamLogPage(TEAM_LOG_PAGE_SIZE, { data: [] });
+    const res = await run({ endDate: "2026-10-22" });
+    expect(readPage).toHaveBeenCalledOnce();
+    expect(res.statusCode).toBe(200);
+    const rows = (upsertMock.mock.calls[0] as any[])[0];
+    expect(rows).toContainEqual(expect.objectContaining({ game_id: 1, team_id: 1, games_played: 1 }));
+    expect(rows.every((row: any) => row.game_date >= "2026-10-21")).toBe(true);
+    expect(deleteMock).not.toHaveBeenCalled();
+  });
+
   it("fails a team whose logs never end instead of paging forever", async () => {
     const normalFetch = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation(async (url: string) => {

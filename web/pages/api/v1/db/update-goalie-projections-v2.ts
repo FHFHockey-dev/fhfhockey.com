@@ -1,5 +1,6 @@
 import { withCronJobAudit } from "lib/cron/withCronJobAudit";
 import { withNhlOffSeasonSkip } from "lib/cron/nhlOffSeason";
+import { readNhlStatsPage } from "lib/NHL/canonicalStatsCayenne";
 import { getSeasonLeagueSavePct, primeSeasonLeagueSavePctCache, MAX_LEAGUE_SAVE_PCT_DATES, type SeasonLeagueSavePctCache } from "lib/projections/goalie/leagueSavePct";
 import { GOALIE_START_TABLE_OWNERSHIP } from "lib/projections/compatibilityInventory";
 import type { NextApiRequest, NextApiResponse } from "next";
@@ -394,7 +395,7 @@ const handler = async (
             );
             return;
           }
-          const rows: any[] = (await res.json())?.data ?? [];
+          const { data: rows } = await readNhlStatsPage(res, `goalie logs for team ${teamId}, page ${page + 1}`);
           logs.push(...rows);
           if (rows.length < TEAM_LOG_PAGE_SIZE) break;
         }
