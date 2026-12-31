@@ -101,6 +101,24 @@ function buildLandingPageRequestState(
   };
 }
 
+function skaterRatingSortUnavailable(sortKey: string | null): boolean {
+  return sortKey === "offensiveRating" || sortKey === "defensiveRating";
+}
+
+function normalizeLandingRatingSort(
+  state: PlayerStatsLandingFilterState,
+  variant: LandingPageVariant,
+): PlayerStatsLandingFilterState {
+  if (variant !== "player" || !skaterRatingSortUnavailable(state.view.sort.sortKey)) return state;
+  return {
+    ...state,
+    view: {
+      ...state.view,
+      sort: getDefaultLandingSortState(state.primary.statMode, state.primary.displayMode),
+    },
+  };
+}
+
 async function fetchLandingApiResponse(
   requestPath: string,
   fallbackErrorMessage: string,
@@ -294,7 +312,10 @@ export default function PlayerUnderlyingStatsLandingPage({
     }
 
     const parsedState = buildLandingPageRequestState(
-      parsePlayerStatsFilterStateFromQuery(router.query, defaultLandingState),
+      normalizeLandingRatingSort(
+        parsePlayerStatsFilterStateFromQuery(router.query, defaultLandingState),
+        variant,
+      ),
     );
     const normalizedQueryString =
       buildPlayerStatsSearchParams(parsedState).toString();
@@ -313,7 +334,7 @@ export default function PlayerUnderlyingStatsLandingPage({
     hasHydratedFromQueryRef.current = true;
     lastAppliedQueryStringRef.current = normalizedQueryString;
     setFilterState(parsedState);
-  }, [defaultLandingState, filterState, router.isReady, router.query]);
+  }, [defaultLandingState, filterState, router.isReady, router.query, variant]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -699,6 +720,7 @@ export default function PlayerUnderlyingStatsLandingPage({
             key: "offensiveRating",
             label: withDate("Off Rating", ratingsOverlay.offensiveSnapshotDate),
             sortKey: "offensiveRating",
+            sortable: false,
             format: "decimal",
             align: "right",
           },
@@ -706,6 +728,7 @@ export default function PlayerUnderlyingStatsLandingPage({
             key: "defensiveRating",
             label: withDate("Def Rating", ratingsOverlay.defensiveSnapshotDate),
             sortKey: "defensiveRating",
+            sortable: false,
             format: "decimal",
             align: "right",
           },
@@ -1294,7 +1317,7 @@ export default function PlayerUnderlyingStatsLandingPage({
           isLoadingMore={isLoadingRemainingRows}
           onLoadMore={handleLoadMore}
           onSortChange={(nextSort) =>
-            setFilterState((current) => ({
+            setFilterState((current) => normalizeLandingRatingSort({
               ...current,
               view: {
                 ...current.view,
@@ -1304,7 +1327,7 @@ export default function PlayerUnderlyingStatsLandingPage({
                   page: 1,
                 },
               },
-            }))
+            }, variant))
           }
           renderCell={({ row, columnKey, formattedValue }) => {
             if (columnKey !== "playerName") {

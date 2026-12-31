@@ -205,10 +205,10 @@ export default function PlayerStatsTable<Row extends PlayerStatsTableRow>({
   }));
   const extraHeaderStates: HeaderState[] = extraColumns.map((column) => ({
     column,
-    sortable: true,
-    isActive: sortState.sortKey === column.sortKey,
+    sortable: column.sortable !== false,
+    isActive: column.sortable !== false && sortState.sortKey === column.sortKey,
     direction:
-      sortState.sortKey === column.sortKey ? sortState.direction : null,
+      column.sortable !== false && sortState.sortKey === column.sortKey ? sortState.direction : null,
   }));
   const mergedHeaders = [
     ...headers.slice(0, identityColumnCount),
@@ -299,6 +299,10 @@ export default function PlayerStatsTable<Row extends PlayerStatsTableRow>({
                         title="Position in the current sort (not a quality rank)"
                       >
                         #
+                      </span>
+                    ) : !header.sortable ? (
+                      <span className={styles.headerButton} style={{ cursor: "default" }}>
+                        {getVisibleHeaderLabel(header.column.key, header.column.label, isSplitActive)}
                       </span>
                     ) : (
                       <button

@@ -1097,4 +1097,86 @@ describe("PlayerUnderlyingStatsLandingPage", () => {
     ).toBeGreaterThan(0);
     expect(screen.queryByText("No goalie rows")).toBeNull();
   });
+  function t12Fixture(goalie = false) {
+    const family = goalie ? "goalieCounts" : "individualCounts";
+    const rows = [
+      { ...buildMockLandingRow(family), rowKey: "alpha", playerName: "Invented Alpha", totalPoints: 9, offensiveRating: 24.5, defensiveRating: 63.25, goalieRating: 51.5, goalieRatingRank: 2 },
+      { ...buildMockLandingRow(family), rowKey: "beta", playerName: "Invented Beta", totalPoints: 4, offensiveRating: 83.75, defensiveRating: 22.5, goalieRating: 73.5, goalieRatingRank: 1 },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const params = new URL(url, "http://localhost").searchParams;
+      return { ok: true, json: async () => ({
+        family, rows, sort: { sortKey: params.get("sortKey") ?? (goalie ? "savePct" : "totalPoints"), direction: params.get("sortDirection") ?? "desc" },
+        pagination: { page: 1, pageSize: 100, totalRows: 2, totalPages: 1 }, placeholder: false, generatedAt: "2026-12-31T12:00:00.000Z",
+        ratingsOverlay: { status: "current", offensiveSnapshotDate: "2026-12-30", defensiveSnapshotDate: "2026-12-29", goalieSnapshotDate: "2026-12-28" },
+      }) };
+    }));
+  }
+  it("T12 skater rating values and dates are visible but neither header advertises sorting", async () => {
+    routerMock.query = { statMode: "individual", displayMode: "counts", sortKey: "totalPoints", sortDirection: "desc" };
+    t12Fixture();
+    render(<PlayerUnderlyingStatsLandingPage />);
+    await screen.findByText("Invented Alpha");
+    const off = screen.getByRole("columnheader", { name: /Off Rating/ });
+    const def = screen.getByRole("columnheader", { name: /Def Rating/ });
+    expect(off.textContent).toContain("Off Rating (as of Dec 30)");
+    expect(def.textContent).toContain("Def Rating (as of Dec 29)");
+    for (const header of [off, def]) {
+      expect(within(header).queryByRole("button")).toBeNull();
+      expect(header.textContent).not.toMatch(/[↑↓↕]/);
+    }
+    expect(screen.getByText("24.50")).toBeTruthy();
+    expect(screen.getByText("63.25")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sort by Total Points" })).toBeTruthy();
+    const names = within(screen.getByRole("table")).getAllByRole("row").slice(1).map(row => row.textContent);
+    expect(names[0]).toContain("Invented Alpha"); expect(names[1]).toContain("Invented Beta");
+    fireEvent.click(screen.getByRole("button", { name: "Sort by Total Points" }));
+    await waitFor(() => expect(getPlayerLandingFetchCalls().some(([url]) => String(url).includes("sortKey=totalPoints") && String(url).includes("sortDirection=asc"))).toBe(true));
+  });
+
+  it.each(["offensiveRating", "defensiveRating"])("T12 ignores a saved address and old cached %s order before making a request", async (sortKey) => {
+    routerMock.query = { statMode: "individual", displayMode: "counts", sortKey, sortDirection: "asc" };
+    const old = createDefaultLandingFilterState({ pageSize: 100 });
+    old.primary.statMode = "individual"; old.primary.displayMode = "counts"; old.view.sort = { sortKey, direction: "asc" };
+    const oldPath = buildPlayerStatsLandingApiPath(old);
+    window.sessionStorage.setItem(`player-stats-landing-response:${oldPath}`, JSON.stringify({
+      cachedAt: Date.now(), payload: { family: "individualCounts", rows: [{ ...buildMockLandingRow("individualCounts"), playerName: "Obsolete rating order" }],
+        sort: old.view.sort, pagination: { page: 1, pageSize: 100, totalRows: 1, totalPages: 1 }, placeholder: false, generatedAt: "2026-12-31T12:00:00.000Z" },
+    }));
+    t12Fixture();
+    render(<PlayerUnderlyingStatsLandingPage />);
+    await screen.findByText("Invented Alpha");
+    const requests = getPlayerLandingFetchCalls().map(([url]) => String(url));
+    expect(requests.length).toBeGreaterThan(0);
+    expect(requests.every(url => url.includes("sortKey=totalPoints") && url.includes("sortDirection=desc"))).toBe(true);
+    expect(screen.queryByText("Obsolete rating order")).toBeNull();
+    expect(screen.getByRole("button", { name: "Sort by Total Points" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("T12 ordinary URL sorting stays unchanged, even when returning to an old rating address", async () => {
+    routerMock.query = { statMode: "individual", displayMode: "counts", sortKey: "gamesPlayed", sortDirection: "asc" };
+    t12Fixture();
+    const view = render(<PlayerUnderlyingStatsLandingPage />);
+    await screen.findByText("Invented Alpha");
+    expect(getPlayerLandingFetchCalls().every(([url]) => String(url).includes("sortKey=gamesPlayed"))).toBe(true);
+    routerMock.query = { ...routerMock.query, sortKey: "defensiveRating" };
+    view.rerender(<PlayerUnderlyingStatsLandingPage />);
+    await waitFor(() => expect(getPlayerLandingFetchCalls().some(([url]) => String(url).includes("sortKey=totalPoints"))).toBe(true));
+    expect(getPlayerLandingFetchCalls().every(([url]) => !String(url).includes("sortKey=defensiveRating"))).toBe(true);
+  });
+
+  it("T12 synthetic goalie table retains sortable rating and rank and records exact rows", async () => {
+    routerMock.pathname = "/underlying-stats/goalieStats";
+    routerMock.query = { statMode: "goalies", displayMode: "counts", sortKey: "goalieRating", sortDirection: "desc" };
+    t12Fixture(true);
+    render(<PlayerUnderlyingStatsLandingPage variant="goalie" />);
+    await screen.findByText("Invented Alpha");
+    const table = screen.getByRole("table");
+    expect(within(table).getByRole("button", { name: /Sort by Goalie Rating/ })).toBeTruthy();
+    expect(within(table).getByRole("button", { name: /Sort by Goalie Rank/ })).toBeTruthy();
+    expect(screen.getByText("51.50")).toBeTruthy();
+    console.info("T12_SYNTHETIC_GOALIE_TABLE", JSON.stringify({ head: table.querySelector("thead")?.outerHTML, rows: table.querySelector("tbody")?.outerHTML }));
+  });
+
 });

@@ -27,6 +27,7 @@ export type PlayerStatsColumnDefinition = {
   format: PlayerStatsColumnFormat;
   align: PlayerStatsColumnAlignment;
   isIdentity?: boolean;
+  sortable?: boolean;
 };
 
 export const PLAYER_STATS_IDENTITY_COLUMNS = {
