@@ -68,4 +68,15 @@ describe("Skater Variance valuation headings", () => {
       }
     }
   );
+  it.each([
+    { title: "% OK weeks", shortened: "% OK" },
+    { title: "% Good weeks", shortened: "% Good" }
+  ])("uses the original Value Overview column title $title", ({ title, shortened }) => {
+    render(<SkaterLeaderboard seasonId={20262027} gameRows={gameRows}
+      yahooRows={yahooRows} matchupWeeks={matchupWeeks} />);
+    const table = within(screen.getByRole("table"));
+    expect(table.getByRole("columnheader", { name: title })).toBeInTheDocument();
+    expect(table.queryByRole("columnheader", { name: shortened })).not.toBeInTheDocument();
+  });
+
 });

@@ -81,8 +81,8 @@ const valueColumns: Column[] = [
   { key: "weekCounts.Average", label: "AVG", format: (_value, row) => formatNumber(getWeekCounts(row)?.Average, 1) },
   { key: "weekCounts.Bad", label: "Bad", format: (_value, row) => formatNumber(getWeekCounts(row)?.Bad, 1) },
   { key: "weekCounts.Really Bad", label: "Really Bad", format: (_value, row) => formatNumber(getWeekCounts(row)?.["Really Bad"], 1) },
-  { key: "percentOkWeeks", label: "% OK", format: formatPercent },
-  { key: "percentGoodWeeks", label: "% Good", format: formatPercent },
+  { key: "percentOkWeeks", label: "% OK weeks", format: formatPercent },
+  { key: "percentGoodWeeks", label: "% Good weeks", format: formatPercent },
   { key: "weeklyVariance", label: "Week Var", format: (value) => formatNumber(value) },
   { key: "gameToGameVariance", label: "Game Var", format: (value) => formatNumber(value) },
   {
