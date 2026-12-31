@@ -419,6 +419,14 @@ export const VERIFIED_FORGE_PRODUCER_CLOSURES: readonly VerifiedForgeProducerClo
     verifierVersion: "forge-release-sha-verifier-v1",
     note: "Valid repeated shift records compare exact JSON fields independent of storage key order, retaining strict content checks. The exact release verifier cleared all 247 producer modules.",
   },
+  {
+    closureSha256: "601543cdb0ecf54fa230559f241c984ca91fd96ee064424f92fe2a7ffadc112a",
+    commit: "ccc2d1f8a4a5fad37eeee074bcd469bc1458d157",
+    receipt: "tasks/artifacts/forge-release-reverification-2026-11-16/ccc2d1f8a4a5fad37eeee074bcd469bc1458d157.json",
+    receiptSha256: "5a6118a05983ec09631cad294f30b5198eb19983b3662ed98a53aa6fe8c2c497",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "F-048 rejects malformed goalie history pages before publishing, replayed with the approved Fantrax settings-age and access-pause changes. The exact release verifier cleared all 247 producer modules.",
+  },
 ];
 
 const FULL_SHA = /^[0-9a-f]{40}$/, SHA256 = /^[0-9a-f]{64}$/;
