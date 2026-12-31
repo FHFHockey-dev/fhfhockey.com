@@ -4,6 +4,7 @@ import {
   getContextualRankingMetricDefinition,
   type ContextualRankingMetricKey,
 } from "./metricDefinitions";
+import { loadShortShootingEditionPolicy, type ShortShootingEditionPolicy } from "./shortShootingEditionPolicy";
 import { buildContextualRankingsSurface } from "./rankingQueries";
 import {
   ContextualRankingsQueryError,
@@ -82,6 +83,7 @@ export type RankingsSplitsRequest = Pick<
   | "peerGroupType"
 > & {
   limit: number;
+  windowScope?: ContextualRankingsRequest["windowScope"];
 };
 
 export type RankingsSplitsResponse = {
@@ -206,6 +208,7 @@ function sectionState(comparisons: RankingsSplitComparison[]) {
 
 async function loadComparison(args: {
   base: RankingsSplitsRequest;
+  shortShootingPolicy?: ShortShootingEditionPolicy;
   section: RankingsSplitDimension;
   key: string;
   label: string;
@@ -215,7 +218,7 @@ async function loadComparison(args: {
   >;
 }) {
   const request = buildRequest(args.base, args.overrides, args.entityIds);
-  const response = await buildContextualRankingsSurface(request);
+  const response = await (args.shortShootingPolicy ? buildContextualRankingsSurface(request,args.shortShootingPolicy) : buildContextualRankingsSurface(request));
   return {
     comparison: {
       key: comparisonKey(args.section, args.key),
@@ -251,6 +254,7 @@ export function parseRankingsSplitsRequest(
     season: base.season,
     asOfDate: base.asOfDate,
     window: base.window,
+    ...(base.windowScope === "cross_season" ? {windowScope: base.windowScope} : {}),
     position: base.position,
     deployment: base.deployment,
     strength: base.strength,
@@ -268,7 +272,8 @@ export async function buildRankingsSplitsSurface(
 ): Promise<RankingsSplitsResponse> {
   const generatedAt = new Date().toISOString();
   const definition = getContextualRankingMetricDefinition(request.metric);
-  const baseSurface = await buildContextualRankingsSurface({
+  const shortShootingPolicy = await loadShortShootingEditionPolicy(request,[request.metric]);
+  const baseRequest: ContextualRankingsRequest = {
     entity: "skaters",
     season: request.season,
     asOfDate: request.asOfDate,
@@ -285,7 +290,8 @@ export async function buildRankingsSplitsSurface(
     direction: "desc",
     limit: request.limit,
     entityIds: null,
-  });
+  };
+  const baseSurface = await (shortShootingPolicy ? buildContextualRankingsSurface(baseRequest, shortShootingPolicy) : buildContextualRankingsSurface(baseRequest));
   const anchorRows = baseSurface.rankings;
   const entityIds = anchorRows.map((row) => row.entity.id);
 
@@ -345,6 +351,7 @@ export async function buildRankingsSplitsSurface(
     comparisonInputs.map((input) =>
       loadComparison({
         base: request,
+        shortShootingPolicy,
         section: input.section,
         key: input.key,
         label: input.label,

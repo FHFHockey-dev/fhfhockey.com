@@ -1,3 +1,4 @@
+import { loadShortShootingEditionPolicy } from "./shortShootingEditionPolicy";
 import type { NextApiRequest } from "next";
 
 import supabase from "lib/supabase/server";
@@ -72,6 +73,7 @@ export type DeploymentTiersRequest = Pick<
   | "teamId"
 > & {
   metricKeys: ContextualRankingMetricKey[];
+  windowScope?: ContextualRankingsRequest["windowScope"];
 };
 
 export type DeploymentTierMetricAverage = {
@@ -857,6 +859,7 @@ export function parseDeploymentTiersRequest(
     season: base.season,
     asOfDate: base.asOfDate,
     window: base.window,
+    ...(base.windowScope === "cross_season" ? {windowScope:base.windowScope} : {}),
     position: base.position,
     strength: base.strength,
     minGp: base.minGp,
@@ -884,6 +887,8 @@ export async function buildDeploymentTiersSurface(
   const specialTeamsDefinitions = definitions.filter(
     (section) => section.key === "power_play" || section.key === "penalty_kill",
   );
+  const shortShootingPolicy = contextualDefinitions.length > 0 && request.window !== "season"
+    ? await loadShortShootingEditionPolicy(request, metricKeys) : undefined;
   const surfacesPromise: Promise<Map<ContextualRankingMetricKey, ContextualRankingsResponse>> =
     contextualDefinitions.length === 0
       ? Promise.resolve(new Map<ContextualRankingMetricKey, ContextualRankingsResponse>())
@@ -901,6 +906,7 @@ export async function buildDeploymentTiersSurface(
             primaryMetric,
           }),
           metricKeys,
+          shortShootingPolicy ? {shortShootingPolicy} : undefined,
         );
   const directSpecialTeamsPromise = Promise.all(
     specialTeamsDefinitions.map((section) =>

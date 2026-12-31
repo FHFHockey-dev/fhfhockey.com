@@ -2,6 +2,7 @@ import supabase from "lib/supabase/server";
 
 import {
   getContextualRankingMetricDefinition,
+  SHORT_SHOOTING_METHODOLOGY_VERSION,
   type ContextualRankingMetricDefinition,
   type ContextualRankingMetricKey,
 } from "./metricDefinitions";
@@ -9,6 +10,7 @@ import { gamesKnownNote } from "./gamesKnown";
 import {
   CONTEXTUAL_RANKINGS_METHODOLOGY_UPDATED_AT,
 } from "./rankingMetadata";
+import { clearShortShootingEditionPolicyCacheForTests, type ShortShootingEditionPolicy } from "./shortShootingEditionPolicy";
 import { buildEntityMetricRankingSurfaces } from "./entityMetricRankingReader";
 import {
   buildContextualRankingRows,
@@ -76,6 +78,7 @@ const rollingSnapshotRowsCache = new Map<
 const rollingSnapshotRowsInFlight = new Map<string, Promise<RollingPlayerGameMetricRow[]>>();
 
 export function clearContextualRankingsQueryCachesForTests() {
+  clearShortShootingEditionPolicyCacheForTests();
   rollingSnapshotRowsCache.clear();
   rollingSnapshotRowsInFlight.clear();
 }
@@ -425,13 +428,14 @@ async function buildRankedSnapshot(
   snapshotDate: string,
   candidateSnapshotDates: string[],
   metricKeys: ContextualRankingMetricKey[] = [request.metric],
+  shortShootingPolicy?: ShortShootingEditionPolicy,
 ) {
   const rows = await fetchRollingRowsForSnapshot(
     request,
     snapshotDate,
     candidateSnapshotDates,
   );
-  return buildRankedSnapshotFromRows(request, snapshotDate, rows, metricKeys);
+  return buildRankedSnapshotFromRows(request, snapshotDate, rows, metricKeys, undefined, shortShootingPolicy?.(request, snapshotDate) ?? false);
 }
 
 export type RankingSnapshotMetadata = {
@@ -718,6 +722,7 @@ async function resolveRankedSnapshotsForMetrics(
   completeSeasonRows?: RollingPlayerGameMetricRow[],
   metadata?: RankingSnapshotMetadata,
   prospectiveShortShooting = false,
+  shortShootingPolicy?: ShortShootingEditionPolicy,
 ): Promise<RankedSnapshotResolution> {
   const uniqueMetricKeys = Array.from(new Set(metricKeys));
   const availableMetricKeys: ContextualRankingMetricKey[] = [];
@@ -779,6 +784,7 @@ async function resolveRankedSnapshotsForMetrics(
       snapshotDate,
       snapshotDates.slice(index),
       availableMetricKeys,
+      shortShootingPolicy,
     );
     latestEvaluatedSnapshot ??= evaluatedSnapshot;
 
@@ -967,10 +973,10 @@ function metricResponseFromSnapshot(args: {
 export async function buildContextualRankingsSurfaces(
   request: ContextualRankingsRequest,
   metricKeys: ContextualRankingMetricKey[],
-  options?: { completeSeasonRows: RollingPlayerGameMetricRow[]; metadata?: RankingSnapshotMetadata },
+  options?: { completeSeasonRows?: RollingPlayerGameMetricRow[]; metadata?: RankingSnapshotMetadata; shortShootingPolicy?: ShortShootingEditionPolicy },
 ): Promise<Map<ContextualRankingMetricKey, ContextualRankingsResponse>> {
   const generatedAt = new Date().toISOString();
-  const resolution = await resolveRankedSnapshotsForMetrics(request, metricKeys, options?.completeSeasonRows, options?.metadata);
+  const resolution = await resolveRankedSnapshotsForMetrics(request, metricKeys, options?.completeSeasonRows, options?.metadata, false, options?.shortShootingPolicy);
   const responses = new Map<
     ContextualRankingMetricKey,
     ContextualRankingsResponse
@@ -994,17 +1000,19 @@ export async function buildContextualRankingsSurfaces(
     if (!metricDefinition || metricDefinition.availabilityStatus !== "available") {
       continue;
     }
-    responses.set(
-      metricKey,
-      metricResponseFromSnapshot({
-        request: { ...request, metric: metricKey },
-        definition: metricDefinition,
-        generatedAt,
-        latestAvailableSnapshotDate: resolution.latestAvailableSnapshotDate,
-        latestEvaluatedSnapshot: resolution.latestEvaluatedSnapshot,
-        selectedSnapshot: resolution.selectedSnapshotsByMetric.get(metricKey) ?? null,
-      }),
-    );
+    const response = metricResponseFromSnapshot({
+      request: { ...request, metric: metricKey },
+      definition: metricDefinition,
+      generatedAt,
+      latestAvailableSnapshotDate: resolution.latestAvailableSnapshotDate,
+      latestEvaluatedSnapshot: resolution.latestEvaluatedSnapshot,
+      selectedSnapshot: resolution.selectedSnapshotsByMetric.get(metricKey) ?? null,
+    });
+    if ((metricKey === "sax_percentage" || metricKey === "expected_shooting_percentage") &&
+      response.meta.snapshotDate && options?.shortShootingPolicy?.(request, response.meta.snapshotDate)) {
+      response.meta.metric.methodologyVersion = SHORT_SHOOTING_METHODOLOGY_VERSION;
+    }
+    responses.set(metricKey,response);
   }
 
   return responses;
@@ -1104,10 +1112,11 @@ export async function buildContextualRankingSnapshotRowsByMetric(
 
 export async function buildContextualRankingsSurface(
   request: ContextualRankingsRequest,
+  shortShootingPolicy?: ShortShootingEditionPolicy,
 ): Promise<ContextualRankingsResponse> {
   const surfaces = await buildContextualRankingsSurfaces(request, [
     request.metric,
-  ]);
+  ], shortShootingPolicy ? {shortShootingPolicy} : undefined);
   return (
     surfaces.get(request.metric) ??
     unavailableMetricResponse({

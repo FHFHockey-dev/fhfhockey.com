@@ -4,6 +4,7 @@ import {
   getContextualRankingMetricDefinition,
   type ContextualRankingMetricKey,
 } from "./metricDefinitions";
+import { loadShortShootingEditionPolicy } from "./shortShootingEditionPolicy";
 import { buildContextualRankingsSurfaces } from "./rankingQueries";
 import { minGpForComparisonWindow } from "./rankingUrlState";
 import {
@@ -119,6 +120,7 @@ export type TrendingRequest = Pick<
   | "peerGroupType"
 > & {
   metricKeys: ContextualRankingMetricKey[];
+  windowScope?: ContextualRankingsRequest["windowScope"];
   sortDirection: "asc" | "desc";
   limit: number;
 };
@@ -455,6 +457,7 @@ export function parseTrendingRequest(
     entity: base.entity,
     season: base.season,
     asOfDate: base.asOfDate,
+    ...(base.windowScope === "cross_season" ? {windowScope:base.windowScope} : {}),
     position: base.position,
     deployment: base.deployment,
     strength: base.strength,
@@ -474,11 +477,13 @@ export async function buildTrendingSurface(
   const generatedAt = new Date().toISOString();
   const metricKeys = Array.from(new Set(request.metricKeys));
   const primaryMetric = metricKeys[0] ?? "points_per_60";
+  const shortShootingPolicy = request.strength === "5v5" ? await loadShortShootingEditionPolicy(request,metricKeys) : undefined;
   const windowEntries = await Promise.all(
     TRENDING_WINDOWS.map(async (window) => {
       const surfaces = await buildContextualRankingsSurfaces(
         windowRequest({ base: request, metric: primaryMetric, window }),
         metricKeys,
+        shortShootingPolicy ? {shortShootingPolicy} : undefined,
       );
       return [window, surfaces] as const;
     }),

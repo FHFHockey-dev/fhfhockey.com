@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createFakeSupabase, failClosedFetch, type FakeDb } from "./__acceptance__/fakeSupabase";
+import { createFakeSupabase, completeRankingMarkers, failClosedFetch, type FakeDb } from "./__acceptance__/fakeSupabase";
 import { seedDailyRankingInput } from "./__acceptance__/dailyRankingInput";
 
 const db = vi.hoisted(() => ({ tables: {}, calls: [] }) as FakeDb);
@@ -16,6 +16,10 @@ import { buildPlayerMatrixSurface, clearPlayerMatrixSurfaceCachesForTests, parse
 import { buildSnapshotFirstContextualRankingsSurface, buildContextualRankingsSurface, clearContextualRankingsQueryCachesForTests } from "./rankingQueries";
 import { clearEntityMetricRankingReaderCachesForTests } from "./entityMetricRankingReader";
 import { parseContextualRankingsRequestWithResolvedTeam } from "./rankingTypes";
+import { buildRankingsSplitsSurface, parseRankingsSplitsRequest } from "./splits";
+import { loadShortShootingEditionPolicy } from "./shortShootingEditionPolicy";
+import { buildTrendingSurface, parseTrendingRequest } from "./trending";
+import { buildDeploymentTiersSurface, parseDeploymentTiersRequest } from "./deploymentTiers";
 import { getContextualRankingMetricDefinition } from "./metricDefinitions";
 
 type Row = Record<string, any>;
@@ -424,6 +428,90 @@ describe("short shooting evidence is a prospective publication input only", () =
     expect(await snapshot()).toEqual(before);
   });
 
+  const splitRequest = (window = "season") => parseRankingsSplitsRequest({
+    entity: "skaters", season: String(SEASON), window, strength: "5v5", metric: "sax_percentage",
+    position: "all", deployment: "all", as_of: DATE, min_gp: "1", min_toi: "300", limit: "50",
+  });
+  function markers(date: string, next: boolean) {
+    db.tables.ranking_publications = completeRankingMarkers(SEASON, date, IDS.length).map(m => ({
+      ...m, methodology_version: next && m.surface === "entity_metric_rankings" && m.window_size > 0
+        ? "contextual_rankings_v3_short_shooting" : "contextual_rankings_v2",
+    }));
+  }
+  const splitLast = async (w = "season") => {
+    const response = await buildRankingsSplitsSurface(splitRequest(w));
+    return response.rows.find(r => r.entity.id === LAST)!;
+  };
+
+  it("R4: same-edition season-selected L5/L10/L20 match the published table including rank and percentile", async () => {
+    addShort();
+    const published = await buildEntityMetricRankingRows({...request, windows: ["season", ...windows]}, undefined, {prospectiveShortShooting: true});
+    db.tables.entity_metric_rankings = published.rows.map(row => ({...row, updated_at: DATE+"T06:00:00Z"}));
+    markers(DATE, true);
+    const splits = await splitLast();
+    for (const w of windows) {
+      const matrix = await buildPlayerMatrixSurface(await parsePlayerMatrixRequestWithResolvedTeam({
+        entity:"skaters", season:String(SEASON), window:w, strength:"5v5", as_of:DATE,
+        min_gp:"1", min_toi:"300", limit:"50", ranking_source:"entity_metric_rankings",
+      }));
+      const cell = matrix.rows.find(r=>r.entity.id===LAST)!.metrics.sax_percentage;
+      expect(cell.rawValue).toBe(3);
+      expect(splits.splits["window:"+w]).toMatchObject({value:cell.rawValue,rank:cell.rank,percentile:cell.percentile});
+    }
+    // Value and rank parity for the common invented cohort; actual live cohort is not read.
+  });
+  it.each([
+    ["missing own edition, prior v3", "2026-11-15", true, 3],
+    ["missing own edition, prior v2", "2026-11-15", false, null],
+    ["old own edition v2 even after Sunday rewrite", DATE, false, null],
+    ["no edition", null, false, null],
+  ] as const)("R4: %s",async (_label,date,version,expected) => {
+    addShort();
+    if(date)markers(date,version);
+    const beforeReads=db.calls.filter(c=>c.table==="ranking_publications").length;
+    const row=await splitLast();
+    expect(row.splits["window:last10"]?.value ?? null).toBe(expected);
+    expect(db.calls.filter(c=>c.table==="ranking_publications").length-beforeReads).toBe(1);
+  });
+  it("R4: one shared cache uses complete edition dates, never a future or incomplete date, and expires",async()=>{
+    const oldDate="2026-11-13", nextDate="2026-11-15";
+    markers(oldDate,false);const old=[...db.tables.ranking_publications];
+    markers(nextDate,true);const next=[...db.tables.ranking_publications];
+    markers(DATE,false);db.tables.ranking_publications=[...old,...next,...db.tables.ranking_publications.slice(0,4)];
+    const ctx={season:SEASON,asOfDate:DATE,strength:"5v5",window:"last10"} as const;
+    const read=()=>db.calls.filter(c=>c.table==="ranking_publications").length;
+    const before=read();
+    const [a,b]=await Promise.all([loadShortShootingEditionPolicy(ctx,["sax_percentage"]),loadShortShootingEditionPolicy(ctx,["expected_shooting_percentage"])]);
+    expect(read()-before).toBe(1);
+    expect(a!(ctx,DATE)).toBe(true);expect(b!(ctx,oldDate)).toBe(false);
+    expect(a!(ctx,"2026-11-12")).toBe(false);expect(a!({...ctx,strength:"ev"},DATE)).toBe(false);
+    expect(a!({...ctx,season:20252026},DATE)).toBe(false);expect(a!({...ctx,windowScope:"cross_season"},DATE)).toBe(false);
+    expect(await loadShortShootingEditionPolicy({...ctx,windowScope:"cross_season"},["sax_percentage"])).toBeUndefined();
+    expect(await loadShortShootingEditionPolicy({...ctx,season:20252026},["sax_percentage"])).toBeUndefined();
+    expect(await loadShortShootingEditionPolicy(ctx,["points_per_60"])).toBeUndefined();
+    expect(read()-before).toBe(1);
+    vi.setSystemTime(new Date("2026-11-17T12:00:16Z"));
+    markers(DATE,false);
+    const again=await loadShortShootingEditionPolicy(ctx,["sax_percentage"]);
+    expect(read()-before).toBe(2);expect(again!(ctx,DATE)).toBe(false);
+  });
+  it("R4: typed Trending and deployment tiers opt into the same short-window rule, one shared read each",async()=>{
+    addShort();markers(DATE,true);
+    const q={entity:"skaters",season:String(SEASON),strength:"5v5",position:"all",deployment:"all",
+      metrics:"sax_percentage",as_of:DATE,min_gp:"1",min_toi:"300",limit:"50"};
+    const trending=await buildTrendingSurface(parseTrendingRequest(q));
+    expect(trending.rows.find(r=>r.entity.id===LAST)?.metrics.find(m=>m.metricKey==="sax_percentage")?.last10?.value).toBe(3);
+    expect(db.calls.filter(c=>c.table==="ranking_publications")).toHaveLength(1);
+    clearContextualRankingsQueryCachesForTests();const reads=db.calls.filter(c=>c.table==="ranking_publications").length;
+    const tiers=await buildDeploymentTiersSurface(parseDeploymentTiersRequest({...q,window:"last10"}));
+    const bucket=tiers.sections.flatMap(s=>s.buckets);
+    expect(bucket.reduce((sum,b)=>sum+(b.metricAverages.find(m=>m.metricKey==="sax_percentage")?.qualifiedCount??0),0)).toBe(IDS.length);
+    expect(db.calls.filter(c=>c.table==="ranking_publications").length-reads).toBe(1);
+  });
+  it("R4: read failure keeps the old rule and still renders", async () => {
+    addShort(); delete db.tables.ranking_publications;
+    expect((await splitLast()).splits["window:last10"]?.value ?? null).toBeNull();
+  });
   it.each([
     { counted: 0, goals: 0, ixg: 0, iff: 0 },
     { version: "unknown-version" },
