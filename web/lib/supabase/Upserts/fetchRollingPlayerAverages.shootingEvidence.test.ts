@@ -334,6 +334,75 @@ describe("season-scoped cutoff", () => {
   });
 });
 
+describe("rounded-positive ixG, 2026-27 5v5 only", () => {
+  const scope = { strength: "5v5", season: SEASON };
+  const rounded = (rate: number | null, toi: number, date = "2026-10-01") =>
+    shot({ iff: 1, shots: 1, icf: 1, ixg: 0, toi }, { ixg_per_60: rate, toi_per_gp: toi }, { date, nhl: { toi_per_game_5v5: toi } });
+  const classify = (game: Game, context = scope) => classifyShootingGame({
+    gameDate: game.date!, counts: game.counts, rates: game.rates, nhlToiSeconds: game.nhl!.toi_per_game_5v5,
+  } as ShootingGame, context);
+
+  // Invented examples reflect the three reported rate magnitudes, not actual October 1 player rows.
+  // Oct1-3 are distinct invented dates inside the accepted September 29 cutoff.
+  const samples = [rounded(0.01, 600, "2026-10-01"), rounded(0.02, 600, "2026-10-02"), rounded(0.03, 480, "2026-10-03")];
+  it("derives three strictly positive sub-half-cent values, each counted", () => {
+    const expected = [1 / 600, 1 / 300, 0.004];
+    for (const [i, sample] of samples.entries()) {
+      const result = classify(sample);
+      expect(result).toMatchObject({ kind: "counted", iff: 1, goals: 0 });
+      if (result.kind !== "counted") throw Error("must count");
+      expect(result.ixg).toBeCloseTo(expected[i], 12);
+    }
+  });
+  it("exact decimal rate-rounding lower-bound product 17.99 counts, 18 and above refuse", () => {
+    const compatible = [[0.025, 899.5], [0.03, 600], [0.035, 599.999], [0.049999, 360]];
+    for (const [rate, toi] of compatible) {
+      expect(classify(rounded(rate, toi))).toEqual({ kind: "counted", goals: 0, iff: 1, ixg: Math.min(rate * toi / 3600, 0.005) });
+    }
+    // .025-.005 times 900 = 18 exactly; .035-.005 times 600 likewise exactly;
+    // the floating representation can round below 18, but neither is eligible.
+    for (const [rate, toi] of [[0.025, 900], [0.035, 600], [0.035, 600.001], [0.0250001, 900]]) {
+      expect(classify(rounded(rate, toi)).kind).toBe("unknown");
+    }
+  });
+  it("missing input or time disagreement stays unknown; actual printed zero stays counted", () => {
+    expect(classify({ ...rounded(0.01, 600), counts: { ...rounded(0.01, 600).counts, ixg: null } }).kind).toBe("unknown");
+    expect(classify(rounded(null, 600)).kind).toBe("unknown");
+    expect(classify({ ...rounded(0.01, 600), rates: null }).kind).toBe("unknown");
+    expect(classify({ ...rounded(0.01, 600), rates: { ...rounded(0.01, 600).rates, ixg_per_60: "-" } }).kind).toBe("unknown");
+    expect(classify({ ...rounded(0.01, 600), rates: { ...rounded(0.01, 600).rates, toi_per_gp: 250 } }).kind).toBe("unknown");
+    expect(classify({ ...rounded(0.01, 600), rates: { ...rounded(0.01, 600).rates, toi_per_gp: 0 } }).kind).toBe("unknown");
+    expect(classify(rounded(0, 600))).toEqual({ kind: "counted", goals: 0, iff: 1, ixg: 0 });
+    expect(classify(rounded(0.01, 600, "2026-09-28")).kind).toBe("unknown");
+    for (const strength of ["all", "ev", "pp", "pk"]) {
+      expect(classify(rounded(0.01, 600, "2026-11-13"), { strength, season: SEASON }).kind).toBe("unknown");
+    }
+    expect(classify(rounded(0.01, 600, "2026-11-13"), { strength: "5v5", season: 20252026 }).kind).toBe("unknown");
+    expect(classify({ ...rounded(0.01, 600), counts: { ...rounded(0.01, 600).counts, shots: 2 } }).kind).toBe("unknown");
+  });
+  it("rates-row TOI is used, not counts-row or NHL TOI when both fit", () => {
+    const game = rounded(0.02, 600);
+    const result = classify({ ...game, counts: { ...game.counts, toi: 640 }, nhl: { toi_per_game_5v5: 650 } });
+    expect(result).toMatchObject({ kind: "counted" });
+    if (result.kind !== "counted") throw Error("must count");
+    expect(result.ixg).toBeCloseTo(1/300, 12);
+  });
+  it("season and short evidence share derived values, with unchanged legacy ratio cells", async () => {
+    const games = [...samples, shot(), shot()];
+    const row = (await run(games)).at(-1)!;
+    const support = row.window_count_support;
+    for (const block of [support.shootingEvidence, support.currentSeason.windows.last5.shootingEvidence, support.windows.last5.shootingEvidence]) {
+      expect(block).toMatchObject({ counted: 5, knownZero: 0, unknown: 0, iff: 9, ixg: 0.409 });
+    }
+    // The legacy window ratio never reads the new evidence. A/B already seal the exact public fallback behavior.
+    const old = structuredClone(row);
+    stripShortBlocks(old.window_count_support);
+    const req = { windows: ["last5"] as const, metricKeys: ["expected_shooting_percentage", "sax_percentage"] as const };
+    const value = (r: Row) => buildSkaterWindowAggregatesFromRollingRow({ ...r, windowCountSupport: r.window_count_support } as never, req as never);
+    expect(value(row)).toEqual(value(old));
+  });
+});
+
 const P65_BASELINE: Row = {
   "all": [
     "c965a8b18332ac8c1f2d0013b5c4294385c60c78d83b056061dc1110cdbe325c",

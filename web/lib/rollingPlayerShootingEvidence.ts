@@ -57,6 +57,36 @@ function isKnown(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
+/**
+ * Both source fields are printed to two decimals. The positive rate's lower rounding
+ * bound must be compatible with a true count below 0.005: (rate - 0.005) * TOI < 18.
+ * Compare exact decimal rationals before any floating calculation. The numeric inputs'
+ * shortest decimal representations preserve their source precision; equality is refused.
+ */
+function recoverRoundedIxg(rate: number, toi: number): number | null {
+  if (!isKnown(rate) || rate <= 0 || !isKnown(toi) || toi <= 0) return null;
+  const tenPower = (n: number) => BigInt("1" + "0".repeat(n));
+  const decimal = (value: number) => {
+    const match = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(value.toString());
+    if (!match) return null;
+    const fraction = match[2] ?? "";
+    const coefficient = BigInt(match[1] + fraction);
+    const scale = fraction.length - Number(match[3] ?? 0);
+    return scale >= 0
+      ? { numerator: coefficient, denominator: tenPower(scale) }
+      : { numerator: coefficient * tenPower(-scale), denominator: BigInt(1) };
+  };
+  const r = decimal(rate), t = decimal(toi);
+  if (!r || !t) return null;
+  // 0.005 = 1/200; multiply the inequality by positive denominators and 200.
+  const strictlyBelow =
+    (BigInt(200) * r.numerator - r.denominator) * t.numerator <
+    BigInt(3600) * r.denominator * t.denominator;
+  if (!strictlyBelow) return null;
+  const derived = Math.min(rate * toi / 3600, 0.005);
+  return derived > 0 && Number.isFinite(derived) ? derived : null;
+}
+
 export function classifyShootingGame({ gameDate, counts, rates, nhlToiSeconds }: ShootingGame, scope?: ShootingScope): Classified {
   const iceTimeMatches = (seconds: unknown) =>
     isKnown(seconds) && seconds > 0 && isKnown(nhlToiSeconds) && Math.abs(seconds - nhlToiSeconds) <= ICE_TIME_TOLERANCE_SECONDS;
@@ -73,7 +103,12 @@ export function classifyShootingGame({ gameDate, counts, rates, nhlToiSeconds }:
   if (isKnown(icf) && iff > icf && (icf > 0 || printedZero(rates?.icf_per_60))) return UNKNOWN;
 
   if (iff > 0) {
-    return ixg > 0 || printedZero(rates?.ixg_per_60) ? { kind: "counted", goals, ixg, iff } : UNKNOWN;
+    if (ixg > 0 || printedZero(rates?.ixg_per_60)) return { kind: "counted", goals, ixg, iff };
+    if (current5v5(scope) && ratesUsable && isKnown(rates?.ixg_per_60) && isKnown(rates?.toi_per_gp)) {
+      const derived = recoverRoundedIxg(rates.ixg_per_60, rates.toi_per_gp);
+      if (derived !== null) return { kind: "counted", goals, ixg: derived, iff };
+    }
+    return UNKNOWN;
   }
   return ixg === 0 && printedZero(rates?.iff_per_60) ? { kind: "knownZero" } : UNKNOWN;
 }
