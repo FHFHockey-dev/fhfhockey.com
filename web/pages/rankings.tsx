@@ -1318,6 +1318,13 @@ export default function RankingsPage() {
   }, [isSnapshotOpen]);
   const currentSeasonQuery = useCurrentSeasonQuery();
   const currentSeasonId = currentSeasonQuery.data?.seasonId ?? null;
+  const seasonNavigationKey = Array.isArray(router.query.season) ? router.query.season[0] ?? "" : router.query.season ?? "";
+  // A season commit can be followed by another filter action before shallow routing settles.
+  // Carry only that committed season, never partial input, across those actions.
+  const pendingSeason = useRef<{ from: string; season: string } | null>(null);
+  useEffect(() => {
+    if (pendingSeason.current?.from !== seasonNavigationKey) pendingSeason.current = null;
+  }, [seasonNavigationKey]);
   const filters = useMemo(
     () => normalizeRankingsFilters(router.query, { currentSeasonId }),
     [router.query, currentSeasonId],
@@ -1581,10 +1588,15 @@ export default function RankingsPage() {
       filters.minGp === defaultMinGpForWindow(filters.window)
         ? { minGp: defaultMinGpForWindow(patch.window) }
         : {};
+    const carrySeason = pendingSeason.current?.from === seasonNavigationKey && patch.season === undefined
+      ? { season: pendingSeason.current.season } : {};
     const next = normalizeRankingsFilters(
-      filtersToQuery({ ...filters, ...patch, ...followMinGp }),
+      filtersToQuery({ ...filters, ...carrySeason, ...patch, ...followMinGp }),
       { currentSeasonId },
     );
+    if (patch.season !== undefined) {
+      pendingSeason.current = next.season !== filters.season ? { from: seasonNavigationKey, season: next.season } : null;
+    }
     void router.replace(
       { pathname: router.pathname, query: filtersToQuery(next) },
       undefined,
@@ -1728,6 +1740,7 @@ export default function RankingsPage() {
           >
             <RankingsFilters
               value={filters}
+              seasonNavigationKey={seasonNavigationKey}
               showMetric={filters.tab === "metric_explorer"}
               matrixMetricGroups={matrixData?.meta.metricGroups ?? []}
               matrixMetricColumns={matrixData?.meta.metricColumns ?? []}

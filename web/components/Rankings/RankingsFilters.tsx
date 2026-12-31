@@ -22,6 +22,7 @@ export type { RankingsFilterState };
 
 type RankingsFiltersProps = {
   value: RankingsFilterState;
+  seasonNavigationKey?: string;
   onChange: (patch: Partial<RankingsFilterState>) => void;
   onReset?: () => void;
   showMetric?: boolean;
@@ -268,14 +269,19 @@ function formatSeasonLabel(season: string) {
 
 // Keep an unfinished edit out of the URL (and out of data request keys).
 // A navigation to a different season clears the draft without remounting the input.
-function SeasonInput({ season, onChange }: { season: string; onChange: (season: string) => void }) {
-  const [edit, setEdit] = useState<{ base: string; draft: string | null }>({ base: season, draft: null });
-  if (edit.base !== season) setEdit({ base: season, draft: null });
-  const draft = edit.base === season ? edit.draft : null;
-  const discard = () => setEdit({ base: season, draft: null });
+function SeasonInput({ season, navigationKey, onChange }: { season: string; navigationKey: string; onChange: (season: string) => void }) {
+  const empty = { base: navigationKey, draft: null, submitted: false };
+  const [edit, setEdit] = useState<{ base: string; draft: string | null; submitted: boolean }>(empty);
+  if (edit.base !== navigationKey) setEdit(empty);
+  const active = edit.base === navigationKey ? edit : empty;
+  const draft = active.draft;
+  const discard = () => setEdit(empty);
   const finish = () => {
-    if (draft === "") onChange("");
-    discard();
+    if (active.submitted) return; // Keep the committed text visible until the URL responds.
+    if (draft === "") {
+      setEdit({ base: navigationKey, draft: "", submitted: true });
+      onChange("");
+    } else discard();
   };
   return <input
     inputMode="numeric"
@@ -283,11 +289,10 @@ function SeasonInput({ season, onChange }: { season: string; onChange: (season: 
     value={draft ?? formatSeasonLabel(season)}
     onChange={(event) => {
       const typed = event.target.value;
-      setEdit({ base: season, draft: typed });
-      if (/^\d{4}-?\d{4}$/.test(typed)) {
-        const compact = typed.replace("-", "");
-        if (compact !== season) onChange(compact);
-      }
+      const compact = /^\d{4}-?\d{4}$/.test(typed) ? typed.replace("-", "") : null;
+      const submitted = compact !== null && (compact !== season || active.submitted);
+      setEdit({ base: navigationKey, draft: typed, submitted });
+      if (submitted) onChange(compact);
     }}
     onBlur={finish}
     onKeyDown={(event) => {
@@ -304,6 +309,7 @@ function SeasonInput({ season, onChange }: { season: string; onChange: (season: 
 
 export default function RankingsFilters({
   value,
+  seasonNavigationKey = value.season,
   onChange,
   onReset,
   showMetric = true,
@@ -465,7 +471,7 @@ export default function RankingsFilters({
         <span>Season</span>
         <div className={styles.controlField}>
           <ToolbarIcon name="calendar" />
-          <SeasonInput season={value.season} onChange={(season) => onChange({ season })} />
+          <SeasonInput season={value.season} navigationKey={seasonNavigationKey} onChange={(season) => onChange({ season })} />
           <ToolbarIcon name="chevron" />
         </div>
       </label>

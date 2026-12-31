@@ -1865,6 +1865,51 @@ describe("RankingsPage interactions", () => {
     expect(replaceMock).not.toHaveBeenCalled();
   });
 
+  it("CW1482 keeps a cold-page partial draft when the default season lookup resolves", () => {
+    routerState.query = {};
+    seasonState.data = null;
+    seasonState.isFetching = true;
+    const view = render(<RankingsPage />);
+    const input = screen.getByRole("textbox", { name: "Season" }) as HTMLInputElement;
+    expect(input.value).toBe("");
+    fireEvent.change(input, { target: { value: "2024" } });
+    expect(input.value).toBe("2024");
+    seasonState.data = { seasonId: 20262027 };
+    seasonState.isFetching = false;
+    view.rerender(<RankingsPage />);
+    expect(input.value).toBe("2024");
+    expect(replaceMock).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "20242025" } });
+    expect(replaceMock.mock.calls[0][0].query.season).toBe("20242025");
+  });
+  it("CW1482 keeps a valid commit visible while its asynchronous route update is pending", () => {
+    routerState.query = { season: "20252026" };
+    const view = render(<RankingsPage />);
+    const input = screen.getByRole("textbox", { name: "Season" }) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "20242025" } });
+    expect(replaceMock.mock.calls[0][0].query.season).toBe("20242025");
+    fireEvent.blur(input);
+    expect(input.value.replace(/-/g, "")).toBe("20242025");
+    routerState.query = replaceMock.mock.calls[0][0].query;
+    view.rerender(<RankingsPage />);
+    expect(input.value).toBe("2024-2025");
+    expect(replaceMock).toHaveBeenCalledTimes(1);
+  });
+  it("CW1482 carries a just-cleared season through an immediate other-filter change before route settles", () => {
+    routerState.query = { season: "20242025", window: "season", team: "BUF" };
+    seasonState.data = { seasonId: 20262027 };
+    const view = render(<RankingsPage />);
+    const input = screen.getByRole("textbox", { name: "Season" }) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.blur(input);
+    expect(replaceMock.mock.calls[0][0].query.season).toBe("20262027");
+    fireEvent.change(screen.getByLabelText("Window"), { target: { value: "last5" } });
+    expect(replaceMock.mock.calls[1][0].query).toEqual(expect.objectContaining({ season: "20262027", window: "last5", team: "BUF" }));
+    routerState.query = replaceMock.mock.calls[1][0].query;
+    view.rerender(<RankingsPage />);
+    expect(input.value).toBe("2026-2027");
+  });
+
   it("waits for URL readiness before fetching the selected ranking context", async () => {
     swrMode.actual = true;
     routerState.isReady = false;
