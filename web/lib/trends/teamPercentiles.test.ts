@@ -6,7 +6,7 @@ function teams(entries: [string, Array<number | null | undefined>][]): TeamGameM
     team,
     new Map(values.map((value, index) => {
       const date = "2026-10-0" + (index + 1);
-      return [date, { date, gp: 0, as: value === undefined ? {} : { gf: value, ga: value } }];
+      return [date, { date, gp: 0, as: value === undefined ? ({} as Record<string, number | null>) : { gf: value, ga: value } }];
     })),
   ]));
 }
