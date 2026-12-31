@@ -410,7 +410,7 @@ function formatSeasonType(value: PlayerStatsSeasonType): string {
   }
 }
 
-function formatStrength(value: PlayerStatsStrength): string {
+export function formatStrength(value: PlayerStatsStrength): string {
   switch (value) {
     case "fiveOnFive":
       return "5v5";
@@ -437,7 +437,7 @@ function formatStrength(value: PlayerStatsStrength): string {
   }
 }
 
-function formatScoreState(value: PlayerStatsScoreState): string {
+export function formatScoreState(value: PlayerStatsScoreState): string {
   switch (value) {
     case "allScores":
       return "All Scores";

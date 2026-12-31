@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import TeamUnderlyingStatsLandingRoute from "../../../../pages/underlying-stats/teamStats/index";
@@ -237,6 +237,47 @@ describe("TeamUnderlyingStatsLandingRoute", () => {
     expect(screen.queryByText("Points")).toBeNull();
     expect(screen.getByText(/Records \(W, L, OTL, points\) show only/)).toBeTruthy();
     expect(routerMock.replace).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["fiveOnFive", "allScores", "5v5", "All Scores"],
+    ["fiveOnFourPP", "withinOne", "5 on 4 PP", "Within 1"],
+  ])("CW12368 shows readable team chips for %s/%s without changing request keys", async (strength, scoreState, strengthLabel, scoreLabel) => {
+    cleanup();
+    routerMock.query = createCanonicalQuery({ strength, scoreState });
+    render(<TeamUnderlyingStatsLandingRoute />);
+
+    await waitFor(() => {
+      const calls = getTeamLandingFetchCalls();
+      const [url] = getLastElement(calls);
+      const params = new URL(String(url), "http://localhost").searchParams;
+      expect(params.get("strength")).toBe(strength);
+      expect(params.get("scoreState")).toBe(scoreState);
+    });
+    expect(screen.getByText(`Strength: ${strengthLabel}`)).toBeTruthy();
+    expect(screen.getByText(`Score: ${scoreLabel}`)).toBeTruthy();
+    expect(screen.queryByText(`Strength: ${strength}`)).toBeNull();
+    expect(screen.queryByText(`Score: ${scoreState}`)).toBeNull();
+    expect(routerMock.replace).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ scope: "dateRange", startDate: "2025-11-01" }, "Choose an end date.", "dateRangeMissingEnd"],
+    [{ scope: "dateRange" }, "Choose a start date. Choose an end date.", "dateRangeMissingStart"],
+    [{ scope: "dateRange", startDate: "2025-12-01", endDate: "2025-11-01" }, "The end date must be on or after the start date.", "dateRangeOrder"],
+  ] as Array<[Record<string, string>, string, string]>)("CW12368 shows readable team date validation for %j", async (scopeQuery, expectedMessage, internalCode) => {
+    cleanup();
+    routerMock.query = createCanonicalQuery(scopeQuery);
+    render(<TeamUnderlyingStatsLandingRoute />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(expectedMessage);
+    expect(alert.textContent).not.toContain(internalCode);
+    expect(getTeamLandingFetchCalls().every(([url]) => {
+      const params = new URL(String(url), "http://localhost").searchParams;
+      return params.get("scope") !== "dateRange";
+    })).toBe(true);
+    cleanup();
   });
 
   it("announces a failed team load as a readable alert", async () => {

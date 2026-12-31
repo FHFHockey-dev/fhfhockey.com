@@ -4,7 +4,7 @@ import type { ParsedUrlQuery } from "querystring";
 import type { CSSProperties } from "react";
 
 import PlayerStatsTable from "components/underlying-stats/PlayerStatsTable";
-import TeamStatsFilters from "components/underlying-stats/TeamStatsFilters";
+import TeamStatsFilters, { formatStrength, formatScoreState } from "components/underlying-stats/TeamStatsFilters";
 import { getTeamStatsColumns } from "components/underlying-stats/teamStatsColumns";
 import UnderlyingStatsLandingShell from "components/underlying-stats/UnderlyingStatsLandingShell";
 import UlsStatusPanel from "components/underlying-stats/UlsStatusPanel";
@@ -20,6 +20,7 @@ import {
   serializeTeamStatsFilterStateToQuery,
   validateTeamStatsFilterState,
   type TeamStatsLandingFilterState,
+  type TeamStatsValidationIssue,
 } from "lib/underlying-stats/teamStatsFilters";
 import {
   buildTeamStatsLandingApiPath,
@@ -32,6 +33,18 @@ const TEAM_LANDING_PATHNAME = "/underlying-stats/teamStats";
 const TEAM_EXPLORER_CONTRACT = getAnalyticsSurfaceContract(
   "uls-team-explorer"
 );
+
+// Keep validation keys and API contracts intact; explain them only at the team UI boundary.
+const TEAM_FILTER_VALIDATION_MESSAGES: Record<TeamStatsValidationIssue, string> = {
+  seasonRangeMissing: "Choose both seasons.",
+  seasonRangeOrder: "The ending season must be the same as or later than the starting season.",
+  dateRangeMissingStart: "Choose a start date.",
+  dateRangeMissingEnd: "Choose an end date.",
+  dateRangeOrder: "The end date must be on or after the start date.",
+  gameRangeMissingValue: "Enter the number of games.",
+  teamGameRangeMissingValue: "Enter the number of games per team.",
+  dateRangeOutsideSeasonSpan: "Choose dates within the selected season range.",
+};
 
 type QueryRecord = Record<string, string>;
 
@@ -408,11 +421,11 @@ export default function TeamUnderlyingStatsLandingRoute() {
     },
     {
       key: "strength",
-      label: `Strength: ${filterState.primary.strength}`,
+      label: `Strength: ${formatStrength(filterState.primary.strength)}`,
     },
     {
       key: "scoreState",
-      label: `Score: ${filterState.primary.scoreState}`,
+      label: `Score: ${formatScoreState(filterState.primary.scoreState)}`,
     },
     {
       key: "mode",
@@ -622,7 +635,7 @@ export default function TeamUnderlyingStatsLandingRoute() {
 
         {!validation.isValid ? (
           <section role="alert" className={styles.explorerAlert}>
-            Team filters are invalid: {validation.issues.join(", ")}
+            Team filters are invalid: {validation.issues.map((issue) => TEAM_FILTER_VALIDATION_MESSAGES[issue]).join(" ")}
           </section>
         ) : isLoading ? (
           <section aria-busy="true" aria-live="polite">
