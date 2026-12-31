@@ -801,6 +801,66 @@ function replayStoredGame(gameId: number, edit: (rows: any[]) => any[] = (rows) 
   return () => buildCorroboratedShiftPayload({ gameId, htmlPayload, boxscore: box });
 }
 
+// PostgreSQL jsonb object key order (byte length, then byte order); arrays
+// retain order, and JSON transport removes undefined object properties.
+function jsonbRoundTrip(value: unknown): any {
+  const reorder = (v: any): any => Array.isArray(v) ? v.map(reorder) :
+    v !== null && typeof v === "object" ? Object.fromEntries(
+      Object.keys(v).sort((a, b) => Buffer.byteLength(a) - Buffer.byteLength(b) ||
+        Buffer.compare(Buffer.from(a), Buffer.from(b))).map(key => [key, reorder(v[key])])
+    ) : v;
+  return reorder(JSON.parse(JSON.stringify(value)));
+}
+
+describe("stored corroboration JSONB evidence", () => {
+  const gameId = 2026020310;
+  it("accepts the same three duplicate records in storage order, without changing the report rows", () => {
+    const p = replayStoredGame(gameId)();
+    expect(p.corroboration.duplicates).toHaveLength(3);
+    const stored = jsonbRoundTrip(p);
+    expect(Object.keys(stored.corroboration.duplicates[0])).not.toEqual(Object.keys(p.corroboration.duplicates[0]));
+    expect(buildShiftSnapshotFromRawPayload(gameId, stored).rows)
+      .toEqual(buildShiftSnapshotFromRawPayload(gameId, p as any).rows);
+  });
+
+  it("accepts a duplicate with no shiftNumber after JSON storage drops undefined, and refuses an invented number", () => {
+    const original = replayStoredGame(gameId)();
+    const id = original.corroboration.duplicates[0].id;
+    const p = replayStoredGame(gameId, rows => rows.map(row => {
+      if (row.id !== id) return row;
+      const { shiftNumber: _unused, ...rest } = row;
+      return rest;
+    }))();
+    const stored = jsonbRoundTrip(p);
+    expect(p.corroboration.duplicates[0].shiftNumber).toBeUndefined();
+    expect(stored.corroboration.duplicates[0]).not.toHaveProperty("shiftNumber");
+    expect(buildShiftSnapshotFromRawPayload(gameId, stored).rows).toHaveLength(732);
+    stored.corroboration.duplicates[0].shiftNumber = 5;
+    expect(() => buildShiftSnapshotFromRawPayload(gameId, stored)).toThrow(/INVALID_EVIDENCE/);
+  });
+
+  it("still refuses changed duplicate values, keys, array order or cardinality", () => {
+    const p = replayStoredGame(gameId)();
+    const mutate = (fn: (duplicates: any[]) => void) => {
+      const stored = jsonbRoundTrip(p);
+      fn(stored.corroboration.duplicates);
+      expect(() => buildShiftSnapshotFromRawPayload(gameId, stored)).toThrow(/INVALID_EVIDENCE/);
+    };
+    for (const key of Object.keys(p.corroboration.duplicates[0])) {
+      mutate(rows => { const val = rows[0][key]; rows[0][key] = typeof val === "number" ? val + 1 : val + "x"; });
+    }
+    mutate(rows => { rows[0].id = String(rows[0].id); });
+    mutate(rows => { delete rows[0].reason; });
+    mutate(rows => { rows[0].extra = "x"; });
+    mutate(rows => { delete rows[0].reason; rows[0].extra = "x"; });
+    mutate(rows => { rows.reverse(); });
+    mutate(rows => { rows.pop(); });
+    mutate(rows => { rows.push(rows[0]); });
+    mutate(rows => { rows[0] = null; });
+    mutate(rows => { rows[0] = []; });
+  });
+});
+
 describe("replays of the stored phantom games", () => {
   it("2026020310: accepts the feed, excluding Lankinen's zero-TOI row and recording three renumbered duplicates", () => {
     const payload = replayStoredGame(2026020310)();

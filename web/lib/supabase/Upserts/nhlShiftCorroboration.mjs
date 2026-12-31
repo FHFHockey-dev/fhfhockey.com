@@ -235,6 +235,23 @@ function boxscorePlayers(boxscore) {
 }
 
 /**
+ * True when both lists hold the same records in the same order, with the same
+ * JSON fields and values. Field order is free: jsonb returns keys in its own order.
+ * Undefined expected fields are absent after JSON storage.
+ */
+function sameDuplicateRecords(expected, stored) {
+  return expected.length === stored.length && expected.every((record, index) => {
+    const other = stored[index];
+    const keys = Object.keys(record).filter((key) => record[key] !== undefined);
+    return (
+      other !== null && typeof other === "object" && !Array.isArray(other) &&
+      Object.keys(other).filter((key) => other[key] !== undefined).length === keys.length &&
+      keys.every((key) => Object.hasOwn(other, key) && other[key] === record[key])
+    );
+  });
+}
+
+/**
  * Checks a corroborated `htmlreports` envelope against its own evidence and
  * throws ShiftCorroborationError unless every condition of the rule holds.
  * Live writers run it before storing, and stored readers on every read.
@@ -334,7 +351,7 @@ export function verifyShiftCorroboration(gameId, payload) {
   const jsonIntervalRows = remaining.filter((row) => row?.typeCode === 517);
   const duplicates = matchReportRows(jsonIntervalRows, htmlRows);
   if (!duplicates) return fail("HTML_ROWS_DISAGREE_WITH_JSON");
-  if (JSON.stringify(duplicates) !== JSON.stringify(corroboration.duplicates)) {
+  if (!sameDuplicateRecords(duplicates, corroboration.duplicates)) {
     return fail("INVALID_EVIDENCE");
   }
 
