@@ -1,5 +1,6 @@
 import { useProviderSyncAccess } from "hooks/useProviderSyncAccess";
 import ProviderSyncNotice from "components/account/ProviderSyncNotice";
+import FantraxSettingsAge from "components/common/FantraxSettingsAge";
 import { providerSyncAccessMessage } from "lib/integrations/providerSyncAccess";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
@@ -1072,6 +1073,7 @@ function FantraxSettingsPanel({
                     <div className={styles.leagueMeta}>
                       {league.teams.map((team) => team.name).join(", ") || "No owned team"}
                     </div>
+                    <div className={styles.leagueMeta}><FantraxSettingsAge importedAt={league.importedAt} /></div>
                   </div>
                   <div className={styles.badgeRow}>
                     {league.isDefault ? (

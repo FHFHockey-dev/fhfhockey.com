@@ -72,6 +72,7 @@ const FORECAST_ROUTES = new Map([
 ]);
 const FORECAST_PATHS = new Set(Array.from(FORECAST_ROUTES.values(), (route) => route.split("?")[0]));
 type DispatchStatus = "queued" | "failed" | "unknown";
+const FANTRAX_ROUTE = "/api/internal/fantrax-sync";
 const MAX_UNSCHEDULED_ALERTS = 8;
 const ROUTE_AUDIT_MISSING_WARNING =
   "Cron submission was recorded, but no route audit payload was recorded; route execution is unverified.";
@@ -1786,7 +1787,10 @@ function compactUnscheduledRuns(runs: RunDigest[]): RunDigest[] {
     Date.parse(b.runTime) - Date.parse(a.runTime) || a.key.localeCompare(b.key));
   for (const run of ranked) {
     if (run.status === "success") continue;
-    const key = `${run.method ?? "UNKNOWN"}:${run.route ? canonicalRoute(run.route) : run.jobName}`;
+    // Keep distinct intentional Fantrax skip causes separate from failures and each other.
+    // The email may collapse the exact access-pause receipt into its one plain line.
+    const skipCause = run.routePath === FANTRAX_ROUTE && run.status === "skipped" ? `:skip:${run.reason ?? ""}` : "";
+    const key = `${run.method ?? "UNKNOWN"}:${run.route ? canonicalRoute(run.route) : run.jobName}${skipCause}`;
     if (seen.has(key)) continue;
     seen.add(key);
     alerts.push(run);
@@ -2045,11 +2049,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       since: sinceDate, now, receiptsComplete: auditSource.complete,
       isSlot: (cronExpression, slot) => recurringSlotMatches({ cronExpression } as ScheduledCronJob, slot),
       receipts: observations.map((row) => ({ startedAt: row.parsed.timing?.startedAt ?? row.time,
+        ...(route === FANTRAX_ROUTE ? { receiptKey: row.id } : {}),
         response: row.parsed.response && typeof row.parsed.response === "object" && !Array.isArray(row.parsed.response)
           ? row.parsed.response as Record<string, unknown> : row.parsed.responseOutcome })) });
     return [`${route}::${schedule}`, { route, schedule, activation: "unverified" as const, evidence,
       receiptCount: observations.length, latestReceiptStatus: latest ? classifyAuditStatus(latest) : "unknown",
-      latestReceiptAt: latest?.time ?? null, invocationSource: "manual-or-scheduled-unverified" }];
+      latestReceiptAt: latest?.time ?? null,
+      ...(route === FANTRAX_ROUTE ? { latestReceiptKey: latest?.id ?? null } : {}), invocationSource: "manual-or-scheduled-unverified" }];
   })).values());
 
   // Historical receipts explain failures only; never add them to recent health,

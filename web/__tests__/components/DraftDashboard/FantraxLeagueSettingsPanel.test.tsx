@@ -1,3 +1,4 @@
+import { savedLocalTime } from "../../helpers/fantraxSettingsLocalTime";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -79,6 +80,7 @@ describe("Draft Dashboard Fantrax settings picker", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   it("defaults to the account league/team and applies only a session selection", async () => {
@@ -112,6 +114,22 @@ describe("Draft Dashboard Fantrax settings picker", () => {
       externalTeamId: "team-row-1",
       settingsHash: "hash-1",
     });
+  });
+
+  it("shows the selected league's saved age and lets stale settings be applied", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-31T12:00:00Z"), toFake: ["Date"] });
+    const old = { ...league, importedAt: "2026-12-30T07:00:00-05:00" };
+    const fixture = hookData(old);
+    fixture.data.accounts[0]!.lastSyncedAt = "2026-12-31T11:59:00Z";
+    useFantraxConnections.mockReturnValue(fixture);
+    const onApply = vi.fn();
+    const { rerender } = render(<FantraxLeagueSettingsPanel enabled canSync disabled={false} onApply={onApply} />);
+    expect(await screen.findByText(`Settings saved ${savedLocalTime("2026-12-30T12:00:00Z")} · 1 day old · Out of date`)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Apply to this draft" }));
+    expect(onApply).toHaveBeenCalledWith(old, "team-row-1", expect.any(Object));
+    useFantraxConnections.mockReturnValue(hookData({ ...league, importedAt: null }));
+    rerender(<FantraxLeagueSettingsPanel enabled canSync disabled={false} onApply={onApply} />);
+    expect(await screen.findByText("Settings saved: time unknown")).toBeTruthy();
   });
 
   it("does not apply linked settings without provider sync permission", async () => {

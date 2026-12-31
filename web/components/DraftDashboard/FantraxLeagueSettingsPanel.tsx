@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useFantraxConnections } from "hooks/useFantraxConnections";
+import FantraxSettingsAge from "components/common/FantraxSettingsAge";
 import type {
   FantraxConnectionLeague,
   FantraxDraftState,
@@ -264,6 +265,7 @@ export default function FantraxLeagueSettingsPanel({
       {league ? (
         <div className={styles.summary}>
           <strong>{mappingSummary}</strong>
+          <div><FantraxSettingsAge importedAt={league.importedAt} /></div>
           {leagueWarnings.length ? (
             <ul>
               {leagueWarnings.map((warning, index) => (

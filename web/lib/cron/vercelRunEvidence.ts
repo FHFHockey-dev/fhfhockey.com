@@ -14,9 +14,11 @@ export type VercelRunEvidence = {
   recordedRuns: number;
   lastDueAt: string | null;
   reason: string | null;
+  /** Identity of the actual latest-due receipt, if supplied by the caller. */
+  lastDueReceiptKey?: string;
 };
 
-export type VercelRunReceipt = { startedAt: string; response: Record<string, unknown> | null };
+export type VercelRunReceipt = { startedAt: string; receiptKey?: string; response: Record<string, unknown> | null };
 
 /** These write no receipt for an ordinary minute while switched off, only one a day. Their last receipt says so. */
 const QUIET_WHILE_OFF = new Set(["/api/internal/yahoo-live-draft"]);
@@ -66,7 +68,8 @@ export function vercelRunEvidence(args: {
   const lastDue = due[due.length - 1]!;
   const base = { dueRuns: due.length, recordedRuns: due.filter((slot) => bySlot.has(slot)).length, lastDueAt: new Date(lastDue).toISOString() };
   const receipt = bySlot.get(lastDue);
-  if (receipt) return { ...base, ...stateOfReceipt(receipt.response) };
+  if (receipt) return { ...base, ...stateOfReceipt(receipt.response),
+    ...(receipt.receiptKey ? { lastDueReceiptKey: receipt.receiptKey } : {}) };
   if (QUIET_WHILE_OFF.has(args.routePath) && receipts.length > 0) {
     const last = stateOfReceipt(receipts[receipts.length - 1]!.response);
     if (last.state === "disabled") return { ...base, ...last };

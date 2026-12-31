@@ -1,3 +1,4 @@
+import { savedLocalTime } from "../../__tests__/helpers/fantraxSettingsLocalTime";
 import {
   cleanup,
   fireEvent,
@@ -130,6 +131,7 @@ describe("FantraxImportPanel", () => {
     cleanup();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   it("shows linked identities, owned teams, settings, freshness, and defaults", async () => {
@@ -156,6 +158,29 @@ describe("FantraxImportPanel", () => {
         headers: expect.objectContaining({ Authorization: "Bearer access-token" }),
       }),
     );
+  });
+
+  it("shows saved age per league independently of a fresh account sync, without blocking edits", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-31T12:00:00.000Z"), toFake: ["Date"] });
+    const account = connectionState.accounts[0]!;
+    const base = account.leagues[0]!;
+    const state = { ...connectionState, accounts: [{
+      ...account, lastSyncedAt: "2026-12-31T11:59:00Z",
+      leagues: [
+        { ...base, importedAt: "2026-12-30T12:00:00Z" },
+        { ...base, id: "fresh-league", name: "Fresh fixture", importedAt: "2026-12-31T11:30:00Z" },
+        { ...base, id: "unknown-league", name: "Unknown fixture", importedAt: null },
+      ],
+    }] };
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) =>
+      String(input).endsWith("/connections") ? response(state) : response(manualState)));
+    render(<FantraxImportPanel accountId="owner" />);
+    expect(await screen.findByText(`Settings saved ${savedLocalTime("2026-12-30T12:00:00Z")} · 1 day old · Out of date`)).toBeTruthy();
+    expect(screen.getByText(`Settings saved ${savedLocalTime("2026-12-31T11:30:00Z")} · less than an hour old`)).toBeTruthy();
+    expect(screen.getByText("Settings saved: time unknown")).toBeTruthy();
+    const buttons = screen.getAllByRole("button", { name: "Apply as account default" }) as HTMLButtonElement[];
+    expect(buttons).toHaveLength(3);
+    expect(buttons.every(button => !button.disabled)).toBe(true);
   });
 
   it("discovers with all leagues unchecked, previews, records consent, and links explicitly", async () => {

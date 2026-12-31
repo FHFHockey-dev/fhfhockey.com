@@ -2,6 +2,7 @@ import * as React from "react";
 
 import { formatExecutionDuration, isNearRepositoryLimit } from "lib/cron/reportMetrics";
 import { formatReportTime } from "lib/cron/reportSource";
+import { FANTRAX_REGULAR_ACCESS_PAUSE_REASON } from "lib/integrations/fantrax/config";
 import type { GoalieFreshness } from "lib/nst/goalieFreshness";
 import type { CatchupDay } from "lib/cron/rollingCatchupReport";
 import { allVercelRunsSilent, type VercelRunEvidence, type VercelRunState } from "lib/cron/vercelRunEvidence";
@@ -51,7 +52,7 @@ interface CronAuditEmailProps {
   forgeServing?: ForgeServingHealth;
   rollingCatchup?: CatchupDay[];
   audits: AuditEntry[];
-  configuredVercelSchedules?: Array<{ route: string; schedule: string; activation: "unverified"; evidence?: VercelRunEvidence; receiptCount?: number; latestReceiptStatus?: string; latestReceiptAt?: string | null }>;
+  configuredVercelSchedules?: Array<{ route: string; schedule: string; activation: "unverified"; evidence?: VercelRunEvidence; receiptCount?: number; latestReceiptStatus?: string; latestReceiptAt?: string | null; latestReceiptKey?: string | null }>;
   edgeFunctionDispatches?: Array<{ jobName: string; route: string | null; queued: number; failed: number; latestAt: string | null }>;
   sinceDate: string;
   untilDate?: string;
@@ -108,6 +109,11 @@ const details = (row: AuditEntry) => Array.from(new Set([
 ].filter((value): value is string => Boolean(value))));
 const VERCEL_STATE: Record<VercelRunState, string> = { ran: "ran", skipped: "skipped on purpose", disabled: "switched off",
   not_due: "not due yet", no_evidence: "NO EVIDENCE", not_checked: "could not check" };
+const FANTRAX_ROUTE = "/api/internal/fantrax-sync";
+const isFantraxAccessPause = (entry: NonNullable<CronAuditEmailProps["configuredVercelSchedules"]>[number]) =>
+  entry.route === FANTRAX_ROUTE && entry.latestReceiptStatus === "skipped" &&
+  entry.evidence?.state === "disabled" && entry.evidence.reason === FANTRAX_REGULAR_ACCESS_PAUSE_REASON &&
+  Boolean(entry.latestReceiptKey) && entry.latestReceiptKey === entry.evidence.lastDueReceiptKey;
 const LABEL_ORDER = ["MISSING", "PARTIAL", "NEAR LIMIT", "NEAR BUDGET", "CONTINUED / IN PROGRESS", "SKIPPED", "UNKNOWN", "DISABLED"];
 
 type FailureGroup = { jobName: string; rows: AuditEntry[]; latest: AuditEntry; lastSuccess: string | null; recovered: boolean };
@@ -173,7 +179,11 @@ export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDat
   const recovered = failureGroups.filter((group) => group.recovered);
 
   // Non-failure exceptions collapse to one line per (status, cause), naming every job that shares it.
-  const exceptionLines = Array.from(audits.filter((row) => row.status !== "failure" && label(row) !== "OK").reduce((byCause, row) => {
+  const fantraxAccessPauseKeys = new Set(configuredVercelSchedules.filter(isFantraxAccessPause).map(entry => entry.latestReceiptKey));
+  // One plain line in the Vercel schedules below; never suppress any earlier real failure.
+  const exceptionLines = Array.from(audits.filter((row) => row.status !== "failure" && label(row) !== "OK" &&
+    !(fantraxAccessPauseKeys.has(row.key) && row.routePath === FANTRAX_ROUTE && row.status === "skipped" &&
+      row.reason === FANTRAX_REGULAR_ACCESS_PAUSE_REASON)).reduce((byCause, row) => {
     const cause = details(row)[0] ?? (nearLimit(row) ? `${formatExecutionDuration(row.durationMs)} of ${formatExecutionDuration((isNearRepositoryLimit(row.durationMs, row.repositoryLimitMs ?? null) ? row.repositoryLimitMs : row.runtimeBudgetMs) ?? null)}` : "");
     const key = `${label(row)}|${cause}`;
     const entry = byCause.get(key) ?? { label: label(row), cause, jobs: [] as string[] };
@@ -319,7 +329,9 @@ export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDat
     {configuredVercelSchedules.length > 0 ? <div style={{ ...muted, marginTop: 18 }}>
       <strong>{configuredVercelSchedules.length} configured Vercel schedules; activation unverified.</strong>
       <div>These callers are outside the pg_cron job denominator. A receipt near the due time shows a run was recorded, not that Vercel started it.</div>
-      {configuredVercelSchedules.map((entry) => <div key={`${entry.route}|${entry.schedule}`} style={{ overflowWrap: "anywhere" }}>{entry.route} · {entry.schedule} UTC · {entry.evidence ? `${VERCEL_STATE[entry.evidence.state]}${entry.evidence.reason ? ` (${entry.evidence.reason})` : ""} · ` : ""}{entry.receiptCount ?? 0} matching receipts; {entry.latestReceiptStatus ?? "unknown"} observed, scheduled execution unverified</div>)}
+      {configuredVercelSchedules.map((entry) => <div key={`${entry.route}|${entry.schedule}`} style={{ overflowWrap: "anywhere" }}>{isFantraxAccessPause(entry)
+        ? <>Fantrax scheduled refresh paused: regular-league API access unavailable. Saved settings unchanged. · {entry.receiptCount ?? 0} matching receipts; scheduled execution unverified</>
+        : <>{entry.route} · {entry.schedule} UTC · {entry.evidence ? `${VERCEL_STATE[entry.evidence.state]}${entry.evidence.reason ? ` (${entry.evidence.reason})` : ""} · ` : ""}{entry.receiptCount ?? 0} matching receipts; {entry.latestReceiptStatus ?? "unknown"} observed, scheduled execution unverified</>}</div>)}
     </div> : null}
     {edgeFunctionDispatches.length > 0 ? <div style={{ ...muted, marginTop: 18 }}>
       <strong>Supabase Edge Functions queued by pg_cron</strong>

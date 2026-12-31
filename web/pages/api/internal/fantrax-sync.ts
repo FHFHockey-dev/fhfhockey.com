@@ -3,6 +3,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 
 import { describeFantraxFailure, runFantraxScheduledSync } from "lib/integrations/fantrax/server";
 import { withCronJobAudit } from "lib/cron/withCronJobAudit";
+import { FANTRAX_REGULAR_ACCESS_PAUSE_REASON } from "lib/integrations/fantrax/config";
 
 function bearerToken(req: NextApiRequest) {
   const authorization = req.headers.authorization;
@@ -25,6 +26,12 @@ function secretsMatch(received: string, expected: string) {
 
 const auditedSync = withCronJobAudit(async (_req: NextApiRequest, res: NextApiResponse) => {
   try {
+    // Explicit operator switch only, after authentication and within the ordinary audit.
+    // Not the account/API entitlement switch: manual features and retained records are untouched.
+    if (process.env.FANTRAX_SCHEDULED_SYNC_PAUSED?.trim().toLowerCase() === "true") {
+      return res.status(200).json({ processed: 0, changed: 0, failed: 0, success: true,
+        skipped: true, disabled: true, reason: FANTRAX_REGULAR_ACCESS_PAUSE_REASON });
+    }
     const result = await runFantraxScheduledSync({});
     const success = Number.isFinite(result.failed) && result.failed === 0;
     // A short, fixed error (count, first stage:code, endpoint and schema path) so the cron report can name the failure.

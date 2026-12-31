@@ -38,6 +38,7 @@ describe("internal Fantrax sync dispatcher", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.stubEnv("CRON_SECRET", "cron-secret");
+    vi.stubEnv("FANTRAX_SCHEDULED_SYNC_PAUSED", undefined);
     vi.stubGlobal("fetch", vi.fn(() => { throw new Error("Network forbidden in provider cron audit test"); }));
     auditInsert.mockResolvedValue({ error: null });
     runFantraxScheduledSync.mockResolvedValue({
@@ -72,6 +73,35 @@ describe("internal Fantrax sync dispatcher", () => {
     expect(runFantraxScheduledSync).toHaveBeenCalledOnce();
     expect(auditInsert).toHaveBeenCalledTimes(1);
     expect(auditInsert).toHaveBeenCalledWith(expect.objectContaining({ status: "success", rows_affected: null }));
+  });
+
+  it("records an authenticated intentional access pause without dispatch, provider requests, or a success audit", async () => {
+    vi.stubEnv("FANTRAX_SCHEDULED_SYNC_PAUSED", "true");
+    const unauthorized = response();
+    await handler({ method: "GET", headers: {} } as any, unauthorized);
+    expect(unauthorized.statusCode).toBe(401);
+    expect(auditInsert).not.toHaveBeenCalled();
+    const res = response();
+    await handler({ method: "GET", url: "/api/internal/fantrax-sync", headers: { authorization: "Bearer cron-secret" } } as any, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ processed: 0, changed: 0, failed: 0, success: true, skipped: true,
+      disabled: true, reason: "regular_league_access_unavailable" });
+    expect(runFantraxScheduledSync).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(auditInsert).toHaveBeenCalledOnce();
+    const audit = auditInsert.mock.calls[0]![0];
+    expect(audit).toMatchObject({ status: "skipped", rows_affected: null,
+      details: { statusCode: 200, responseOutcome: { success: true, skipped: true, reason: "regular_league_access_unavailable" } } });
+    expect(JSON.parse(audit.details.response)).toEqual(res.body);
+  });
+
+  it.each(["", "false", "0", "unknown"])("leaves ordinary dispatch unchanged with pause setting %s", async (value) => {
+    vi.stubEnv("FANTRAX_SCHEDULED_SYNC_PAUSED", value);
+    const res = response();
+    await handler({ method: "GET", headers: { authorization: "Bearer cron-secret" } } as any, res);
+    expect(res.body).toEqual({ processed: 2, changed: 1, failed: 0, success: true });
+    expect(runFantraxScheduledSync).toHaveBeenCalledExactlyOnceWith({});
+    expect(auditInsert).toHaveBeenCalledWith(expect.objectContaining({ status: "success" }));
   });
 
   it("fails closed when CRON_SECRET is not configured", async () => {

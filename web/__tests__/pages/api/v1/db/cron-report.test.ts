@@ -422,6 +422,71 @@ SELECT cron.schedule('daily','0 8 * * *',$$SELECT 1;$$);`);
       expect(body.counts).toMatchObject({ scheduledJobs: 1, auditFailures: 0, jobsFailingLast: 0, jobsMissingLast: 1 });
     });
 
+    it("reports a Fantrax access pause once, as a skip not a successful refresh", async () => {
+      const fantrax = "/api/internal/fantrax-sync";
+      const paused = row(fantrax, "2026-12-22T12:17:03.000Z", {
+        processed: 0, changed: 0, failed: 0, success: true, skipped: true, disabled: true,
+        reason: "regular_league_access_unavailable",
+      }, "skipped");
+      const { text, find, body } = await report([paused]);
+      expect(find(fantrax)).toMatchObject({ latestReceiptStatus: "skipped", evidence: {
+        state: "disabled", reason: "regular_league_access_unavailable", recordedRuns: 1,
+      } });
+      const line = "Fantrax scheduled refresh paused: regular-league API access unavailable. Saved settings unchanged.";
+      expect(text.split(line)).toHaveLength(2);
+      expect(text).not.toMatch(/SKIPPED\s*\/api\/internal\/fantrax-sync/);
+      expect(text).not.toContain("regular_league_access_unavailable");
+      expect(body.counts).toMatchObject({ auditRuns: 1, auditSuccesses: 0, auditFailures: 0, auditSkipped: 1 });
+      const oldFailure = row(fantrax, "2026-12-22T11:17:03.000Z", {
+        processed: 0, changed: 0, failed: 1, success: false, error: "synthetic earlier refusal",
+      }, "failure");
+      const history = await report([oldFailure, paused]);
+      expect(history.text.split(line)).toHaveLength(2);
+      expect(history.text).toContain("synthetic earlier refusal");
+      expect(history.body.counts).toMatchObject({ auditRuns: 2, auditSuccesses: 0, auditFailures: 1, auditSkipped: 1 });
+      const actualFailure = row(fantrax, "2026-12-22T12:18:03.000Z", {
+        processed: 0, changed: 0, failed: 1, success: false, error: "synthetic newer refusal",
+      }, "failure");
+      const resumed = await report([paused, actualFailure]);
+      expect(resumed.text).not.toContain(line);
+      expect(resumed.text).toContain("synthetic newer refusal");
+      expect(resumed.body.counts).toMatchObject({ auditFailures: 1, auditSkipped: 1 });
+      const missing = await report([]);
+      expect(missing.text).not.toContain(line);
+      expect(missing.find(fantrax).evidence.state).toBe("no_evidence");
+    });
+
+    it("does not infer a current access pause from a prior due slot and a later unrelated skip", async () => {
+      const fantrax = "/api/internal/fantrax-sync";
+      const pause = row(fantrax, "2026-12-22T12:17:03.000Z", {
+        success: true, skipped: true, disabled: true, reason: "regular_league_access_unavailable",
+      }, "skipped");
+      const cooldown = row(fantrax, "2026-12-22T12:30:03.000Z", {
+        success: true, skipped: true, reason: "synthetic_cooldown",
+      }, "skipped");
+      const { text, find, body } = await report([pause, cooldown]);
+      expect(find(fantrax)).toMatchObject({ latestReceiptStatus: "skipped", evidence: {
+        state: "disabled", reason: "regular_league_access_unavailable",
+      } });
+      expect(text).not.toContain("Fantrax scheduled refresh paused:");
+      expect(text).toContain("synthetic_cooldown");
+      expect(body.counts).toMatchObject({ auditSkipped: 2, auditSuccesses: 0 });
+    });
+
+    it("keeps a distinct nonaccess Fantrax skip visible even when the latest exact access pause is confirmed", async () => {
+      const fantrax = "/api/internal/fantrax-sync";
+      const pause = row(fantrax, "2026-12-22T12:17:03.000Z", {
+        success: true, skipped: true, disabled: true, reason: "regular_league_access_unavailable",
+      }, "skipped");
+      const cooldown = row(fantrax, "2026-12-22T11:30:03.000Z", {
+        success: true, skipped: true, reason: "synthetic_cooldown",
+      }, "skipped");
+      const { text, body } = await report([pause, cooldown]);
+      expect(text.split("Fantrax scheduled refresh paused:")).toHaveLength(2);
+      expect(text).toContain("synthetic_cooldown");
+      expect(body.counts).toMatchObject({ auditSkipped: 2, auditSuccesses: 0 });
+    });
+
     it("points at Vercel's own switch when every due job is silent", async () => {
       const { text } = await report([]);
       expect(text).toContain("No receipt for the latest due run of any Vercel job. Check whether cron jobs are switched off for the whole project in Vercel.");
