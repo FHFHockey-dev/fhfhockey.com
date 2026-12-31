@@ -873,14 +873,7 @@ export function buildForgeDailyBridgeForecasts(inputs: ForgeDailyBridgeInputs, p
     const mass = [...probability.values()].reduce((sum, value) => sum + value, 0);
     if (probability.size && mass < 1 - probability.size * 5e-7) partialMassTeamGames++;
     const changed = probability.size !== candidates.size || [...candidates].some(([id, row]) => probability.get(id) !== row.start_probability);
-    const scheduled = scheduleById.get(game.id);
-    if (exact && contract && contract.issuance?.run_id === exact.run_id && (outcome === null || outcome === "speculative")
-      && Math.abs(mass - 1) <= probability.size * 5e-7
-      && (!scheduled || (game.home ? scheduled.homeTeamId : scheduled.awayTeamId) === teamId)
-      && !goalieRows.some(row => row !== exact && row.run_id === exact.run_id && row.team_id === teamId && String(row.game_id) === game.id)) {
-      const gap = goalieListGap(contract, goalies, probability, inputs.goalieNews);
-      if (gap) goalieListGaps.push({ gameId: game.id, team: game.teamAbbreviation, ...gap });
-    }
+    let emittedListedChance = false;
     const adjustedWins = changed ? newsAdjustedWins(probability, candidates) : null;
     for (const goalie of goalies) {
       const id = goalie.nhlId!, candidate = candidates.get(id), p = probability.get(id);
@@ -901,7 +894,21 @@ export function buildForgeDailyBridgeForecasts(inputs: ForgeDailyBridgeInputs, p
         ...Object.fromEntries(Object.entries(own.line).map(([key, value]) => [key, value === null ? null : round(value * p)])),
         WINS_GOALIE: own.moved ? null : round(adjustedWins?.get(id) ?? null), LOSSES_GOALIE: null, OTL_GOALIE: null });
       if (stats.WINS_GOALIE === null) unknownWins++;
+      // A notice can only explain this contract's own listed chance. Let emit apply the shared expiry.
+      const before = forecasts.length;
       emit(goalie, game, run, stats, p, own.line, confirmedId === id);
+      if (candidate && own.source === exact && forecasts.length > before) emittedListedChance = true;
+    }
+    const scheduled = scheduleById.get(game.id);
+    const issuedAt = timestampMicros(contract?.issuance?.issued_at ?? "");
+    if (emittedListedChance && exact && contract && contract.issuance?.run_id === exact.run_id
+      && exact.as_of_date === runs.get(exact.run_id)!.asOfDate && contract.issuance.as_of_date === exact.as_of_date
+      && issuedAt !== null && issuedAt <= observation && (outcome === null || outcome === "speculative")
+      && Math.abs(mass - 1) <= probability.size * 5e-7
+      && (!scheduled || (game.home ? scheduled.homeTeamId : scheduled.awayTeamId) === teamId)
+      && !goalieRows.some(row => row !== exact && row.run_id === exact.run_id && row.team_id === teamId && String(row.game_id) === game.id)) {
+      const gap = goalieListGap(contract, goalies, probability, inputs.goalieNews);
+      if (gap) goalieListGaps.push({ gameId: game.id, team: game.teamAbbreviation, ...gap });
     }
   }
   // No FORGE line: an identified player still without a row for a game in the horizon gets a labelled unknown row

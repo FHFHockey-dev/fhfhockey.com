@@ -2088,18 +2088,44 @@ describe("RosterScheduleOptimizer workspace", () => {
   it("shows the missing goalie share for its remaining team game only, independent of fantasy filters", () => {
     const workspace = defaultWorkspace(new Date("2026-10-01T12:00:00Z"));
     const game = { id: "30", date: "2026-10-02", startsAt: "2026-10-02T23:00:00Z", teamAbbreviation: "CAR",
-      opponent: "NYR", status: "scheduled" as const, home: true };
+      opponent: "NYR", scheduleRevision: "schedule", status: "scheduled" as const, home: true };
     const snapshot: PlanningSnapshot = { id: "fixture", context: { ...workspace.context, startDate: game.date, endDate: game.date },
       players: [], games: [game], forecasts: [], roster: [], rules: workspace.rules, realized: {}, opponent: null, evidence: {}, lockedAssignments: [] };
     const singular = "FORGE also gives a 12% chance to a goalie who isn't in our player list yet.";
     const plural = "FORGE also gives a 13% chance to goalies who aren't in our player list yet.";
     const note = { source: "FORGE goalie candidates", asOf: snapshot.context.asOf, seasonId: 20262027, completeness: "partial" as const, limitations: [singular] };
     const evidence = { "goalieList:30:CAR": note, "goalieList:30:NYR": note, "goalieList:31:CAR": note };
-    const view = render(<GoalieEvidence snapshot={snapshot} currentEvidence={evidence} />);
+    const goalie: PlanningPlayer = { ...player, id: "7", nhlId: 7, nhlTeamId: 12, rosterRevision: "roster",
+      playerClass: "goalie", eligiblePositions: ["G"], availability: "waivers", eligibilityVerified: false };
+    const chance: GameForecast = { playerId: goalie.id, gameId: game.id, sourceKind: "detailed", sourceWatermark: "inputs",
+      stats: { SAVES_GOALIE: 20 }, conditioning: "unconditional", startProbability: 0.88, confirmedStart: false,
+      revisionId: "revision", modelVersion: "fixture", limitations: [], cutoffAt: "2026-10-01T10:00:00Z",
+      issuedAt: "2026-10-01T11:00:00Z", expiresAt: game.startsAt,
+      allowedUses: { assignment: true, totals: true, comparison: true, conditionalTieBreak: false },
+      issuedContext: { version: "forge-issued-context-v1", playerId: goalie.id, gameId: game.id, nhlPlayerId: 7, seasonId: 20262027,
+        teamId: 12, scheduledAt: game.startsAt, scheduleRevision: game.scheduleRevision, rosterRevision: "roster",
+        observedAt: "2026-10-01T10:00:00Z", scheduleSourceUpdatedAt: null, scheduleFetchedAt: null,
+        identityUpdatedAt: null, membershipCreatedAt: [] } };
+    const shown = { ...snapshot, players: [goalie], forecasts: [chance] };
+    const current = { currentEvidence: evidence, currentForecasts: [chance] };
+    const view = render(<GoalieEvidence snapshot={shown} {...current} />);
     expect(screen.getByText(singular)).toBeTruthy();
-    view.rerender(<GoalieEvidence snapshot={snapshot} currentEvidence={{ "goalieList:30:CAR": { ...note, limitations: [plural] } }} />);
+    expect(screen.getByText(/0\.88 projected goalie starts left/)).toBeTruthy();
+    view.rerender(<GoalieEvidence snapshot={shown} {...current}
+      currentEvidence={{ "goalieList:30:CAR": { ...note, limitations: [plural] } }} />);
     expect(screen.getByText(plural)).toBeTruthy();
-    view.rerender(<GoalieEvidence snapshot={{ ...snapshot, games: [{ ...game, status: "final" }] }} currentEvidence={evidence} />);
+    view.rerender(<GoalieEvidence snapshot={{ ...shown, games: [{ ...game, status: "final" }] }} {...current} />);
+    expect(screen.queryByText(/FORGE also gives/)).toBeNull();
+    for (const forecasts of [[], [{ ...chance, startProbability: null }], [{ ...chance, revisionId: "forge:other" }],
+      [{ ...chance, gameId: "31" }], [{ ...chance, playerId: "other" }], [{ ...chance, expiresAt: snapshot.context.asOf }]]) {
+      view.rerender(<GoalieEvidence snapshot={{ ...shown, forecasts }} {...current} />);
+      expect.soft(screen.queryByText(/FORGE also gives/)).toBeNull();
+    }
+    view.rerender(<AdmittedGoalieEvidence snapshot={shown} {...current} />);
+    expect.soft(screen.queryByText(/FORGE also gives/)).toBeNull();
+    view.rerender(<GoalieEvidence snapshot={shown} {...current} currentForecasts={[]} />);
+    expect.soft(screen.queryByText(/FORGE also gives/)).toBeNull();
+    view.rerender(<GoalieEvidence snapshot={{ ...shown, evidence }} />);
     expect(screen.queryByText(/FORGE also gives/)).toBeNull();
     for (const availability of ["waivers", "rostered", "unknown"] as const) {
       view.rerender(<GoalieEvidence snapshot={{ ...snapshot, evidence, players: [{ ...player, playerClass: "goalie", eligibilityVerified: false, availability }] }} />);

@@ -272,6 +272,79 @@ describe("FORGE daily bridge", () => {
       }
     });
 
+    type NoticeCase = {
+      age?: number; solo?: boolean; sameTeam?: boolean; issuedAt?: string; listed?: number[]; shares?: number[];
+      mismatch?: "row date" | "contract date" | "run" | "game" | "team" | "side" | "duplicate" | "total";
+      news?: "likely" | "listed out" | "absent out";
+    };
+    const noticeCases: [string, NoticeCase, number | null][] = [
+      ["last good at 191 hours", { age: 191 }, 12],
+      ["exact expiry beside another fresh game", { age: 192 }, null],
+      ["past expiry beside another fresh game", { age: 193 }, null],
+      ["past expiry alone", { age: 193, solo: true }, null],
+      ["different contract date", { mismatch: "contract date" }, null],
+      ["different row date", { mismatch: "row date" }, null],
+      ["future contract issue", { issuedAt: "2032-10-10T20:00:00Z" }, null],
+      ["separate issue and creation clocks", { issuedAt: "2032-10-10T16:00:00Z" }, 12],
+      ["one microsecond in the future", { issuedAt: "2032-10-10T16:00:00.000001Z" }, null],
+      ["invalid issue", { issuedAt: "unknown" }, null],
+      ["100% absent with only an unknown listed chance", { listed: [209] }, null],
+      ["wrong run", { mismatch: "run" }, null],
+      ["wrong game", { mismatch: "game" }, null],
+      ["wrong team", { mismatch: "team" }, null],
+      ["opposite schedule side", { mismatch: "side" }, null],
+      ["duplicate team projection", { mismatch: "duplicate" }, null],
+      ["inconsistent reported total", { mismatch: "total" }, null],
+      ["partial mass", { shares: [0.75, 0.12] }, null],
+      ["all listed", { listed: [201, 202] }, null],
+      ["99.5% listed across two goalies", { listed: [201, 202], shares: [0.695, 0.3, 0.005] }, null],
+      ["99.49% listed", { shares: [0.9949, 0.0051] }, 1],
+      ["round 14.5% once", { shares: [0.855, 0.145] }, 15],
+      ["two missing shares", { shares: [0.874, 0.063, 0.063] }, 13],
+      ["likely listed starter", { shares: [0.6, 0.4], news: "likely" }, 20],
+      ["listed goalie ruled out", { news: "listed out" }, null],
+      ["absent goalie ruled out", { news: "absent out" }, null],
+      ["one usable and one unknown listed goalie", { listed: [201, 209] }, 12],
+      ["no listed goalie on this team", { listed: [] }, null],
+      ["expired beside a fresh game for the same team", { age: 192, sameTeam: true }, null],
+    ];
+    it.each(noticeCases)("missing goalie notice follows its issued chance: %s", (_, probe, percent) => {
+      const at = new Date("2032-10-10T16:00:00Z"), { mismatch, age = 4, listed = [201], shares = [0.88, 0.12] } = probe;
+      const first = { run_id: "r1", as_of_date: "2032-10-10", external_input_proven: true,
+        created_at: new Date(at.getTime() - age * 3_600_000).toISOString() };
+      const second = { ...first, run_id: "r2", as_of_date: "2032-10-11", created_at: "2032-10-10T15:00:00Z" };
+      const nextTeam = probe.sameTeam ? "AAA" : "BBB", nextId = probe.sameTeam ? 10 : 11, nextGoalie = probe.sameTeam ? 201 : 301;
+      const firstContract = candidatesContract(71, 10, shares.map((p, i) => ({ goalieId: 201 + i, p })), null, "r1");
+      firstContract.issuance = { ...firstContract.issuance, issued_at: probe.issuedAt ?? first.created_at,
+        as_of_date: mismatch === "contract date" ? "2032-10-06" : first.as_of_date, run_id: mismatch === "run" ? "r2" : "r1" };
+      if (mismatch === "game") firstContract.game_id = 72;
+      if (mismatch === "team") firstContract.team_id = 11;
+      if (mismatch === "total") firstContract.start_probability_mass = 0.8;
+      const secondContract = candidatesContract(72, nextId, [{ goalieId: nextGoalie, p: 1 }], null);
+      secondContract.issuance = { ...secondContract.issuance, as_of_date: second.as_of_date, issued_at: second.created_at };
+      const row = { ...first, horizon_games: 1, game_id: 71, team_id: 10, goalie_id: 201, goalie_candidates: firstContract,
+        as_of_date: mismatch === "row date" ? "2032-10-06" : first.as_of_date };
+      const other = { ...second, horizon_games: 1, game_id: 72, team_id: nextId, goalie_id: nextGoalie, goalie_candidates: secondContract };
+      const roster = listed.map(id => member(String(id), id, "AAA", 10, "goalie"));
+      if (!probe.sameTeam && !probe.solo) roster.push(member("301", 301, "BBB", 11, "goalie"));
+      const result = buildForgeDailyBridgeForecasts({
+        runs: probe.solo ? [first] : [first, second], skaters: [],
+        goalies: [row, ...(mismatch === "duplicate" ? [{ ...row }] : []), ...(probe.solo ? [] : [other])],
+        teamGames: [{ id: 71, date: first.as_of_date, homeTeamId: mismatch === "side" ? 11 : 10, awayTeamId: mismatch === "side" ? 10 : 11 }],
+        goalieNews: probe.news ? { conflicts: [], assertions: [{ gameId: 71, teamId: 10, playerId: probe.news === "absent out" ? 202 : 201,
+          dimension: "goalie", value: probe.news === "likely" ? "likely" : "ruled_out", evidenceId: "fixture", sourceKey: "gamedaygoalies",
+          sourceUrl: null, publishedAt: second.created_at, receivedAt: second.created_at, confirmed: false }] } : undefined,
+      }, roster, [game("71", "AAA", "2032-10-10T22:00:00Z"), game("72", nextTeam, "2032-10-11T22:00:00Z")], at, 20322033, policy);
+      const served = result.forecasts.filter(forecast => forecast.gameId === "71");
+      if (!probe.solo) expect(result.forecasts).toContainEqual(expect.objectContaining({ gameId: "72", startProbability: 1 }));
+      if (age >= 192) expect(served).toEqual([]);
+      if (age === 191) expect(result.editions).toContainEqual(expect.objectContaining({ runId: "r1", state: "last_good" }));
+      if (listed.includes(209)) expect(served.find(forecast => forecast.playerId === "209")?.startProbability).toBeNull();
+      if (percent !== null) expect(served.find(forecast => forecast.playerId === "201")?.startProbability).toBeCloseTo(probe.news ? 0.8 : shares[0]);
+      expect(result.goalieListGaps ?? []).toEqual(percent === null ? [] : [{ gameId: "71", team: "AAA", percent,
+        missingIds: shares.map((_, i) => 201 + i).filter(id => !listed.includes(id)) }]);
+    });
+
     it("does not call missing goalie share from news, disputed reports or an exact 99.5% listed total", () => {
       const split = candidatesContract(1, 10, [{ goalieId: 201, p: 0.695 }, { goalieId: 202, p: 0.3 }, { goalieId: 203, p: 0.005 }]);
       const gap = candidatesContract(1, 10, [{ goalieId: 201, p: 0.88 }, { goalieId: 203, p: 0.12 }]);
