@@ -274,7 +274,7 @@ const OpponentGamelog: React.FC<OpponentGamelogProps> = ({
       <table className={styles.scheduleTable}>
         <caption className={styles.scheduleCaption}>
           {teamAbbreviation} team schedule
-          <span className={styles.visuallyHidden}>; player participation is not guaranteed</span>
+          <span>; player participation is not guaranteed</span>
         </caption>
         <thead>
           <tr>

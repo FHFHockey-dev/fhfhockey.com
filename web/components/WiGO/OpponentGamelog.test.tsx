@@ -2,6 +2,7 @@ import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import styles from "./OpponentGameLog.module.scss";
 import OpponentGamelog, { getScheduleRefetchInterval } from "./OpponentGamelog";
 
 const { fetchSchedule } = vi.hoisted(() => ({ fetchSchedule: vi.fn() }));
@@ -62,6 +63,13 @@ describe("opponent team schedule", () => {
   it("titles the list as the team's schedule on screen", async () => {
     mount([game(1)]);
     expect((await screen.findByRole("table")).querySelector("caption")?.textContent).toContain("NJD team schedule");
+  });
+  it("renders the team schedule participation caveat as ordinary visible caption text", async () => {
+    mount([game(1)]);
+    const caveat = await screen.findByText(/player participation is not guaranteed/i);
+    expect(caveat.closest("caption")).not.toBeNull();
+    expect(caveat.classList.contains(styles.visuallyHidden)).toBe(false);
+    expect(caveat.closest("[aria-hidden=true]")).toBeNull();
   });
   it("shows an explicit empty state", async () => {
     mount([]);

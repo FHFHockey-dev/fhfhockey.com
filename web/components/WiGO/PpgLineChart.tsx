@@ -277,6 +277,7 @@ const PpgLineChart: React.FC<PpgLineChartProps> = ({ playerId, seasonId }) => {
       {/* Shows empty state (with dummy labels) while loading */}
       {!error && (
         <Chart // Use the mixed type Chart component
+          key={`${playerId}:${seasonId}`}
           ref={chartRef}
           type="bar" // Base type is bar, lines override in datasets
           options={chartOptions}
