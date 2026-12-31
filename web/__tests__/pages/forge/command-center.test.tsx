@@ -23,6 +23,8 @@ const routerState = vi.hoisted(() => ({
 }));
 
 const loadCommandCenterDataMock = vi.hoisted(() => vi.fn());
+const loadThisWeekAddsMock = vi.hoisted(() => vi.fn());
+vi.mock("lib/dashboard/thisWeekAdds", () => ({ loadThisWeekAdds: loadThisWeekAddsMock }));
 
 vi.mock("next/head", () => ({
   default: ({ children }: { children: React.ReactNode }) => <>{children}</>
@@ -336,6 +338,7 @@ describe("Forge command center page", () => {
     routerState.isReady = true;
     routerState.replace.mockClear();
     loadCommandCenterDataMock.mockResolvedValue(buildCommandData());
+    loadThisWeekAddsMock.mockResolvedValue({rows:[{playerId:101,name:"Liam Marchenko",team:"CAR",position:"RW",ownership:34,total:16,games:2,forecastGames:2,untimed:0,unclear:false,conditional:false}],failures:[],tooMany:false});
   });
 
   afterEach(() => {
@@ -350,7 +353,12 @@ describe("Forge command center page", () => {
     expect(screen.getByText("Some sections use another date. Dates shown: 2026-03-13, 2026-03-14.")).toBeTruthy();
     expect(screen.getByText("1 section on another date")).toBeTruthy();
     expect(screen.getByText("Carolina Hurricanes")).toBeTruthy();
-    expect(screen.getByText("Liam Marchenko")).toBeTruthy();
+    // Week intentionally no longer consumes the selected-date Tonight rows.
+    expect(screen.queryByText("Liam Marchenko")).toBeNull();
+    expect(loadThisWeekAddsMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button",{name:"Load This Week"}));
+    expect(await screen.findByText("Liam Marchenko")).toBeTruthy();
+    expect(loadThisWeekAddsMock).toHaveBeenCalledWith("2026-03-14",expect.any(Number),expect.any(Function));
     expect(screen.getByText("Own 25-75%")).toBeTruthy();
     expect(screen.getAllByText("Own 25-50%").length).toBeGreaterThan(0);
     expect(screen.getAllByText("William Nylander").length).toBeGreaterThan(0);
@@ -391,7 +399,7 @@ describe("Forge command center page", () => {
   it.each([
     ["teamPower", "team_power", "No team ratings are available for this date."],
     ["focusedSlate", "focused_slate", "No games were found for this date."],
-    ["topAdds", "top_adds", "No players match these filters right now."],
+    ["topAdds", "top_adds", "No skaters match these filters right now."],
     ["playerInsight", "player_insight", "No player trends are available right now."],
     ["goalieContext", "goalie_context", "No goalie projections match this date and team."],
   ] as const)("says in plain words when %s is empty", async (moduleKey, contractId, words) => {
@@ -402,7 +410,14 @@ describe("Forge command center page", () => {
     const target = empty.modules[moduleKey];
     Object.assign(target, { status: "empty", message: null, contract: COMMAND_CENTER_MODULE_CONTRACTS[contractId] });
     loadCommandCenterDataMock.mockResolvedValue(empty);
+    if(moduleKey==="topAdds")loadThisWeekAddsMock.mockResolvedValue({rows:[],failures:[],tooMany:false});
     render(<ForgeCommandCenterPage />);
+    if(moduleKey==="topAdds"){
+      const load=await screen.findByRole("button",{name:"Load This Week"});
+      expect(loadThisWeekAddsMock).not.toHaveBeenCalled();
+      fireEvent.click(load);
+      expect(screen.queryByText("No players match these filters right now.")).toBeNull();
+    }
     expect(await screen.findByText(words)).toBeTruthy();
   });
 
@@ -520,8 +535,15 @@ describe("Forge command center page", () => {
 
     render(<ForgeCommandCenterPage />);
 
-    expect((await screen.findAllByText("Error")).length).toBe(3);
-    expect(screen.getByText("Top Adds Watchlist is unavailable right now.")).toBeTruthy();
+    // Week is independent of the Tonight module's upstream error.
+    loadThisWeekAddsMock.mockResolvedValue({rows:[],failures:["2026-03-14"],tooMany:false});
+    expect((await screen.findAllByText("Error")).length).toBe(2);
+    expect(screen.queryByText("Top Adds Watchlist is unavailable right now.")).toBeNull();
+    const load=screen.getByRole("button",{name:"Load This Week"});
+    expect(loadThisWeekAddsMock).not.toHaveBeenCalled();
+    fireEvent.click(load);
+    expect(await screen.findByText(/Some forecasts could not be loaded\./)).toBeTruthy();
+    expect(screen.getByText("No skaters match these filters right now.")).toBeTruthy();
     expect(screen.getByText("Player Insight Core is unavailable right now.")).toBeTruthy();
     expect(screen.getByText("Goalie Context is unavailable right now.")).toBeTruthy();
     // Raw request details stay out of the rendered page.

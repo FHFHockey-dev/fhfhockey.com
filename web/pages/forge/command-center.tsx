@@ -74,6 +74,7 @@ const ForgeCommandCenterPage: NextPage = () => {
   const [position, setPosition] = useState<CommandCenterPosition>("all");
   const [slateMode, setSlateMode] = useState<CommandCenterSlateMode>("main");
   const [addMode, setAddMode] = useState<CommandCenterAddMode>("tonight");
+  const [weekRequestedDate, setWeekRequestedDate] = useState<string | null>(null);
   const [commandData, setCommandData] = useState<CommandCenterData | null>(
     null,
   );
@@ -143,9 +144,9 @@ const ForgeCommandCenterPage: NextPage = () => {
       team,
       position,
       slateMode,
-      addMode,
+      addMode: "tonight", // Base modules do not depend on Adds display mode.
     }),
-    [addMode, date, position, resolvedDate, slateMode, team],
+    [date, position, resolvedDate, slateMode, team],
   );
 
   useEffect(() => {
@@ -231,6 +232,7 @@ const ForgeCommandCenterPage: NextPage = () => {
     setPosition("all");
     setSlateMode("main");
     setAddMode("tonight");
+    setWeekRequestedDate(null);
   };
 
   return (
@@ -254,10 +256,10 @@ const ForgeCommandCenterPage: NextPage = () => {
           position={position}
           addMode={addMode}
           teamOptions={teamOptions}
-          onDateChange={setDate}
+          onDateChange={(next) => { setDate(next); setWeekRequestedDate(null); }}
           onTeamChange={(value) => setTeam(value === "all" ? "all" : value)}
           onPositionChange={setPosition}
-          onAddModeChange={setAddMode}
+          onAddModeChange={(mode) => { setAddMode(mode); setWeekRequestedDate(mode === "week" ? date : null); }}
           onReset={resetFilters}
         />
 
@@ -332,7 +334,7 @@ const ForgeCommandCenterPage: NextPage = () => {
           <CommandCenterPanel
             eyebrow="Top Adds Watchlist"
             title="Ownership-Aware Adds"
-            meta={addMode === "tonight" ? "Adds 1D" : "Adds 5D"}
+            meta={addMode === "tonight" ? "Adds 1D" : "This Week"}
             className={styles.addsPanel}
           >
             {commandData ? (
@@ -341,6 +343,9 @@ const ForgeCommandCenterPage: NextPage = () => {
                 position={position}
                 addMode={addMode}
                 playerHref={destinations.forgePlayer}
+                weekDate={date}
+                weekRequested={weekRequestedDate === date}
+                onRequestWeek={() => setWeekRequestedDate(date)}
               />
             ) : (
               <p className={styles.panelText}>Loading add candidates...</p>
