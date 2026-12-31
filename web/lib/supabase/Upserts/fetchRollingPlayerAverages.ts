@@ -921,7 +921,7 @@ export interface NstRatesRow {
   season: number;
   shots_per_60: number | null;
   ixg_per_60: number | null;
-  /** Null when the source printed a dash, 0 only when it printed 0 (games from 2026-11-13 on). */
+  /** Null when the source printed a dash, 0 only when it printed 0 (from September 29 for 2026-27 5v5, November 13 otherwise). */
   iff_per_60?: number | null;
   icf_per_60?: number | null;
   toi_per_gp: number | null;
@@ -4093,7 +4093,7 @@ async function processPlayer(
             member.shooting = game.gameId == null || (canonicalGame && !isRegularSeasonGame(canonicalGame)) ||
               (shootingDateMultiplicity.get(game.gameDate) ?? 0) !== 1 || (shootingIdMultiplicity.get(game.gameId) ?? 0) !== 1
               ? { kind: "unknown" }
-              : classifyShootingGame({ gameDate: game.gameDate, counts: game.counts, rates: game.rates, nhlToiSeconds });
+              : classifyShootingGame({ gameDate: game.gameDate, counts: game.counts, rates: game.rates, nhlToiSeconds }, { season: game.season, strength: config.state });
           } else if ((nhlToiSeconds ?? 0) > 0 && (!canonicalGame || isRegularSeasonGame(canonicalGame))) {
             shortShootingUncertainDates.push(game.gameDate);
           }

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { classifyShootingGame, type ShootingGame } from "lib/rollingPlayerShootingEvidence";
 import { buildSkaterWindowAggregatesFromRollingRow } from "lib/rankings/skaterWindowAggregation";
 
 type Row = Record<string, any>;
@@ -115,7 +116,7 @@ describe("shooting evidence: one game", () => {
     ["goals missing", none({ goals: null }), "unknown"],
     ["iFF a dash: count 0, rate empty", none({}, { iff_per_60: null }), "unknown"],
     ["a rate that says there were attempts", none({}, { iff_per_60: 4 }), "unknown"],
-    ["a printed 0 on Nov 12, before dashes were kept apart", none({}, {}, { date: "2026-11-12" }), "unknown"],
+    ["a printed 0 on Nov 12, within the accepted 5v5 boundary", none({}, {}, { date: "2026-11-12" }), "knownZero"],
     ["no ice time on the counts row", none({ toi: 0 }), "unknown"],
     ["ice time missing on the counts row", none({ toi: null }), "unknown"],
     ["counts read mid-game: 4:10 against 16:20", none({ toi: 250 }, {}, { nhl: { toi_per_game_5v5: 980 } }), "unknown"],
@@ -132,7 +133,7 @@ describe("shooting evidence: one game", () => {
     ["attempts without a rates row", { ...shot(), rates: null }, "counted"],
     ["attempts, iCF a dash stored as 0", shot({ icf: 0 }, { icf_per_60: null }), "counted"],
     ["attempts, ixG 0 that may have been a dash", shot({ ixg: 0 }, { ixg_per_60: null }), "unknown"],
-    ["attempts before Nov 13, ixG 0", shot({ ixg: 0 }, { ixg_per_60: 0 }, { date: "2026-11-12" }), "unknown"],
+    ["attempts November 12, ixG a printed 0", shot({ ixg: 0 }, { ixg_per_60: 0 }, { date: "2026-11-12" }), "counted"],
     ["attempts, ixG missing", shot({ ixg: null }, { ixg_per_60: 0 }), "unknown"],
     ["attempts, read mid-game", shot({ toi: 250 }, {}, { nhl: { toi_per_game_5v5: 980 } }), "unknown"],
     ["attempts, iCF a printed 0", shot({ icf: 0 }, { icf_per_60: 0 }), "unknown"],
@@ -286,8 +287,50 @@ describe("from the source rows to the season rates", () => {
     expect(await rates([...three, shot()])).toMatchObject({ sax: 15.833333, known: { known: 4, games: 4 } });
   });
 
-  it("a zero from before Nov 13 keeps the season blank", async () => {
-    expect((await rates([none({}, {}, { date: "2026-10-20" }), ...eleven])).sax).toBeNull();
+  it("5v5 season accepts Sep29, not Sep28 or missing data", async () => {
+    expect((await rates([none({}, {}, { date: "2026-09-28" }), ...eleven])).sax).toBeNull();
+    expect(await rates([none({}, {}, { date: "2026-09-29" }), ...eleven])).toMatchObject({ sax: -6.666667, known: { known: 12, games: 12 } });
+    expect((await rates([none({}, { iff_per_60: null }, { date: "2026-09-29" }), ...eleven])).sax).toBeNull();
+  });
+});
+
+describe("season-scoped cutoff", () => {
+  const scope = { strength: "5v5", season: SEASON };
+  const on = (game: Game, context = scope) => classifyShootingGame({
+    gameDate: game.date!, counts: game.counts, rates: game.rates, nhlToiSeconds: 905,
+  } as ShootingGame, context);
+  it("eligible date, strength and season are all required", () => {
+    const zero = (date: string) => none({}, {}, { date });
+    expect(on(zero("2026-09-28")).kind).toBe("unknown");
+    expect(on(zero("2026-09-29")).kind).toBe("knownZero");
+    for (const strength of ["all", "ev", "pp", "pk"]) {
+      expect(on(zero("2026-09-29"), { strength, season: SEASON }).kind).toBe("unknown");
+      expect(on(zero("2026-11-13"), { strength, season: SEASON }).kind).toBe("knownZero");
+    }
+    expect(on(zero("2026-09-29"), { strength: "5v5", season: 20252026 }).kind).toBe("unknown");
+    expect(on(zero("2026-09-29"), { strength: "5v5", season: 20272028 }).kind).toBe("unknown");
+    expect(on(none({}, { iff_per_60: null }, { date: "2026-09-29" })).kind).toBe("unknown");
+    for (const date of ["2026-10-04", "2026-10-05", "2026-10-06"]) {
+      expect(on({ counts: null, rates: null, date }).kind).toBe("unknown");
+    }
+  });
+  it("known-zero still rejects shot, goal, positive ixG or wrong ice time", () => {
+    for (const counts of [{ shots: 1 }, { goals: 1 }, { ixg: 0.04 }]) {
+      expect(on(none(counts, {}, { date: "2026-09-29" })).kind).toBe("unknown");
+    }
+    expect(on(none({}, { toi_per_gp: 250 }, { date: "2026-09-29" })).kind).toBe("unknown");
+    expect(on(shot({}, { iff_per_60: 0 }, { date: "2026-09-29" })).kind).toBe("counted");
+  });
+  it("writer uses the same scope for season and short evidence", async () => {
+    const games = [none({}, {}, { date: "2026-09-29" }), ...Array.from({ length: 4 }, () => shot())];
+    const row = (await run(games)).at(-1)!;
+    expect(row.window_count_support.shootingEvidence).toMatchObject({ counted: 4, knownZero: 1, unknown: 0 });
+    expect(row.window_count_support.currentSeason.windows.last5.shootingEvidence).toMatchObject({ counted: 4, knownZero: 1, unknown: 0 });
+    for (const strength of ["all", "ev", "pp", "pk"] as const) {
+      db.tables = {};
+      const old = await evidence(games, strength);
+      expect(old).toMatchObject({ counted: 4, knownZero: 0, unknown: 1 });
+    }
   });
 });
 

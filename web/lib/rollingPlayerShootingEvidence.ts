@@ -2,17 +2,22 @@
  * Season evidence for shooting rates: for every appearance, whether its unblocked attempts (iFF) are known.
  *
  * A stored count of 0 alone proves nothing, because the importer also stores the source's dash as 0 on the counts
- * page. The rates page keeps them apart (dash = null, printed 0 = 0), so a game without attempts is known only when
+ * page. Rates are trusted to distinguish dashes from printed zeros within the accepted cutoff for that season and
+ * strength, so a game without attempts is known only when
  * the rates row of the same player, date and strength prints iFF per 60 as 0. With no attempts, ixG and goals are 0.
  */
 export const SHOOTING_EVIDENCE_VERSION = "rolling-player-shooting-evidence-v1" as const;
 
-/** The first game day whose rates pages were read only by an importer that keeps dashes apart. */
+/** Existing printed-zero cutoff for all strengths; accepted earlier proof is limited to 2026-27 5v5. */
 const DASHES_KEPT_APART_FROM = "2026-11-13";
+const DASHES_KEPT_APART_FROM_CURRENT_5V5 = "2026-09-29";
+type ShootingScope = { season: number; strength: string };
+const current5v5 = (scope: ShootingScope | undefined) => scope?.season === 20262027 && scope.strength === "5v5";
 
 /**
  * How far a row's ice time may be from the NHL's, in seconds. The smallest of the limits compared (5 to 120) that holds
- * 99.9% of the 10,476 skater games at 5v5 from 2026-11-13 to 2026-12-23. Used for every strength.
+ * 99.9% of the 10,476 skater games at 5v5 from 2026-11-13 to 2026-12-23 (the original calibration sample).
+ * Used for every strength.
  */
 export const ICE_TIME_TOLERANCE_SECONDS = 90;
 
@@ -52,7 +57,7 @@ function isKnown(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
-export function classifyShootingGame({ gameDate, counts, rates, nhlToiSeconds }: ShootingGame): Classified {
+export function classifyShootingGame({ gameDate, counts, rates, nhlToiSeconds }: ShootingGame, scope?: ShootingScope): Classified {
   const iceTimeMatches = (seconds: unknown) =>
     isKnown(seconds) && seconds > 0 && isKnown(nhlToiSeconds) && Math.abs(seconds - nhlToiSeconds) <= ICE_TIME_TOLERANCE_SECONDS;
   if (!counts || !iceTimeMatches(counts.toi)) return UNKNOWN;
@@ -60,7 +65,7 @@ export function classifyShootingGame({ gameDate, counts, rates, nhlToiSeconds }:
   const { iff, ixg, goals, icf, shots } = counts;
   if (!isKnown(iff) || !isKnown(ixg) || !isKnown(goals)) return UNKNOWN;
 
-  const ratesUsable = gameDate >= DASHES_KEPT_APART_FROM && rates != null && iceTimeMatches(rates.toi_per_gp);
+  const ratesUsable = gameDate >= (current5v5(scope) ? DASHES_KEPT_APART_FROM_CURRENT_5V5 : DASHES_KEPT_APART_FROM) && rates != null && iceTimeMatches(rates.toi_per_gp);
   const printedZero = (rate: number | null | undefined) => ratesUsable && rate === 0;
 
   // Contradictions. An iCF of 0 may have been a dash, so it only counts against iFF when it was printed.
@@ -83,7 +88,7 @@ export function createShootingEvidenceBuilder(strength: string) {
         season = gameSeason;
         games = new Map();
       }
-      games.set(game.gameDate, [...(games.get(game.gameDate) ?? []), classifyShootingGame(game)]);
+      games.set(game.gameDate, [...(games.get(game.gameDate) ?? []), classifyShootingGame(game, { strength, season: gameSeason })]);
     },
     snapshot(currentSeason: number): ShootingEvidence {
       const evidence: ShootingEvidence = {
