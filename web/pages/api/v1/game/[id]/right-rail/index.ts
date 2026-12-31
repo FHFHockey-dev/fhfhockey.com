@@ -11,6 +11,7 @@ export default async function handler(
     const data = await getRightRail(id as string);
     res.status(200).json(data);
   } catch (error) {
-    res.status(500).json({ error: (error as Error).message });
+    console.error("game right-rail read failed", error);
+    res.status(500).json({ code: "GAME_RIGHT_RAIL_UNAVAILABLE", error: "Unable to load game details" });
   }
 }

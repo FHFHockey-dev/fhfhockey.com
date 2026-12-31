@@ -11,6 +11,7 @@ export default async function handler(
     const data = await getScheduleDaily(date as string);
     res.status(200).json(data);
   } catch (error) {
-    res.status(500).json({ error: (error as Error).message });
+    console.error("daily schedule read failed", error);
+    res.status(500).json({ code: "DAILY_SCHEDULE_UNAVAILABLE", error: "Unable to load daily schedule" });
   }
 }
