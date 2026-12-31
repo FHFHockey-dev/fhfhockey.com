@@ -148,14 +148,12 @@ const weekFinished = (workspace: PlanningWorkspace) => planningRangeEnded(worksp
 const actionTime = (value: string, timeZone: string) => new Intl.DateTimeFormat(undefined, { timeZone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(value));
 const periodName = (value: string, rules: LeagueRules) => rules.periods.find((period) => Date.parse(value) >= Date.parse(period.start) && Date.parse(value) < Date.parse(period.end))?.id ?? "period unknown";
 // Only name a limit when league evidence identifies the exact allowance charged by this pickup.
-function emptyAddPeriod(rules: LeagueRules, step: PlanStep, player: PlanningPlayer | undefined,
-  context: PlanningWorkspace["context"], provider: PlanningSnapshot | null, now: Date) {
-  const cost = rules.acquisitionCost;
-  if (cost === null || !Number.isSafeInteger(cost) || cost <= 0 || !player) return null;
+function chosenAddPeriod(rules: LeagueRules, step: PlanStep, player: PlanningPlayer | undefined,
+  context: PlanningWorkspace["context"]) {
   const at = Date.parse(step.at);
   const index = rules.periods.findIndex(row => Date.parse(row.start) <= at && at < Date.parse(row.end));
   const period = rules.periods[index];
-  if (!period || period.remaining !== 0 || period.unlimited || !["manager", "provider"].includes(period.source)) return null;
+  if (!period || !player) return null;
 
   // Mirror the timeline's inclusive start, exclusive end and provider reset dispute.
   const start = Date.parse(period.start), end = Date.parse(period.end);
@@ -170,12 +168,75 @@ function emptyAddPeriod(rules: LeagueRules, step: PlanStep, player: PlanningPlay
     if (!step.conditional || !clears || !(start <= effective && effective < end && Date.parse(clears) <= effective)) return null;
   } else if (!["free_agent", "manager_available"].includes(player.availability) || step.waiverSpend != null) return null;
 
+  return { index, period };
+}
+
+function emptyAddPeriod(rules: LeagueRules, step: PlanStep, player: PlanningPlayer | undefined,
+  context: PlanningWorkspace["context"], provider: PlanningSnapshot | null, now: Date) {
+  const cost = rules.acquisitionCost;
+  if (cost === null || !Number.isSafeInteger(cost) || cost <= 0) return null;
+  const chosen = chosenAddPeriod(rules, step, player, context);
+  if (!chosen) return null;
+  const { index, period } = chosen;
+  if (period.remaining !== 0 || period.unlimited || !["manager", "provider"].includes(period.source)) return null;
+  const start = Date.parse(period.start), end = Date.parse(period.end);
   const evidence = period.source === "provider" ? provider?.acquisitionEvidence : undefined;
   if (evidence && (evidence.remaining !== 0 || evidence.limit.unlimited || !evidence.limit.verified)) return null;
   const week = evidence?.limit.present && evidence.counter.present && currentProviderPeriod(provider, context, now);
   const weekly = week && week.startDate && week.endDate && start === Date.parse(planningDayStart(week.startDate))
     && end === Date.parse(planningDayEnd(week.endDate));
   return { index, unit: weekly ? "week" : null };
+}
+// The Yahoo producer's numeric-limit verified flag is false for no-limit leagues.
+// Their unlimited flag is a league-settings fact, on the same scope-checked snapshot as the roster.
+function currentYahooUnlimited(provider: PlanningSnapshot | null, context: PlanningWorkspace["context"]): boolean {
+  const acquisition = provider?.acquisitionEvidence, roster = provider?.evidence.roster, settings = provider?.evidence.yahooLeagueRules;
+  const receivedAt = Date.parse(provider?.context.asOf ?? "");
+  // The producer checks transport freshness at the read, not at render. It separately permits
+  // settings from the six-hour cache and league/team facts from the thirty-minute cache.
+  const freshAtRead = (stamp: string | null | undefined, oldestMs: number) => {
+    const age = receivedAt - Date.parse(stamp ?? "");
+    return Number.isFinite(age) && age >= -120000 && age <= oldestMs;
+  };
+  const settingsAge = receivedAt - Date.parse(settings?.asOf ?? "");
+  const teamAge = receivedAt - Date.parse(acquisition?.asOf ?? "");
+  return Boolean(provider && context.provider === "yahoo" && provider.context.provider === "yahoo"
+    && provider.context.leagueId === context.leagueId && provider.context.teamId === context.teamId
+    && provider.context.seasonId === context.seasonId
+    && acquisition?.source === "Yahoo team roster_adds and league current_week" && acquisition.limit.unlimited === true
+    && acquisition.fetchedAt === provider.context.asOf && freshAtRead(acquisition.fetchedAt, 120000)
+    && Number.isFinite(teamAge) && teamAge >= -120000 && teamAge < 30 * 60_000 + 120000
+    && roster?.source === "Yahoo authorized current roster" && roster.completeness === "complete"
+    && roster.seasonId === context.seasonId && freshAtRead(roster.asOf, 120000)
+    && settings?.source === "Yahoo league settings and owned team metadata" && settings.seasonId === context.seasonId
+    && Number.isFinite(settingsAge) && settingsAge >= 0 && settingsAge < 6 * 60 * 60_000);
+}
+export function chosenAddAllowanceDisplay(chosenAllowance: LeagueRules["periods"][number] | undefined,
+  chosenCost: LeagueRules["acquisitionCost"], noAdds: boolean, provider: PlanningSnapshot | null,
+  context: PlanningWorkspace["context"], _renderTime: Date): "unknown" | "unlimited_unconfirmed" | "known" | "insufficient" {
+  if (chosenCost === null || !Number.isSafeInteger(chosenCost) || chosenCost < 0) return "unknown";
+  if (!chosenAllowance && currentYahooUnlimited(provider, context)) return "unlimited_unconfirmed";
+  if (chosenAllowance?.unlimited) {
+    // This period is already in the current rules used by the planner. Do not impose a second clock.
+    if (chosenAllowance.source === "unknown") return "unknown";
+    return chosenAllowance.remaining === null ? "unlimited_unconfirmed"
+      : Number.isFinite(chosenAllowance.remaining) && chosenAllowance.remaining >= 0 ? "known" : "unknown";
+  }
+  const unknown = !chosenAllowance || chosenAllowance.source === "unknown" || chosenAllowance.remaining === null
+    || !Number.isFinite(chosenAllowance.remaining) || chosenAllowance.remaining < 0
+    || chosenCost === null || !Number.isSafeInteger(chosenCost) || chosenCost < 0
+    || (chosenCost > 0 && chosenAllowance.remaining === 0 && !chosenAllowance.unlimited && !noAdds);
+  if (unknown) return "unknown";
+  return chosenAllowance && chosenAllowance.remaining !== null && chosenAllowance.remaining > 0 && chosenCost > chosenAllowance.remaining
+    ? "insufficient" : "known";
+}
+export function chosenAddInsufficientText(chosenAllowance: LeagueRules["periods"][number], cost: number,
+  provider: PlanningSnapshot | null, context: PlanningWorkspace["context"], now: Date): string {
+  const week = currentProviderPeriod(provider, context, now);
+  const weekly = chosenAllowance.source === "provider" && week?.startDate && week.endDate
+    && Date.parse(chosenAllowance.start) === Date.parse(planningDayStart(week.startDate))
+    && Date.parse(chosenAllowance.end) === Date.parse(planningDayEnd(week.endDate));
+  return `Your chosen move needs ${cost} adds, but only ${chosenAllowance.remaining} ${chosenAllowance.remaining === 1 ? "is" : "are"} left ${weekly ? "this week" : "for this period"}.`;
 }
 function leagueDate(value: string, timeZone: string) { const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(value)); const part = (name: string) => parts.find((item) => item.type === name)?.value ?? ""; return `${part("year")}-${part("month")}-${part("day")}`; }
 function leagueDateTime(value: string, timeZone: string) { const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(value)); const part = (name: string) => parts.find((item) => item.type === name)?.value ?? ""; return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}`; }
@@ -1408,8 +1469,17 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const acquisitionQuestions = inputQuestions(acquisitionIssues, true);
   const earliestSelectedTime = Math.min(...workspace.intent.steps.map(step => Date.parse(step.at)));
   const nextSelectedStep = workspace.intent.steps.find(step => Date.parse(step.at) === earliestSelectedTime && step.dependsOn.length === 0);
+  const nextAddPlayer = nextSelectedStep?.type === "add" ? players.find(player => player.id === nextSelectedStep.playerId) : undefined;
+  const chosenPeriod = nextSelectedStep?.type === "add" ? chosenAddPeriod(rules, nextSelectedStep, nextAddPlayer, workspace.context) : null;
   const noAdds = nextSelectedStep?.type === "add" ? emptyAddPeriod(rules, nextSelectedStep,
-    players.find(player => player.id === nextSelectedStep.playerId), workspace.context, connectedInput, new Date()) : null;
+    nextAddPlayer, workspace.context, connectedInput, new Date()) : null;
+  const chosenAllowance = chosenPeriod?.period;
+  const chosenCost = rules.acquisitionCost;
+  const chosenAddDisplay = chosenAddAllowanceDisplay(chosenAllowance, chosenCost, Boolean(noAdds), connectedInput, workspace.context, new Date());
+  const chosenAddsUnknown = chosenAddDisplay === "unknown";
+  const chosenAddInsufficientNotice = chosenAllowance && chosenCost !== null && <>{chosenAddInsufficientText(chosenAllowance, chosenCost, connectedInput, workspace.context, new Date())} <button type="button" onClick={() => reachInput("roster", `#rso-adds-left-${chosenPeriod?.index}`)}>Check adds left</button></>;
+  const chosenAddRulesNotice = <>Your league has no add limit, but adds for these dates aren&apos;t confirmed yet. <button type="button" onClick={() => reachInput("roster", "#rso-acquisition-rules select")}>Check add rules</button></>;
+  const chosenAddUnknownNotice = <>Adds left for your chosen move are unknown. <button type="button" onClick={() => reachInput("roster", chosenPeriod && !chosenAllowance?.unlimited ? `#rso-adds-left-${chosenPeriod.index}` : "#rso-acquisition-rules select")}>Check adds left</button></>;
   const nextSelectedReview = pastWeek ? readOnlyText : readOnlySaved ? "Saved plan: continue manually before changing or following these steps."
     : expiredPlanningNotice ?? (!nextSelectedStep ? "Review action times and prerequisites to identify the next move."
       : earliestSelectedTime < Date.now() ? "Selected action time has passed; review the plan before acting."
@@ -2319,19 +2389,24 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     ...(usingRetainedRoster) ? [{ id: "retained", kind: "access" as const, content: <>Retained roster · roster, locks &amp; availability unverified.</> }] : [],
     ...(usingRetainedRoster && workspace.context.provider === "yahoo" && !yahooEligibility.loading && (yahooEligibility.error || yahooEligibility.receipt?.status === "error")) ? [{ id: "positions", kind: "access" as const, content: <>Saved Yahoo positions could not be read; refresh Yahoo to update them.</> }] : [],
     ...planningError && !storageNotice && !expiredPlanningNotice ? [{ id: "read", kind: "access" as const, content: planningError }] : [],
-    ...(data && !loadingData && !data.games.length) ? [{ id: "no-games", kind: "access" as const, content: <>No regular-season games were found in the shared schedule for these dates.</> }] : [],
+    ...(data && !loadingData && !data.games.length) ? [{ id: "no-games", kind: "access" as const, content: <>No regular-season games were found in the shared schedule for these dates. <button type="button" disabled={readOnlySaved || !!manualScenario} onClick={() => reachInput("roster", "#rso-custom-dates input")}>Change dates</button></> }] : [],
     ...(rangeCrossed) ? [{ id: "crossed", kind: "question" as const, content: <>Start date must be on or before end date.</> }] : [],
     ...(rangeTooLong) ? [{ id: "too-long", kind: "question" as const, content: <>Planning range must be at most 367 days.</> }] : [],
     ...(activeProposal?.issues.length) ? [{ id: "repair", kind: "question" as const, content: <>Provider refresh found {activeProposal.issues.length} item(s) to review. Selected moves were kept. {activeProposal.issues.map((issue, index) => <span key={`${issue.stepId}-${index}`}>{issue.message} </span>)}{activeProposal.suggestedSteps && <button disabled={readOnlySaved || !!expiredPlanning} onClick={() => { const steps = activeProposal.suggestedSteps; if (!steps || !guardPlanSelection()) return; editIntent((intent) => ({ ...intent, steps })); setProposal(null); }}>Accept suggested repair</button>}</> }] : [],
     ...(supplemented?.conflicts.length) ? [{ id: "conflicts", kind: "question" as const, content: <>{conflictSummary(supplemented.conflicts, providerName)}{!readOnlySaved && hasSettingConflicts(supplemented.conflicts) && <> <button type="button" onClick={() => edit(current => ({ ...current, managerRuleOverrides: withoutConflicts(current.managerRuleOverrides ?? {}, supplemented.conflicts) }))}>Clear what I entered</button></>}</> }] : [],
     ...ask && !leagueStep.done && leagueStep.action ? [{ id: "league", kind: "question" as const, content: <>{leagueStep.status} {leagueStep.action.href ? <Link href={leagueStep.action.href}>{leagueStep.action.label}</Link> : <button type="button" disabled={leagueStep.action.disabled} onClick={leagueStep.action.onSelect}>{leagueStep.action.label}</button>}</> }] : [],
-    ...ask ? acquisitionIssues.filter(issue => issue.id !== "load" && issue.id !== "provider").map(issue => ({ id: `issue-${issue.id}`, kind: "question" as const, content: issue.id === "budget" ? <div className={styles.checkFix}><span>{issue.message}</span>{workspace.context.provider !== "yahoo" && rules.acquisitionCost === null && <label>Adds used per pickup<CommitNumber value={null} onCommit={raw => updateRules(current => ({ ...current, acquisitionCost: raw ? Number(raw) : null }))} /></label>}{addsLeftField}<button type="button" onClick={() => reachIssue(issue)}>More add rules</button></div>
+    ...ask ? acquisitionIssues.filter(issue => issue.id !== "load" && issue.id !== "provider").map(issue => ({ id: `issue-${issue.id}`, kind: "question" as const, content: issue.id === "budget" && nextSelectedStep?.type === "add" && chosenCost !== null && Number.isSafeInteger(chosenCost) && chosenCost >= 0 && chosenAddDisplay === "unlimited_unconfirmed" ? chosenAddRulesNotice
+      : issue.id === "budget" && nextSelectedStep?.type === "add" && nextAddPlayer && chosenCost !== null && Number.isSafeInteger(chosenCost) && chosenCost >= 0 && !chosenPeriod && chosenAddsUnknown ? chosenAddUnknownNotice
+      : issue.id === "budget" ? <div className={styles.checkFix}><span>{issue.message}</span>{workspace.context.provider !== "yahoo" && rules.acquisitionCost === null && <label>Adds used per pickup<CommitNumber value={null} onCommit={raw => updateRules(current => ({ ...current, acquisitionCost: raw ? Number(raw) : null }))} /></label>}{addsLeftField}<button type="button" onClick={() => reachIssue(issue)}>More add rules</button></div>
       : issue.id === "scoring" && rulesStep ? setupPrompt(rulesStep, issue.message) : inputQuestions([issue]) })) : [],
     ...ask ? leagueChecks.filter(item => actionableCheck(item) && !toKnow(item) && !repeats(item)).map(item => ({ id: `check-${item}`, kind: "question" as const, content: <><span>{item}</span>{checkFix(item)}</> })) : [],
     ...(expiredPlanningNotice) ? [{ id: "expired", kind: "out_of_date" as const, content: <>{expiredPlanningNotice}{/* Why nothing newer came stands with it. */}{planningError && !turnFailed && !currentData && ` ${planningError}`}{!viewingSaved && <button type="button" disabled={loadingData || networkSuspended || planHeld} onClick={reloadSharedInputs}>{turnFailed || expiredPlanning?.boundary ? "Recalculate" : "Reload projections"}</button>}</> }] : [],
     ...ask && forecastUpdateProblem && result && roster.length ? [{ id: "forecasts", kind: "out_of_date" as const, content: <>Today&apos;s forecast update {forecastUpdateProblem === "failed" ? "failed" : "couldn't be checked"}. Check the plan before you make moves.</> }] : [],
     ...ask && nextSelectedStep && !roster.some(entry => entry.playerId === nextSelectedStep.playerId) && nextSelectedStep.type === "add" ? [{ id: "chosen", kind: "chosen_move" as const, content: earliestSelectedTime < Date.now() ? <>The time of a chosen move has passed. Review it before acting. <button type="button" onClick={() => { setTab("itinerary"); setPlanTab(true); }}>Open Plan</button></>
       : noAdds ? <><span>No adds left {noAdds.unit ? "this week" : "for this period"}, so your chosen move can&apos;t be made.</span> <button type="button" onClick={() => reachInput("roster", `#rso-adds-left-${noAdds.index}`)}>Check adds left</button></>
+      : chosenAddDisplay === "unlimited_unconfirmed" ? chosenAddRulesNotice
+      : chosenAddDisplay === "insufficient" ? chosenAddInsufficientNotice
+      : chosenAddsUnknown ? chosenAddUnknownNotice
       : <>make your chosen move in {workspace.context.provider === "manual" ? "your league's app" : providerName} by {actionTime(nextSelectedStep.at, workspace.context.timeZone)}: {moveWords(nextSelectedStep)}.</> }] : [],
     ...ask && firstMove && !workspace.intent.steps.length && !trial && !planChoice ? [{ id: "suggested", kind: "suggested_move" as const, content: <>look at the week plan&apos;s first move: {moveWords(firstMove)}, from {dayText(planningDay(firstMove.effectiveAt))}. <button type="button" aria-label={moveName("Preview", [nameOf(firstMove.playerId)], firstMove.dropPlayerId ? [nameOf(firstMove.dropPlayerId)] : [])} onClick={() => trySwap([firstMove], !swapUnavailable)}>Preview</button></> }] : []];
   // A plan that counts games only says so, also when nothing else waits.
