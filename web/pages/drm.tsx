@@ -855,6 +855,7 @@ export default function DRMPage() {
                   selected={startDate}
                   onChange={handleManualStartDateChange}
                   withPortal
+                  portalId="drm-date-picker-portal"
                   selectsStart
                   startDate={startDate}
                   endDate={endDate}
@@ -876,6 +877,7 @@ export default function DRMPage() {
                   selected={endDate}
                   onChange={handleManualEndDateChange}
                   withPortal
+                  portalId="drm-date-picker-portal"
                   selectsEnd
                   startDate={startDate}
                   endDate={endDate}

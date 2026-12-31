@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   fetchCurrentSeason: vi.fn(),
   fetchSeasonById: vi.fn(),
   datePickerProps: vi.fn(),
+  realDatePicker: false,
   linePairGridProps: vi.fn(),
   setDateRangeMatrixMode: vi.fn(),
   setQueryState: vi.fn(),
@@ -123,17 +124,9 @@ vi.mock("components/DateRangeMatrix/lineCombinationHelper", () => ({
   calculateLinesAndPairs: () => ({ lines: [], pairs: [] }),
 }));
 
-vi.mock("react-datepicker", () => ({
-  default: ({
-    id,
-    name,
-    selected,
-    onChange,
-    className,
-    wrapperClassName,
-    calendarClassName,
-    withPortal,
-  }: {
+vi.mock("react-datepicker", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react-datepicker")>();
+  return { default: (props: {
     id: string;
     name: string;
     selected?: Date;
@@ -142,15 +135,11 @@ vi.mock("react-datepicker", () => ({
     wrapperClassName?: string;
     calendarClassName?: string;
     withPortal?: boolean;
+    portalId?: string;
   }) => {
-    mocks.datePickerProps({
-      id,
-      className,
-      wrapperClassName,
-      calendarClassName,
-      withPortal,
-    });
-
+    const { id, name, selected, onChange, className, wrapperClassName, calendarClassName, withPortal, portalId } = props;
+    mocks.datePickerProps({ id, className, wrapperClassName, calendarClassName, withPortal, portalId });
+    if (mocks.realDatePicker) return <actual.default {...props as React.ComponentProps<typeof actual.default>} />;
     return (
       <input
         id={id}
@@ -170,8 +159,8 @@ vi.mock("react-datepicker", () => ({
         }}
       />
     );
-  },
-}));
+  }};
+});
 
 vi.mock("next/image", () => ({
   default: ({ alt }: { alt: string }) => <span role="img" aria-label={alt} />,
@@ -205,11 +194,13 @@ vi.mock("hooks/useUrlQueryState", () => ({
 
 afterEach(() => {
   cleanup();
+  document.getElementById("drm-date-picker-portal")?.remove();
   vi.useRealTimers();
 });
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.realDatePicker = false;
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-11-12T17:00:00Z"));
   mocks.queryReady = true;
@@ -627,6 +618,49 @@ describe("DRMPage latest-request ownership", () => {
 
     fireEvent.change(matrixLayout, { target: { value: "total-toi" } });
     expect(mocks.setDateRangeMatrixMode).toHaveBeenCalledWith("total-toi");
+  });
+
+  it.each(["Start date", "End date"])("mounts the real %s calendar outside the clipped page and closes on Escape without changing the range", async (label) => {
+    mocks.realDatePicker = true;
+    const mounted = render(<DRMPage />);
+    await waitForSeasonInitialization();
+    const input = screen.getByLabelText(label) as HTMLInputElement;
+    const oldValue = input.value;
+    fireEvent.click(input);
+    const overlay = document.querySelector(".react-datepicker__portal");
+    expect(overlay).not.toBeNull();
+    expect(mounted.container.contains(overlay)).toBe(false);
+    expect(overlay?.closest("#drm-date-picker-portal")?.parentElement).toBe(document.body);
+    expect(overlay?.querySelector(".react-datepicker__day")).toBeTruthy();
+    fireEvent.keyDown(overlay!, { key: "Escape" });
+    expect(document.querySelector(".react-datepicker__portal")).toBeNull();
+    expect(input.value).toBe(oldValue);
+    expect(mocks.useDateRangeMatrixData.mock.calls.at(-1)?.[0]).toMatchObject({
+      startDate: "2025-10-01", endDate: "2026-04-15",
+    });
+  });
+
+  it("keeps both range selections wired to the existing Custom filters when made through the real calendar", async () => {
+    mocks.realDatePicker = true;
+    render(<DRMPage />);
+    await waitForSeasonInitialization();
+    fireEvent.click(screen.getByLabelText("Start date"));
+    fireEvent.click(screen.getByLabelText(/Choose Thursday, October 2nd, 2025/));
+    await waitFor(() => expect(mocks.useDateRangeMatrixData.mock.calls.at(-1)?.[0]).toMatchObject({
+      startDate: "2025-10-02", endDate: "2026-04-15",
+    }));
+    const startOverlay = document.querySelector(".react-datepicker__portal");
+    if (startOverlay) fireEvent.keyDown(startOverlay, { key: "Escape" });
+    fireEvent.click(screen.getByLabelText("End date"));
+    fireEvent.click(screen.getByLabelText(/Choose Tuesday, April 14th, 2026/));
+    await waitFor(() => expect(mocks.useDateRangeMatrixData.mock.calls.at(-1)?.[0]).toMatchObject({
+      startDate: "2025-10-02", endDate: "2026-04-14",
+    }));
+    expect(screen.getByRole("button", { name: "Custom" }).getAttribute("aria-pressed")).toBe("true");
+    const endOverlay = document.querySelector(".react-datepicker__portal");
+    if (endOverlay) fireEvent.keyDown(endOverlay, { key: "Escape" });
+    expect(document.querySelector(".react-datepicker__portal")).toBeNull();
+    expect(document.querySelectorAll("#drm-date-picker-portal")).toHaveLength(1);
   });
 
   it("does not let an older aggregate request overwrite a newer team", async () => {
