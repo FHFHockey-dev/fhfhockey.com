@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Season } from "lib/NHL/types";
 import HomepageStandingsInjuriesSection from "components/HomePage/HomepageStandingsInjuriesSection";
 import {
-  homepageStandingsRegularSeasonEnd, homepageStandingsSource,
+  homepageStandingsRegularSeasonEnd, homepageStandingsRequestDay, homepageStandingsSource,
   mapHomepageStandingsRows, readHomepageStandingsResponse,
 } from "./homepageStandingsSource";
 
@@ -65,6 +65,60 @@ describe("Home standings source day (no provider reads)", () => {
     const failure = vi.fn().mockRejectedValue(new Error("invented provider failure"));
     await expect(readHomepageStandingsResponse(failure, "2026-12-31")).rejects.toThrow("invented provider failure");
     expect(failure).toHaveBeenCalledTimes(1);
+  });
+  const selectedSeason = { startDate: "2026-10-01", endDate: "2027-06-30" };
+  it.each([
+    ["2026-12-31T23:59:00Z", "2026-12-31"], // 6:59 pm ET
+    ["2027-01-01T00:01:00Z", "2026-12-31"], // 7:01 pm ET
+    ["2027-01-01T04:59:00Z", "2026-12-31"], // 11:59 pm ET
+    ["2027-01-01T05:01:00Z", "2027-01-01"], // 12:01 am ET
+    ["2027-05-02T23:59:00Z", "2027-05-02"], // 7:59 pm EDT
+    ["2027-05-03T00:01:00Z", "2027-05-02"], // 8:01 pm EDT
+    ["2027-05-03T03:59:00Z", "2027-05-02"],
+    ["2027-05-03T04:01:00Z", "2027-05-03"],
+  ])("requests stamped Eastern calendar day at %s, not next UTC day", async (stamp, day) => {
+    const decision = homepageStandingsRequestDay(stamp, selectedSeason);
+    expect(decision).toEqual({ day, today: day, validBounds: true });
+    const fetchJson = vi.fn().mockResolvedValue({ standings: [raw(day)] });
+    const response = await readHomepageStandingsResponse(fetchJson, decision!.day);
+    expect(fetchJson).toHaveBeenCalledExactlyOnceWith(`https://api-web.nhle.com/v1/standings/${day}`);
+    expect(homepageStandingsSource(mapHomepageStandingsRows(response.standings), new Date(stamp), end).status).toBe("current");
+  });
+  it("uses the exact page stamp when the request leaves after Eastern midnight", async () => {
+    const stamp = "2027-01-01T04:59:59Z";
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2027-01-01T05:00:01Z"));
+      const decision = homepageStandingsRequestDay(stamp, selectedSeason)!;
+      const fetchJson = vi.fn().mockResolvedValue({ standings: [raw("2026-12-31")] });
+      const response = await readHomepageStandingsResponse(fetchJson, decision.day);
+      expect(fetchJson).toHaveBeenCalledExactlyOnceWith("https://api-web.nhle.com/v1/standings/2026-12-31");
+      mount(mapHomepageStandingsRows(response.standings), stamp);
+      expect(screen.getByText(/Standings of December 31/)).toBeTruthy();
+      expect(screen.queryByText("Standings date unknown. They may be out of date.")).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+  it.each([
+    ["2027-04-20T00:01:00Z", "2027-04-19", "2027-04-19"], // before last day, UTC already last day
+    ["2027-04-21T00:01:00Z", "2027-04-20", "2027-04-20"], // evening of last day
+    ["2027-04-21T04:01:00Z", "2027-04-21", "2027-04-20"], // next Eastern day; cap
+    ["2027-05-25T22:00:00Z", "2027-05-25", "2027-04-20"],
+  ])("caps only after completed season on Eastern day at %s", (stamp, today, day) => {
+    expect(homepageStandingsRequestDay(stamp, { ...selectedSeason, endDate: end }))
+      .toEqual({ day, today, validBounds: true });
+  });
+  it("retains the existing selected season end request cap separately from regular-season freshness", () => {
+    expect(homepageStandingsRequestDay("2027-06-30T00:01:00Z", selectedSeason)?.day).toBe("2027-06-29");
+    expect(homepageStandingsRequestDay("2027-07-01T00:01:00Z", selectedSeason)?.day).toBe("2027-06-30");
+    expect(homepageStandingsRequestDay("2027-07-01T04:01:00Z", selectedSeason)?.day).toBe("2027-06-30");
+    expect(homepageStandingsSource([raw(end)], new Date("2027-06-29T22:00:00Z"), end).status).toBe("current");
+  });
+  it("never requests future season end before start and refuses malformed stamp", () => {
+    expect(homepageStandingsRequestDay("2026-09-01T22:00:00Z", selectedSeason))
+      .toEqual({ day: "2026-09-01", today: "2026-09-01", validBounds: true });
+    expect(homepageStandingsRequestDay(now, { startDate: "2026-10-01", endDate: "invalid" }))
+      .toEqual({ day: "2026-12-31", today: "2026-12-31", validBounds: false });
+    expect(homepageStandingsRequestDay("invalid", selectedSeason)).toBeNull();
   });
   it("classifies yesterday and today as current, before yesterday old", () => {
     expect(source(["2026-12-31", "2026-12-31"])).toEqual({ day: "2026-12-31", status: "current", label: "Standings of December 31" });

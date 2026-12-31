@@ -18,6 +18,23 @@ function easternDay(asOf: Date): string | null {
   return validDay(day) ? day : null;
 }
 
+/** The same page stamp fixes the request day and the later source comparison.
+ * Season bounds are calendar days, not instants at UTC midnight. */
+export function homepageStandingsRequestDay(
+  builtAt: string, season: { startDate?: unknown; endDate?: unknown } | null,
+): { day: string; today: string; validBounds: boolean } | null {
+  const today = easternDay(new Date(builtAt));
+  if (!today) return null;
+  const start = season?.startDate;
+  const end = season?.endDate;
+  if (!validDay(start) || !validDay(end) || end < start) {
+    return { day: today, today, validBounds: false };
+  }
+  // Only cap to a completed season; never request a future date, including
+  // the evening before the season end or a not-yet-started season.
+  return { day: end < today ? end : today, today, validBounds: true };
+}
+
 function previousDay(day: string): string {
   const date = new Date(day + "T00:00:00Z");
   date.setUTCDate(date.getUTCDate() - 1);

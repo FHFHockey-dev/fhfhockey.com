@@ -28,7 +28,7 @@ import { planningDay } from "lib/rosterScheduleOptimizer/planningDates";
 import { fetchHomepageAccuracyPoints, fetchHomepagePulse } from "lib/homepagePulse";
 import { enrichHomepageGames } from "lib/homepageGameAnalytics";
 import { resolveHomepageSeason } from "lib/homepageSeason";
-import { homepageStandingsRegularSeasonEnd, mapHomepageStandingsRows, readHomepageStandingsResponse } from "lib/homepageStandingsSource";
+import { homepageStandingsRegularSeasonEnd, homepageStandingsRequestDay, mapHomepageStandingsRows, readHomepageStandingsResponse } from "lib/homepageStandingsSource";
 import Fetch from "lib/cors-fetch";
 import supabaseServer from "lib/supabase/server";
 import { loadHomepageInjuries } from "lib/homepageInjuries";
@@ -377,27 +377,18 @@ export async function getServerSideProps({ req, res }) {
     }
   };
 
-  const fetchStandings = async () => {
+  const fetchStandings = async (pageBuiltAt: string) => {
     try {
-      const currentSeason = homepageSeason;
-      const now = new Date();
-      let dateForStandings = moment().utc().format("YYYY-MM-DD"); // Use UTC for server
-
-      if (currentSeason && currentSeason.startDate && currentSeason.endDate) {
-        const seasonStart = new Date(currentSeason.startDate);
-        const seasonEnd = new Date(currentSeason.endDate);
-
-        // Check if current date is outside the regular season range
-        if (now < seasonStart || now > seasonEnd) {
-          // Attempt to get the end date of the season if outside
-          dateForStandings = moment(seasonEnd).format("YYYY-MM-DD");
-          console.log(
-            `Outside regular season. Fetching standings for season end date: ${dateForStandings}`,
-          );
-        }
-      } else {
+      const request = homepageStandingsRequestDay(pageBuiltAt, homepageSeason);
+      if (!request) throw new Error("Standings request day unavailable.");
+      const dateForStandings = request.day;
+      if (!request.validBounds) {
         console.warn(
           "Could not determine current season dates accurately. Defaulting to today for standings.",
+        );
+      } else if (dateForStandings !== request.today) {
+        console.log(
+          `Outside regular season. Fetching standings for season end date: ${dateForStandings}`,
         );
       }
 
@@ -445,7 +436,7 @@ export async function getServerSideProps({ req, res }) {
   // together rather than extending the time before the first HTML response.
   const secondaryData = Promise.all([
     loadHomepageInjuries({ supabase: supabaseServer }, builtAt),
-    fetchStandings(),
+    fetchStandings(builtAt),
     fetchNewsFeedItems({ supabase: supabaseServer, status: "published", limit: 40 })
       .catch((error) => { console.error("Error fetching homepage news cards:", error.message); return []; }),
     fetchNewsFeedItems({ supabase: supabaseServer, status: "published",
