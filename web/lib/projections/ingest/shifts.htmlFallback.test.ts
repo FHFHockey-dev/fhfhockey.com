@@ -804,10 +804,19 @@ function replayStoredGame(gameId: number, edit: (rows: any[]) => any[] = (rows) 
 // PostgreSQL jsonb object key order (byte length, then byte order); arrays
 // retain order, and JSON transport removes undefined object properties.
 function jsonbRoundTrip(value: unknown): any {
+  const compareKeys = (a: string, b: string) => {
+    const aa = new TextEncoder().encode(a);
+    const bb = new TextEncoder().encode(b);
+    if (aa.length !== bb.length) return aa.length - bb.length;
+    for (let i = 0; i < aa.length; i++) {
+      const diff = aa[i] - bb[i];
+      if (diff) return diff;
+    }
+    return 0;
+  };
   const reorder = (v: any): any => Array.isArray(v) ? v.map(reorder) :
     v !== null && typeof v === "object" ? Object.fromEntries(
-      Object.keys(v).sort((a, b) => Buffer.byteLength(a) - Buffer.byteLength(b) ||
-        Buffer.compare(Buffer.from(a), Buffer.from(b))).map(key => [key, reorder(v[key])])
+      Object.keys(v).sort(compareKeys).map(key => [key, reorder(v[key])])
     ) : v;
   return reorder(JSON.parse(JSON.stringify(value)));
 }
