@@ -718,6 +718,7 @@ export async function fetchGamePredictionHealthReport(args: {
     args.client
       .from("source_provenance_snapshots")
       .select("source_name,source_type,status,freshness_expires_at,observed_at")
+      .in("source_type", ["lineup", "goalie_start", "game_prediction_market_odds"])
       .order("updated_at", { ascending: false })
       .limit(200),
     args.client

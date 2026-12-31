@@ -2,10 +2,42 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildGamePredictionHealthReport,
+  fetchGamePredictionHealthReport,
   MONITORED_GAME_PREDICTION_JOB_NAMES,
 } from "./adminHealth";
 
 describe("game prediction admin health", () => {
+  it.each(["injury", "news"])("filters prediction sources before taking the latest 200 despite newer %s", async noise => {
+    const row = (source_type: string, expired: boolean) => ({
+      source_name: "Fixture", source_type, status: "observed", observed_at: "2000-01-01T01:00:00Z",
+      freshness_expires_at: expired ? "2000-01-01T02:00:00Z" : "2099-01-01T02:00:00Z",
+    });
+    // Newest first, in the same order PostgREST applies the limit.
+    const recent = [
+      ...Array.from({ length: 200 }, () => row(noise, false)),
+      ...Array.from({ length: 140 }, () => row("lineup", false)),
+      ...Array.from({ length: 60 }, () => row("game_prediction_market_odds", true)),
+    ];
+    const client = { from: (table: string) => {
+      let data = table === "source_provenance_snapshots" ? recent : [];
+      const q: any = {
+        get data() { return data; }, error: null, select: () => q, order: () => q,
+        eq: () => q, gte: () => q, lte: () => q, maybeSingle: () => ({ data: null, error: null }),
+        in: (column: string, types: string[]) => {
+          if (column === "source_type") {
+            expect(types.slice().sort()).toEqual(["game_prediction_market_odds", "goalie_start", "lineup"]);
+            data = data.filter(r => types.includes(r.source_type));
+          }
+          return q;
+        },
+        limit: (n: number) => { data = data.slice(0, n); return q; },
+      };
+      return q;
+    } };
+    const report = await fetchGamePredictionHealthReport({ client: client as any });
+    expect(report.dataFreshness.staleSourceCount).toBe(60);
+    expect(report.dataFreshness.staleSources.every(source => source.sourceType === "game_prediction_market_odds")).toBe(true);
+  });
   it("summarizes model, coverage, freshness, job, and feature-quality warnings", () => {
     const report = buildGamePredictionHealthReport({
       generatedAt: "2026-04-27T12:00:00.000Z",
