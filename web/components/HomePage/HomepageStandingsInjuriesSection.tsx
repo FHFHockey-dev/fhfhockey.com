@@ -11,6 +11,7 @@ import Link from "next/link";
 import ExternalNewsLink from "components/common/ExternalNewsLink";
 import PanelStatus from "components/common/PanelStatus";
 import { buildHomepageModulePresentation } from "lib/dashboard/freshness";
+import { homepageStandingsSource } from "lib/homepageStandingsSource";
 import OptimizedImage from "components/common/OptimizedImage";
 import { fallbackNHLLogo, getTeamLogoSvg } from "lib/images";
 import {
@@ -27,6 +28,7 @@ import styles from "styles/Home.module.scss";
 
 type HomepageStandingsInjuriesSectionProps = {
   standings: any[];
+  standingsRegularSeasonEnd?: string | null;
   injuries: any[];
   recentTransactions?: any[];
   recentInjuryNews?: NewsFeedItem[];
@@ -141,6 +143,7 @@ function formatPointPercentage(value: unknown): string {
 
 export default function HomepageStandingsInjuriesSection({
   standings,
+  standingsRegularSeasonEnd,
   injuries,
   recentTransactions = [],
   recentInjuryNews = [],
@@ -261,15 +264,27 @@ export default function HomepageStandingsInjuriesSection({
     };
   }, [activeUpdatesTab, updates.length]);
 
-  const standingsPresentation = buildHomepageModulePresentation({
+  // The shared page stamp fixes the comparison instant for SSR/hydration only;
+  // it never supplies a standings source date.
+  const standingsSource = homepageStandingsSource(
+    sortedStandings, snapshotGeneratedAt ? new Date(snapshotGeneratedAt) : new Date(), standingsRegularSeasonEnd,
+  );
+  const standingsBasePresentation = buildHomepageModulePresentation({
     source: "homepage-standings",
     error: standingsError,
     isEmpty: sortedStandings.length === 0 && !standingsError,
-    timestamp: snapshotGeneratedAt,
-    maxAgeHours: 18,
     emptyMessage: "Standings are unavailable right now.",
     staleMessage: "Standings may be out of date.",
   });
+  const standingsPresentation = standingsBasePresentation.panelState
+    ? standingsBasePresentation
+    : standingsSource.status === "old"
+      ? { panelState: "info" as const, message: "Standings may be out of date." }
+      : standingsSource.status === "unknown"
+        ? { panelState: "info" as const, message: standingsSource.day
+          ? "Standings freshness unknown. They may be out of date."
+          : "Standings date unknown. They may be out of date." }
+        : standingsBasePresentation;
   const showInjuries = activeUpdatesTab !== "transactions";
   const injuriesPresentation = buildHomepageModulePresentation({
     source: "homepage-injuries",
@@ -293,6 +308,7 @@ export default function HomepageStandingsInjuriesSection({
           </h2>
           <span className={styles.panelMeta}>
             {sortedStandings.length} teams
+            {!standingsError && standingsSource.label && <> · {standingsSource.label}</>}
           </span>
         </div>
         {standingsPresentation.panelState && (

@@ -28,6 +28,7 @@ import { planningDay } from "lib/rosterScheduleOptimizer/planningDates";
 import { fetchHomepageAccuracyPoints, fetchHomepagePulse } from "lib/homepagePulse";
 import { enrichHomepageGames } from "lib/homepageGameAnalytics";
 import { resolveHomepageSeason } from "lib/homepageSeason";
+import { homepageStandingsRegularSeasonEnd, mapHomepageStandingsRows, readHomepageStandingsResponse } from "lib/homepageStandingsSource";
 import Fetch from "lib/cors-fetch";
 import supabaseServer from "lib/supabase/server";
 import { loadHomepageInjuries } from "lib/homepageInjuries";
@@ -65,6 +66,7 @@ const Home: NextPage<HomeProps> = ({
   initialGames,
   initialInjuries,
   initialStandings,
+  standingsRegularSeasonEnd,
   nextGameDate,
   playoffsActive,
   playoffBracket,
@@ -310,6 +312,7 @@ const Home: NextPage<HomeProps> = ({
 
         <HomepageStandingsInjuriesSection
           standings={initialStandings}
+          standingsRegularSeasonEnd={standingsRegularSeasonEnd}
           injuries={initialInjuries}
           injuryListReadAt={injuryListReadAt}
           recentTransactions={recentTransactions}
@@ -398,16 +401,7 @@ export async function getServerSideProps({ req, res }) {
         );
       }
 
-      let response = await fetchJson(
-        `https://api-web.nhle.com/v1/standings/${dateForStandings}`,
-      );
-
-      if (
-        !Array.isArray(response?.standings) ||
-        response.standings.length === 0
-      ) {
-        response = await fetchJson("https://api-web.nhle.com/v1/standings/now");
-      }
+      const response = await readHomepageStandingsResponse(fetchJson, dateForStandings);
 
       if (!response || !Array.isArray(response.standings)) {
         console.error(
@@ -421,29 +415,7 @@ export async function getServerSideProps({ req, res }) {
         };
       }
 
-      // Map directly if the structure is already flat
-      const standingsData = response.standings.map((team: any) => ({
-        leagueSequence: team.leagueSequence ?? 99, // Provide default
-        teamName: team.teamName?.default ?? "Unknown Team", // Provide default
-        teamAbbreviation: team.teamAbbrev?.default ?? "NHL",
-        gamesPlayed: team.gamesPlayed ?? 0,
-        wins: team.wins ?? 0,
-        losses: team.losses ?? 0,
-        otLosses: team.otLosses ?? 0,
-        points: team.points ?? 0,
-        pointPercentage: team.pointPctg ?? 0,
-        streak: team.streakCode ?? "—",
-        conference: team.conferenceName ?? null,
-        division: team.divisionName ?? null,
-        teamLogo:
-          team.teamLogo ??
-          `https://assets.nhle.com/logos/nhl/svg/${
-            team.teamAbbrev?.default ?? "NHL"
-          }_light.svg`, // Default logo
-      }));
-
-      // Sort by leagueSequence ascending after mapping
-      standingsData.sort((a, b) => a.leagueSequence - b.leagueSequence);
+      const standingsData = mapHomepageStandingsRows(response.standings);
 
       return {
         data: standingsData,
@@ -612,6 +584,7 @@ export async function getServerSideProps({ req, res }) {
       initialGames: gamesToday,
       initialInjuries: injuriesResult.data,
       initialStandings: standingsResult.data,
+      standingsRegularSeasonEnd: homepageStandingsRegularSeasonEnd(currentSeason, homepageSeason.startDate),
       nextGameDate: nextGameDateFound,
       isOffseason,
       playoffsActive: Boolean(playoffsActive && playoffBracket),
