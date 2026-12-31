@@ -13,7 +13,7 @@ const db = vi.hoisted(() => {
     rows: {} as Record<string, Row[]>,
     requests: [] as Request[],
     hold: null as null | ((request: Request) => Promise<void> | void),
-    afterTeamRead: null as null | (() => Promise<void> | void),
+    afterTeamRead: null as null | (() => Promise<void | null> | void),
     teamReceipt: null as null | ((rows: Row[], request: Request) => Row[] | null),
     fail: null as null | ((request: Request) => boolean),
     query: {} as Record<string, string>,
@@ -28,7 +28,10 @@ const db = vi.hoisted(() => {
     const match = (row: Row) => mine(row) && Object.entries(request.filters).every(([key, value]) => row[key] === value);
     if (request.op === "select") {
       const found = rows.filter(match).map((row) => ({ ...row }));
-      if (request.table === "user_saved_teams") await state.afterTeamRead?.();
+      if (!returning) return { data: null, count: found.length, error: null };
+      if (request.table === "user_saved_teams" && (await state.afterTeamRead?.()) === null) {
+        return { data: null, error: null };
+      }
       return { data: single ? (found[0] ?? null) : found, count: found.length, error: null };
     }
     if (request.payload && "user_id" in request.payload && !mine(request.payload)) {
@@ -51,7 +54,11 @@ const db = vi.hoisted(() => {
   const from = (table: string) => {
     let op = "select"; let payload: Row | undefined; let single = false; let returning = false; const filters: Row = {};
     const builder: any = {
-      select: () => { returning = true; return builder; }, order: () => builder, limit: () => builder,
+      select: (_columns: string, options?: { head?: boolean }) => {
+        returning = !options?.head;
+        return builder;
+      },
+      order: () => builder, limit: () => builder,
       eq: (key: string, value: unknown) => { filters[key] = value; return builder; },
       maybeSingle: () => { single = true; return builder; },
       then: (ok: any, bad: any) => run({ table, op, payload, filters, actor: state.session?.user.id ?? null }, single, returning).then(ok, bad),
@@ -443,6 +450,150 @@ describe("saved teams", () => {
   });
 
   const neutral = "We couldn't load this account's latest details. Refresh the page to continue.";
+
+  describe("action overtaken by a return visit", () => {
+    const orders = ["older first", "newer first", "late error"];
+    const holdLists = (order: string, failure?: string) => {
+      const older = deferred();
+      const newer = deferred();
+      db.state.afterTeamRead = vi.fn()
+        .mockImplementationOnce(async () => {
+          await older.promise;
+          if (order === "late error") throw new Error("superseded failure");
+        })
+        .mockImplementationOnce(async () => {
+          await newer.promise;
+          if (failure === "error") throw new Error("list unavailable");
+          if (failure === "missing") return null;
+        });
+      const release = async (gate: ReturnType<typeof deferred>) => {
+        await act(async () => gate.release());
+        await settle();
+      };
+      return {
+        captured: (n: number) => waitFor(() => expect(db.state.afterTeamRead).toHaveBeenCalledTimes(n)),
+        async resolve() {
+          if (order === "older first") {
+            await release(older);
+            expect(field("Team Name").disabled).toBe(true);
+          }
+          await release(newer);
+          if (order !== "older first") await release(older);
+        },
+      };
+    };
+
+    describe.each(["deleted", "unrelated"])("editing the %s team", (editing) => {
+      it.each(orders)("finishes the delete and preserves only the unrelated edit (%s)", async (order) => {
+        const teams = db.state.rows.user_saved_teams;
+        teams.push({ ...teams[1], id: "alice-third", name: "Alice Third" });
+        const view = await open("saved-teams"); await screen.findByText("Alice Third");
+        const ownEdit = editing === "deleted";
+        fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[ownEdit ? 1 : 2]); await settle();
+        type("Team Name", "Unsaved name");
+        type("Manual Notes", "Unsaved notes");
+        const lists = holdLists(order);
+        fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[1]);
+        await lists.captured(1);
+        await go(view, "profile"); await screen.findByDisplayValue("Alice Saved");
+        row("user_saved_teams", "alice")!.name = "Newer team";
+        await go(view, "saved-teams"); await lists.captured(2);
+        await lists.resolve();
+        expect(screen.getByText("Newer team")).toBeTruthy();
+        expect(screen.queryByText("Alice Second")).toBeNull();
+        expect(field("Team Name").value).toBe(ownEdit ? "" : "Unsaved name");
+        expect(field("Manual Notes").value).toBe(ownEdit ? "" : "Unsaved notes");
+        expect(!!screen.queryByRole("button", { name: "Update Saved Team" })).toBe(!ownEdit);
+        expect(screen.getByText('"Alice Second" was removed.')).toBeTruthy();
+        expect(screen.queryByRole("alert")).toBeNull();
+        expect(field("Team Name").disabled).toBe(false);
+        expect(writes().map((r) => [r.actor, r.op, r.filters.id])).toEqual([["alice", "delete", "alice-second"]]);
+      });
+    });
+
+    describe.each(["insert", "update"])("one imported snapshot %s", (operation) => {
+      it.each(orders)("uses the successful current list (%s)", async (order) => {
+        const teams = db.state.rows.user_saved_teams;
+        const imported = { ...teams[1], name: "Earlier snapshot", provider: "yahoo", external_team_key: "a.t.1" };
+        const update = operation === "update";
+        if (update) teams.push({ ...imported, id: "original" });
+        const view = await open("saved-teams"); await screen.findByText("Alice Team");
+        await go(view, "connected-accounts");
+        const button = await screen.findByRole("button", { name: update ? "Update Saved Team" : "Save Imported Team" });
+        // Make the first snapshot imply exactly the wrong operation.
+        if (update) teams.pop();
+        else teams.push({ ...imported, id: "obsolete" });
+        const lists = holdLists(order);
+        fireEvent.click(button); await lists.captured(1);
+        if (update) teams.push({ ...imported, id: "current" });
+        else teams.pop();
+        await go(view, "saved-teams"); await lists.captured(2);
+        expect(writes()).toEqual([]);
+        await lists.resolve();
+        expect(writes().map((r) => [r.actor, r.table, r.op, r.filters.id])).toEqual([
+          ["alice", "user_saved_teams", operation, update ? "current" : undefined],
+        ]);
+        const saved = teams.filter((team) => team.external_team_key === "a.t.1");
+        expect(saved).toHaveLength(1);
+        expect(saved[0]).toMatchObject({ user_id: "alice", name: "Alice Yahoo Team", is_default: false });
+        expect(teams.filter((team) => team.is_default).map((team) => team.id)).toEqual(["alice-team", "bob-team"]);
+        expect(screen.getByText(update ? /was updated from the latest Yahoo roster snapshot/ : /was saved from Yahoo/)).toBeTruthy();
+        expect(screen.queryByRole("alert")).toBeNull();
+        expect(posts()).toEqual([]);
+      });
+    });
+
+    it("finishes a confirmed deletion when the first good list comes from Try again", async () => {
+      const view = await open("saved-teams"); await screen.findByText("Alice Second");
+      fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[1]); await settle();
+      const lists = holdLists("newer first", "error");
+      fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[1]);
+      await lists.captured(1);
+      await go(view, "profile"); await go(view, "saved-teams"); await lists.captured(2);
+      await lists.resolve();
+      expect(screen.queryByRole("button", { name: "Update Saved Team" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await screen.findByText("Alice Team"); await settle();
+      expect(field("Team Name").value).toBe("");
+      expect(screen.getByText('"Alice Second" was removed.')).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(writes().map((r) => [r.actor, r.op, r.filters.id])).toEqual([["alice", "delete", "alice-second"]]);
+    });
+
+    it("retries an import only on request and accepts a confirmed empty list", async () => {
+      const view = await open("connected-accounts");
+      const button = await screen.findByRole("button", { name: "Save Imported Team" });
+      const lists = holdLists("newer first", "missing");
+      fireEvent.click(button); await lists.captured(1);
+      db.state.rows.user_saved_teams = db.state.rows.user_saved_teams.filter((team) => team.user_id !== "alice");
+      await go(view, "saved-teams"); await lists.captured(2);
+      await lists.resolve();
+      expect(screen.getByRole("alert").textContent).toBe(neutral);
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await screen.findByText(/No saved teams yet/);
+      await go(view, "connected-accounts");
+      expect(writes()).toEqual([]);
+      fireEvent.click(await screen.findByRole("button", { name: "Save Imported Team" }));
+      await screen.findByText(/was saved from Yahoo/);
+      expect(writes().map((r) => [r.actor, r.op, r.payload?.is_default])).toEqual([["alice", "insert", true]]);
+      expect(posts()).toEqual([]);
+    });
+
+    it.each(["error", "missing", "account changed"])("reports an unusable winning list and never imports (%s)", async (failure) => {
+      const view = await open("connected-accounts");
+      const button = await screen.findByRole("button", { name: "Save Imported Team" });
+      const lists = holdLists("newer first", failure);
+      fireEvent.click(button); await lists.captured(1);
+      await go(view, "saved-teams"); await lists.captured(2);
+      if (failure === "account changed") store(person("bob"));
+      await lists.resolve();
+      expect(writes()).toEqual([]);
+      expect(screen.getByRole("alert").textContent).toBe(neutral);
+      expect(screen.queryByText(/was saved from Yahoo/)).toBeNull();
+      expect(posts()).toEqual([]);
+    });
+  });
+
   it.each(["Edit", "Edit and promote", "Make Default"])("protects the previous default if the target disappeared during %s", async (action) => {
     await open("saved-teams"); await screen.findByText("Alice Second");
     if (action !== "Make Default") {

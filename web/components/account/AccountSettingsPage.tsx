@@ -42,6 +42,9 @@ import { providerSyncAccessMessage } from "lib/integrations/providerSyncAccess";
 
 import styles from "./AccountSettingsPage.module.scss";
 
+const SAVED_TEAMS_REFRESH_ERROR =
+  "We couldn't load this account's latest details. Refresh the page to continue.";
+
 type SavedTeamRow = Database["public"]["Tables"]["user_saved_teams"]["Row"];
 type ConnectedAccountRow =
   Database["public"]["Tables"]["connected_accounts"]["Row"];
@@ -642,12 +645,17 @@ function AccountSettings({ accountId }: { accountId: string }) {
   const userId = accountId;
   const yahooRead = useRef(0);
   const savedTeamsRead = useRef(0);
+  const pendingTeamList = useRef<((teams: SavedTeamRow[] | null) => void) | null>(null);
+  const pendingRemoval = useRef<Pick<SavedTeamRow, "id" | "name"> | null>(null);
   const latestActions = useRef(new Map<string, symbol>());
   useEffect(() => {
     const actions = latestActions.current;
     return () => {
       actions.clear();
       savedTeamsRead.current++;
+      pendingTeamList.current?.(null);
+      pendingTeamList.current = null;
+      pendingRemoval.current = null;
       yahooRead.current++;
     };
   }, []);
@@ -698,7 +706,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
   );
   const [isSavedTeamsLoading, setIsSavedTeamsLoading] = useState(false);
   const [savedTeamsRecordState, setSavedTeamsRecordState] = useState<
-    "unknown" | "present" | "error"
+    "unknown" | "present" | "error" | "action-error"
   >("unknown");
   const [isSavedTeamSaving, setIsSavedTeamSaving] = useState(false);
   const [profileFeedback, setProfileFeedback] = useState<{
@@ -760,7 +768,9 @@ function AccountSettings({ accountId }: { accountId: string }) {
     savedTeamsRecordState === "present" &&
     leagueRecordState !== "error";
   const savedTeamsLoadFailed =
-    savedTeamsRecordState === "error" || leagueRecordState === "error";
+    savedTeamsRecordState === "error" ||
+    savedTeamsRecordState === "action-error" ||
+    leagueRecordState === "error";
   const resolvedDisplayName =
     profileForm.displayName.trim() ||
     user?.displayName ||
@@ -1024,9 +1034,18 @@ function AccountSettings({ accountId }: { accountId: string }) {
     };
   }, [leagueLoadAttempt, userId]);
 
+  const resetSavedTeamForm = useCallback((nextHasTeams: boolean) => {
+    setEditingSavedTeamId(null);
+    setSavedTeamForm({
+      name: "",
+      manualNotes: "",
+      isDefault: !nextHasTeams,
+    });
+  }, []);
+
   // A visit and the refresh after a write can overlap. Only the latest
   // request owns the list, including its loading and error state.
-  const reloadSavedTeams = useCallback(async (source: "visit" | "action" = "action") => {
+  const readSavedTeams = useCallback(async (source: "visit" | "action") => {
     const read = ++savedTeamsRead.current;
     if (source === "visit") setIsSavedTeamsLoading(true);
     const { data, error } = await readAsAccount(userId, () =>
@@ -1037,25 +1056,50 @@ function AccountSettings({ accountId }: { accountId: string }) {
         .order("created_at", { ascending: false }),
     ).catch((error: unknown) => ({ data: null, error }));
 
-    if (read !== savedTeamsRead.current) return null;
-    setIsSavedTeamsLoading(false);
-    if (error) {
-      setSavedTeamsRecordState("error");
-      if (source === "action") throw error;
-      return null;
-    }
+    if (read !== savedTeamsRead.current) return;
 
-    const nextTeams = data || [];
+    const nextTeams = !error && Array.isArray(data) ? data : null;
+    const finishRead = pendingTeamList.current;
+    pendingTeamList.current = null;
+    finishRead?.(nextTeams);
+    setIsSavedTeamsLoading(false);
+    if (!nextTeams) {
+      setSavedTeamsRecordState(finishRead ? "action-error" : "error");
+      return;
+    }
     setSavedTeamsRecordState("present");
     setSavedTeams(nextTeams);
+
+    // A successful delete can outlive a failed refresh. Only the first
+    // current list after it can finish the edit and confirm removal.
+    const removed = pendingRemoval.current;
+    if (removed) {
+      pendingRemoval.current = null;
+      if (nextTeams.some((team) => team.id === removed.id)) {
+        setSavedTeamsFeedback({ tone: "error", message: SAVED_TEAMS_REFRESH_ERROR });
+      } else {
+        if (editingSavedTeamId === removed.id) resetSavedTeamForm(nextTeams.length > 0);
+        setSavedTeamsFeedback({ tone: "success", message: `"${removed.name}" was removed.` });
+      }
+    }
     if (source === "visit" && !editingSavedTeamId) {
       setSavedTeamForm((current) => ({
         ...current,
         isDefault: nextTeams.length === 0,
       }));
     }
-    return nextTeams;
-  }, [editingSavedTeamId, userId]);
+  }, [editingSavedTeamId, resetSavedTeamForm, userId]);
+
+  // beginTeamAction admits one writer. A newer visit may finish its read
+  // for it, even if the original response is still in flight.
+  async function refreshTeamsForAction() {
+    const teams = await new Promise<SavedTeamRow[] | null>((resolve) => {
+      pendingTeamList.current = resolve;
+      void readSavedTeams("action");
+    });
+    if (!teams) throw new Error(SAVED_TEAMS_REFRESH_ERROR);
+    return teams;
+  }
 
   useEffect(() => {
     // A refresh while away from this section cannot authorize a new visit.
@@ -1064,12 +1108,14 @@ function AccountSettings({ accountId }: { accountId: string }) {
 
   useEffect(() => {
     if (!userId || activeSection !== "saved-teams") return;
-    void reloadSavedTeams("visit");
+    void readSavedTeams("visit");
     const visit = savedTeamsRead.current;
     return () => {
-      if (visit === savedTeamsRead.current) savedTeamsRead.current++;
+      if (visit === savedTeamsRead.current && !pendingTeamList.current) {
+        savedTeamsRead.current++;
+      }
     };
-  }, [activeSection, reloadSavedTeams, savedTeamsLoadAttempt, userId]);
+  }, [activeSection, readSavedTeams, savedTeamsLoadAttempt, userId]);
 
   useEffect(() => {
     setYahooConnectedAccount(null); setYahooLeagues([]); setYahooTeams([]);
@@ -1357,15 +1403,6 @@ function AccountSettings({ accountId }: { accountId: string }) {
     setIsLeagueSaving(false);
   }
 
-  function resetSavedTeamForm(nextHasTeams = savedTeams.length > 0) {
-    setEditingSavedTeamId(null);
-    setSavedTeamForm({
-      name: "",
-      manualNotes: "",
-      isDefault: !nextHasTeams,
-    });
-  }
-
   function updateSavedTeamField(
     field: keyof typeof savedTeamForm,
     value: string | boolean,
@@ -1412,9 +1449,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
       updated.is_default !== expectedDefault ||
       (changes.name !== undefined && updated.name !== changes.name)
     ) {
-      throw new Error(
-        "We couldn't load this account's latest details. Refresh the page to continue.",
-      );
+      throw new Error(SAVED_TEAMS_REFRESH_ERROR);
     }
   }
 
@@ -1502,7 +1537,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
         }
       }
 
-      await reloadSavedTeams();
+      await refreshTeamsForAction();
       if (!isCurrent()) return;
       resetSavedTeamForm(true);
       setSavedTeamsFeedback({
@@ -1550,7 +1585,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
       if (!isCurrent()) return;
       await updateSavedTeam(team.id, { is_default: true }, true);
 
-      await reloadSavedTeams();
+      await refreshTeamsForAction();
       if (!isCurrent()) return;
       if (editingSavedTeamId === team.id) {
         setSavedTeamForm((current) => ({
@@ -1596,15 +1631,9 @@ function AccountSettings({ accountId }: { accountId: string }) {
         throw error;
       }
 
-      const nextTeams = await reloadSavedTeams();
-      if (!isCurrent() || !nextTeams) return;
-      if (editingSavedTeamId === team.id) {
-        resetSavedTeamForm(nextTeams.length > 0);
-      }
-      setSavedTeamsFeedback({
-        tone: "success",
-        message: `"${team.name}" was removed.`,
-      });
+      if (!isCurrent()) return;
+      pendingRemoval.current = { id: team.id, name: team.name };
+      await refreshTeamsForAction();
     } catch (error) {
       if (!isCurrent()) return;
       setSavedTeamsFeedback({
@@ -1909,8 +1938,8 @@ function AccountSettings({ accountId }: { accountId: string }) {
     setYahooFeedback(null);
 
     try {
-      const currentSavedTeams = await reloadSavedTeams();
-      if (!isCurrent() || !currentSavedTeams) return;
+      const currentSavedTeams = await refreshTeamsForAction();
+      if (!isCurrent()) return;
       const existingSavedTeam = currentSavedTeams.find(
         (savedTeam) =>
           savedTeam.provider === YAHOO_PROVIDER &&
@@ -1957,7 +1986,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
         throw error;
       }
 
-      await reloadSavedTeams();
+      await refreshTeamsForAction();
       if (!isCurrent()) return;
       const message = existingSavedTeam
         ? `"${payload.name}" was updated from the latest Yahoo roster snapshot.`
@@ -3115,7 +3144,11 @@ function AccountSettings({ accountId }: { accountId: string }) {
 
                 {savedTeamsLoadFailed ? (
                   <LoadError
-                    message="We couldn't load your saved teams."
+                    message={
+                      savedTeamsRecordState === "action-error"
+                        ? SAVED_TEAMS_REFRESH_ERROR
+                        : "We couldn't load your saved teams."
+                    }
                     onRetry={() => {
                       setSavedTeamsLoadAttempt((attempt) => attempt + 1);
                       setLeagueLoadAttempt((attempt) => attempt + 1);
@@ -3284,7 +3317,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
                         <button
                           type="button"
                           className={styles.secondaryButton}
-                          onClick={() => resetSavedTeamForm()}
+                          onClick={() => resetSavedTeamForm(savedTeams.length > 0)}
                           disabled={isSavedTeamSaving}
                         >
                           Cancel Edit
