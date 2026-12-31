@@ -70,7 +70,7 @@ export function Footer() {
         <div className={styles.footerBrand}>
           <Link href="/" aria-label="FHFH home"><FooterLogo /></Link>
           <small>Five Hole Fantasy Hockey</small>
-          <small>© {new Date().getFullYear()} FHFHockey</small>
+          <small suppressHydrationWarning>© {new Date().getFullYear()} FHFHockey</small>
         </div>
         <nav aria-label="Footer navigation">
           <Link href="/underlying-stats">Underlying Stats</Link>
