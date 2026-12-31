@@ -427,6 +427,14 @@ export const VERIFIED_FORGE_PRODUCER_CLOSURES: readonly VerifiedForgeProducerClo
     verifierVersion: "forge-release-sha-verifier-v1",
     note: "F-048 rejects malformed goalie history pages before publishing, replayed with the approved Fantrax settings-age and access-pause changes. The exact release verifier cleared all 247 producer modules.",
   },
+  {
+    closureSha256: "757561950a34ab64ff27f41bcc141a84eae33e2cd14d5a92aaa456c2b0e746c4",
+    commit: "f31c2db35c5d07d66f8307d217a1482c41070d72",
+    receipt: "tasks/artifacts/forge-release-reverification-2026-11-16/f31c2db35c5d07d66f8307d217a1482c41070d72.json",
+    receiptSha256: "e8b5641add7c0ff5a8ff80f9f2f191f26e1297a7eabfc4c5223b7aeaa5698a5c",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "P65 stores short-window 5v5 shooting evidence; the current season's accepted printed-zero boundary is September 29 and compatible rounded positive ixG is recovered. The exact release verifier cleared all 247 producer modules.",
+  },
 ];
 
 const FULL_SHA = /^[0-9a-f]{40}$/, SHA256 = /^[0-9a-f]{64}$/;
