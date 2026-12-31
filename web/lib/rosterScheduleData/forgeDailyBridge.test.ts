@@ -272,6 +272,19 @@ describe("FORGE daily bridge", () => {
       }
     });
 
+    it("does not call missing goalie share from news, disputed reports or an exact 99.5% listed total", () => {
+      const split = candidatesContract(1, 10, [{ goalieId: 201, p: 0.695 }, { goalieId: 202, p: 0.3 }, { goalieId: 203, p: 0.005 }]);
+      const gap = candidatesContract(1, 10, [{ goalieId: 201, p: 0.88 }, { goalieId: 203, p: 0.12 }]);
+      const ruledOut = (playerId: number) => ({ goalieNews: { conflicts: [], assertions: [{ gameId: 1, teamId: 10, playerId,
+        dimension: "goalie" as const, value: "ruled_out", evidenceId: "e", sourceKey: "gamedaygoalies", sourceUrl: null,
+        publishedAt: "2026-10-19T15:00:00Z", receivedAt: "2026-10-19T15:00:01Z", confirmed: false }] } });
+      expect(withContract(torCandidates(), ruledOut(201)).goalieListGaps).toBeUndefined();
+      expect(withContract(gap, { goalieNews: { assertions: [], conflicts: [
+        { gameId: 1, teamId: 10, playerId: null, dimension: "goalie", evidenceIds: ["a", "b"] }] } }).goalieListGaps).toBeUndefined();
+      expect.soft(withContract(gap, ruledOut(203)).goalieListGaps).toBeUndefined();
+      expect.soft(withContract(split).goalieListGaps).toBeUndefined();
+    });
+
     it("lets confirmed news settle the start, ruled-out news leave the freed chance unassigned, and floors scale others down only", () => {
       const news = (playerId: number, value: string) => ({ goalieNews: { conflicts: [], assertions: [{ gameId: 1, teamId: 10, playerId, dimension: "goalie" as const, value,
         evidenceId: "e", sourceKey: "gamedaygoalies", sourceUrl: null, publishedAt: "2026-10-19T15:00:00Z", receivedAt: "2026-10-19T15:00:01Z", confirmed: value === "confirmed" }] } });

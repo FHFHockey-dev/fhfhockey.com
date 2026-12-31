@@ -238,6 +238,8 @@ function reconcileSaves(line: StatLine): StatLine {
 export type BridgeTeamWin = { gameId: string; team: string; probability: number; source: "forge" | "forge_paired" | "forge_model" };
 /** `runProofs`: each served run's external-input proof (basis, release and closure), for the response wire only. */
 export type ForgeDailyBridgeResult = { forecasts: GameForecast[]; limitations: string[]; teamWins: BridgeTeamWin[]; runProofs: BridgeRunProof[];
+  /** Server only. Check absent team candidates against all catalog identities before describing a list gap. */
+  goalieListGaps?: Array<{ gameId: string; team: string; missingIds: number[]; percent: number }>;
   /** Per slate date with scheduled games, today through the newest date any served run covers: which edition serves it. */
   editions?: ForgeEditionState[] };
 
@@ -433,6 +435,22 @@ export function candidateContract(row: Row | undefined): GoalieCandidatesContrac
   const contract = readGoalieCandidatesContract({ goalie_candidates: row.goalie_candidates });
   return contract && contract.game_id === Number(row.game_id) && contract.team_id === row.team_id ? contract : null;
 }
+/** A short total alone can be unresolved or news-related. Only count explicit shares for this team-game. */
+function goalieListGap(contract: GoalieCandidatesContract, goalies: PlanningPlayer[], probability: Map<number, number>, news?: DailyBoardEvidence) {
+  if (contract.population !== "candidate_goalie_game" || contract.start_probability_mass !== 1 || contract.unresolved_start_mass !== 0
+    || contract.rows.some(row => !Number.isSafeInteger(row.goalie_id) || row.goalie_id <= 0)
+    || Math.abs(contract.rows.reduce((sum, row) => sum + row.start_probability, 0) - 1) > contract.rows.length * 5e-7) return null;
+  const listed = new Set(goalies.map(goalie => goalie.nhlId));
+  if (news?.assertions.some(row => row.dimension === "goalie" && row.gameId === contract.game_id && row.teamId === contract.team_id
+    && !listed.has(row.playerId))) return null;
+  const accounted = goalies.reduce((sum, goalie) => sum + (probability.get(goalie.nhlId!) ?? 0), 0);
+  // Guard decimal boundaries such as 0.695 + 0.3 and 14.5% against binary representation error.
+  if (accounted + Number.EPSILON >= 0.995) return null;
+  const missing = [...probability].filter(([id, p]) => p > 0 && !listed.has(id));
+  const percent = Math.round((missing.reduce((sum, [, p]) => sum + p, 0) + Number.EPSILON) * 100);
+  return percent > 0 ? { missingIds: missing.map(([id]) => id), percent } : null;
+}
+
 const known = (value: unknown) => finite(value) ? round(value) : null;
 /** A candidate's own line if he starts: his credited Win if he starts; regulation L and OTL unknown (W1 P0 #28). */
 function candidateLine(candidate: GoalieCandidateRow): StatLine {
@@ -842,6 +860,7 @@ export function buildForgeDailyBridgeForecasts(inputs: ForgeDailyBridgeInputs, p
   // sum to less than 1 keeps the rest unassigned.
   let noContractTeamGames = 0, partialMassTeamGames = 0, absentCandidateGames = 0;
   const absentCandidates = new Set<number>();
+  const goalieListGaps: NonNullable<ForgeDailyBridgeResult["goalieListGaps"]> = [];
   for (const [teamId, goalies] of goaliesByTeam) for (const game of upcoming(goalies[0].teamAbbreviation!)) {
     // The team's win probability is served for the game (teamWins); no goalie's Win is derived from it.
     teamWin(game, teamId);
@@ -854,6 +873,14 @@ export function buildForgeDailyBridgeForecasts(inputs: ForgeDailyBridgeInputs, p
     const mass = [...probability.values()].reduce((sum, value) => sum + value, 0);
     if (probability.size && mass < 1 - probability.size * 5e-7) partialMassTeamGames++;
     const changed = probability.size !== candidates.size || [...candidates].some(([id, row]) => probability.get(id) !== row.start_probability);
+    const scheduled = scheduleById.get(game.id);
+    if (exact && contract && contract.issuance?.run_id === exact.run_id && (outcome === null || outcome === "speculative")
+      && Math.abs(mass - 1) <= probability.size * 5e-7
+      && (!scheduled || (game.home ? scheduled.homeTeamId : scheduled.awayTeamId) === teamId)
+      && !goalieRows.some(row => row !== exact && row.run_id === exact.run_id && row.team_id === teamId && String(row.game_id) === game.id)) {
+      const gap = goalieListGap(contract, goalies, probability, inputs.goalieNews);
+      if (gap) goalieListGaps.push({ gameId: game.id, team: game.teamAbbreviation, ...gap });
+    }
     const adjustedWins = changed ? newsAdjustedWins(probability, candidates) : null;
     for (const goalie of goalies) {
       const id = goalie.nhlId!, candidate = candidates.get(id), p = probability.get(id);
@@ -970,7 +997,7 @@ export function buildForgeDailyBridgeForecasts(inputs: ForgeDailyBridgeInputs, p
   ];
   const servedTeams = new Set(forecasts.map(row => `${row.gameId}:${row.issuedContext!.teamId}`));
   const servedRuns = new Set(forecasts.map(row => row.revisionId));
-  return { forecasts, limitations, editions,
+  return { forecasts, limitations, editions, ...(goalieListGaps.length ? { goalieListGaps } : {}),
     teamWins: [...teamWins].flatMap(([key, win]) => win && servedTeams.has(key) ? [win] : []),
     runProofs: [...runs.values()].flatMap(run => run.proof && servedRuns.has(`${FORGE_DAILY_BRIDGE_VERSION}:${run.runId}`) ? [run.proof] : []) };
 }

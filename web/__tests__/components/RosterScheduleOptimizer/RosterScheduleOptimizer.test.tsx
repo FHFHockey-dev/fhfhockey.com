@@ -2085,6 +2085,27 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect((select()?.hasAttribute("disabled") ?? true)).toBe(true);
     expect(JSON.parse(window.localStorage.getItem(activeKey())!).rules.acquisitionCost).toBeNull();
   });
+  it("shows the missing goalie share for its remaining team game only, independent of fantasy filters", () => {
+    const workspace = defaultWorkspace(new Date("2026-10-01T12:00:00Z"));
+    const game = { id: "30", date: "2026-10-02", startsAt: "2026-10-02T23:00:00Z", teamAbbreviation: "CAR",
+      opponent: "NYR", status: "scheduled" as const, home: true };
+    const snapshot: PlanningSnapshot = { id: "fixture", context: { ...workspace.context, startDate: game.date, endDate: game.date },
+      players: [], games: [game], forecasts: [], roster: [], rules: workspace.rules, realized: {}, opponent: null, evidence: {}, lockedAssignments: [] };
+    const singular = "FORGE also gives a 12% chance to a goalie who isn't in our player list yet.";
+    const plural = "FORGE also gives a 13% chance to goalies who aren't in our player list yet.";
+    const note = { source: "FORGE goalie candidates", asOf: snapshot.context.asOf, seasonId: 20262027, completeness: "partial" as const, limitations: [singular] };
+    const evidence = { "goalieList:30:CAR": note, "goalieList:30:NYR": note, "goalieList:31:CAR": note };
+    const view = render(<GoalieEvidence snapshot={snapshot} currentEvidence={evidence} />);
+    expect(screen.getByText(singular)).toBeTruthy();
+    view.rerender(<GoalieEvidence snapshot={snapshot} currentEvidence={{ "goalieList:30:CAR": { ...note, limitations: [plural] } }} />);
+    expect(screen.getByText(plural)).toBeTruthy();
+    view.rerender(<GoalieEvidence snapshot={{ ...snapshot, games: [{ ...game, status: "final" }] }} currentEvidence={evidence} />);
+    expect(screen.queryByText(/FORGE also gives/)).toBeNull();
+    for (const availability of ["waivers", "rostered", "unknown"] as const) {
+      view.rerender(<GoalieEvidence snapshot={{ ...snapshot, evidence, players: [{ ...player, playerClass: "goalie", eligibilityVerified: false, availability }] }} />);
+      expect(screen.queryByText(/FORGE also gives/)).toBeNull();
+    }
+  });
   it("uses eligible full-team evidence for goalie starts without capping conflicts or reviving legacy rows", () => {
     const workspace = defaultWorkspace(new Date("2026-10-01T12:00:00Z"));
     const goalies = [7, 8].map(id => ({ ...player, id: String(id), nhlId: id, nhlTeamId: 12,

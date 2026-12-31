@@ -262,5 +262,5 @@ export async function loadPlanningInputs(db: SupabaseClient<any>, query: Plannin
     identities: evidence("fhfh_player_identities + current-season rosters", identities.map((row) => row.updated_at).filter(Boolean).sort()[0] ?? null, query.seasonId, identityProblems),
     availability: { source: "not_supplied", asOf: null, seasonId: query.seasonId, completeness: "unknown", limitations: ["League availability is unknown until verified by the manager or provider."] },
   };
-  return { players, games, scheduleRows, scheduleProblems, evidence: sources };
+  return { players, games, scheduleRows, scheduleProblems, evidence: sources, identityCounts: uniqueNhl };
 }

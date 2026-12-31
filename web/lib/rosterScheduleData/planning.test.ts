@@ -35,6 +35,7 @@ import { ROLLING_WINDOW_SKATER_PARTICIPATION_DATASET } from "lib/player-forecast
 import { fetchBoundedNhlSchedule } from "./source";
 import { pages } from "./planningInputs";
 import { normalizeNhlGameToTeamRows } from "./normalize";
+import { buildGoalieCandidatesContract } from "lib/projections/goalie/goalieCandidates";
 import { provenSnapshotRow, unprovenSnapshotRow } from "lib/projections/externalInputProof.fixtures";
 import { laterImpactScenarioSchema, type LaterImpactScenarioPayload } from "lib/in-season/workspaceSchema";
 
@@ -462,6 +463,46 @@ describe("public RSO data boundary", () => {
       source: { kind: "empty", reason: "native_catalog_expired", environment: {} } })).forecasts).toEqual([]);
     vi.stubEnv("RSO_FORGE_DAILY_BRIDGE", "off");
     expect((await loadPlanningData(db as never, publicQuery, { ...publicOptions, forgeDailyBridge: true })).forecasts).toEqual([]);
+  });
+
+  it("reports only the missing goalie share of a complete matched FORGE team game in the Planner", async () => {
+    const { db, tables } = formDb([], []);
+    const run = { run_id: "run-g", as_of_date: "2026-10-10", created_at: "2026-10-10T10:00:00Z", git_sha: "abc" };
+    const goalie = { id: 7, nhl_player_id: 847001, canonical_name: "Fixture One", canonical_position: "G" };
+    const contract = (...shares: number[]) => buildGoalieCandidatesContract({
+      gameId: 2026020001, teamId: 1, teamWinProbability: null, teamWinSource: null,
+      issuance: { run_id: run.run_id, as_of_date: run.as_of_date, issued_at: run.created_at, information_cutoff_at: null, starter_labels: null },
+      candidates: shares.map((p, index) => ({ goalieId: 847001 + index, startProbability: p, startProbabilityStatus: "uncalibrated_model",
+        confirmationEvidenceIds: [], creditedWinIfStarts: null, unconditionalCreditedWin: null,
+        ifStarts: { shotsAgainst: 25, saves: 23, goalsAllowed: 2, shutoutProbability: 0.1, modeledSavePct: 0.92 } })) });
+    Object.assign(tables, { fhfh_player_identities: [goalie], forge_runs: [run], player_forecast_source_observations: [provenSnapshotRow(run.run_id)] });
+    const read = async (candidates: ReturnType<typeof contract> | null, consumer: "rso" | "start_chart" = "rso") => {
+      tables.forge_goalie_projections = [{ ...run, horizon_games: 1, game_id: 2026020001, team_id: 1, goalie_id: 847001, goalie_candidates: candidates }];
+      return loadPlanningData(db as never, publicQuery, { ...publicOptions, forgeDailyBridge: true, consumer });
+    };
+    const full = contract(0.88, 0.12);
+    const data = await read(full);
+    expect(data.forecasts.map(row => [row.playerId, row.startProbability])).toEqual([["7", 0.88]]);
+    const decoded = decodePlanningDataTransport(JSON.parse(JSON.stringify(encodePlanningDataTransport(data))));
+    const key = "goalieList:2026020001:TOR";
+    expect(decoded.evidence[key]?.limitations).toEqual(["FORGE also gives a 12% chance to a goalie who isn't in our player list yet."]);
+    expect((await read(contract(0.874, 0.063, 0.063))).evidence[key]?.limitations).toEqual(["FORGE also gives a 13% chance to goalies who aren't in our player list yet."]);
+    expect((await read(contract(0.9949, 0.0051))).evidence[key]?.limitations[0]).toContain("a 1% chance");
+    expect((await read(contract(0.855, 0.145))).evidence[key]?.limitations[0]).toContain("a 15% chance");
+    expect((await read(full, "start_chart")).evidence[key]).toBeUndefined();
+    for (const candidate of [null, contract(1, 0), contract(0.995, 0.005), contract(0.88), contract(0.8, 0.12),
+      { ...full, game_id: 11 }, { ...full, team_id: 2 }, { ...full, unresolved_start_mass: 0.1 },
+      { ...full, rows: [full.rows[0], { ...full.rows[1], goalie_id: 0 }] },
+      { ...full, rows: [full.rows[0], { ...full.rows[1], goalie_id: 847001 }] }]) {
+      expect((await read(candidate)).evidence[key]).toBeUndefined();
+    }
+    const second = { ...goalie, id: 8, nhl_player_id: 847002, canonical_name: "Fixture Two" };
+    tables.fhfh_player_identities.push(second); // Listed even without a unique current team or fantasy eligibility.
+    expect((await read(full)).evidence[key]).toBeUndefined();
+    tables.rosters.push({ playerId: 847002, teamId: 1, created_at: membershipCreatedAt[0] });
+    expect((await read(full)).evidence[key]).toBeUndefined();
+    tables.fhfh_player_identities.push({ ...second, id: 9 }); // Excluded from search for ambiguity, still present.
+    expect((await read(full)).evidence[key]).toBeUndefined();
   });
 
   // TJ #197 (forge-gate-fix-20261219): today's FORGE update was held, so the date's last good edition serves it, and

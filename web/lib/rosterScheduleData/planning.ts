@@ -155,7 +155,7 @@ export async function loadPlanningData(db: SupabaseClient<any>, query: PlanningD
     read.catch(() => undefined);
     return read;
   })();
-  const [{ players, games, scheduleRows, scheduleProblems, evidence: sources }, weeks, baseline, skaterParticipation, goalieParticipation,
+  const [{ players, games, scheduleRows, scheduleProblems, evidence: sources, identityCounts }, weeks, baseline, skaterParticipation, goalieParticipation,
     frozenSkaterParticipation, frozenGoalieParticipation, frozenGoalieStarts,
     observedSkaterParticipation, observedGoalieParticipation, observedGoalieStarts,
     rollingSkaterParticipation, rollingGoalieParticipation, rollingGoalieStarts] = await Promise.all([
@@ -328,6 +328,13 @@ export async function loadPlanningData(db: SupabaseClient<any>, query: PlanningD
         ...(heldAt ? { heldAt } : {}), ...(failedAt ? { failedAt } : {}) }));
       if (bridge.forecasts.length) {
         forecasts = bridge.forecasts; bridged = true;
+        // The entire catalog precedes fantasy filters. Even an ambiguous identity omitted from search is present.
+        if (options.consumer === "rso") for (const { gameId, team, missingIds, percent } of bridge.goalieListGaps ?? []) {
+          if (missingIds.some(id => identityCounts.has(id))) continue;
+          const who = missingIds.length === 1 ? "a goalie who isn't" : "goalies who aren't";
+          sources[`goalieList:${gameId}:${team}`] = evidence("FORGE goalie candidates", now.toISOString(), query.seasonId,
+            [`FORGE also gives a ${percent}% chance to ${who} in our player list yet.`]);
+        }
         options.onBridgeRunProofs?.(bridge.runProofs);
         servedProofs = bridge.runProofs;
         const covered = new Set(forecasts.map(row => row.gameId));
