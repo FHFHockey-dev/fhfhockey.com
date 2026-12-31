@@ -76,10 +76,10 @@ function readerViews(rows: PlayerMatrixRow[], mode: "overall" | "deployment", pa
       status: "available", reason: null, caveats: []})), caveats: [],
   };
   return [
-    <PlayerMatrixTable payload={payload} selectedPlayerId={701} isLoading={false}
+    <PlayerMatrixTable key="matrix" payload={payload} selectedPlayerId={701} isLoading={false}
       rankMode={mode} onPageChange={vi.fn()} onPageSizeChange={vi.fn()} onSelectPlayer={vi.fn()} onSortMetric={vi.fn()} />,
-    <PlayerSnapshotPanel payload={payload} selectedPlayerId={701} rankMode={mode} rankContext={payload.request} />,
-    <ComparisonSummaryPanel payload={comparison} isLoading={false} rankContext={payload.request} />,
+    <PlayerSnapshotPanel key="snapshot" payload={payload} selectedPlayerId={701} rankMode={mode} rankContext={payload.request} />,
+    <ComparisonSummaryPanel key="comparison" payload={comparison} isLoading={false} rankContext={payload.request} />,
   ];
 }
 
