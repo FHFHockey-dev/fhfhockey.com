@@ -13,7 +13,7 @@ import { buildSkaterWindowAggregatesFromRollingRow } from "./skaterWindowAggrega
 import { buildEntityMetricRankingRows, defaultEntityMetricRankingMetricKeys, publishEntityMetricRankingRows } from "./entityMetricRankingWriter";
 import { buildSkaterCompositeRatingRows } from "./skaterCompositeWriter";
 import { buildPlayerMatrixSurface, clearPlayerMatrixSurfaceCachesForTests, parsePlayerMatrixRequestWithResolvedTeam } from "./playerMatrix";
-import { buildSnapshotFirstContextualRankingsSurface, clearContextualRankingsQueryCachesForTests } from "./rankingQueries";
+import { buildSnapshotFirstContextualRankingsSurface, buildContextualRankingsSurface, clearContextualRankingsQueryCachesForTests } from "./rankingQueries";
 import { clearEntityMetricRankingReaderCachesForTests } from "./entityMetricRankingReader";
 import { parseContextualRankingsRequestWithResolvedTeam } from "./rankingTypes";
 import { getContextualRankingMetricDefinition } from "./metricDefinitions";
@@ -358,4 +358,97 @@ it("the publication marker names the newest version in its metric set", async ()
   await publishEntityMetricRankingRows(client as never, built).catch(() => undefined);
   expect(markers.length).toBeGreaterThan(0);
   expect(new Set(markers.map((row) => row.methodology_version))).toEqual(new Set(["contextual_rankings_v2"]));
+});
+
+describe("short shooting evidence is a prospective publication input only", () => {
+  const windows = ["last5", "last10", "last20"] as const;
+  function addShort(over: Row = {}) {
+    const stored = support(LAST);
+    for (const w of windows) {
+      const window = stored.windows[w];
+      window.ratio.expected_sh_pct[2] = window.appearances - 1;
+      const ev = {
+        version: "rolling-player-short-shooting-evidence-v1", strength: "5v5",
+        gameIds: [...window.gameIds], gameDates: [...window.gameDates],
+        appearances: window.appearances, counted: window.appearances - 1,
+        knownZero: 1, unknown: 0, goals: 3, ixg: 2.4, iff: 20, ...over,
+      };
+      window.shootingEvidence = ev;
+      if (stored.currentSeason?.windows?.[w]) stored.currentSeason.windows[w].shootingEvidence = ev;
+    }
+  }
+  const request = { season: SEASON, asOfDate: DATE, windows: [...windows], position: "all", deployment: "all", strength: "5v5",
+    minGp: 1, minToiSeconds: 300, teamId: null, peerGroupType: "all_skaters", metricKeys } as const;
+  const build = (prospective = false) => buildEntityMetricRankingRows({...request, windows: [...windows]}, undefined, { prospectiveShortShooting: prospective });
+  const value = (rows: Row[], w: string, key: string) => rows.find(r => r.entity_id === LAST && r.window_type === w && r.metric_key === key)?.raw_value;
+  it("changes the next prospective edition, but legacy fallback and prior rows stay unchanged after a Sunday rewrite", async () => {
+    for (const w of windows) support(LAST).windows[w].ratio.expected_sh_pct[2] -= 1;
+    const before = await build();
+    const fallback = () => buildSkaterWindowAggregatesFromRollingRow(rolling(LAST) as never, { windows: [...windows], metricKeys: ["expected_shooting_percentage","sax_percentage"] });
+    const old = fallback();
+    const issued = structuredClone(before.rows);
+    addShort();
+    expect(fallback()).toEqual(old);
+    expect((await build()).rows).toEqual(issued);
+    const next = (await build(true)).rows as Row[];
+    for (const w of ["last_5","last_10","last_20"]) {
+      expect(value(next,w,"expected_shooting_percentage")).toBe(12);
+      expect(value(next,w,"sax_percentage")).toBe(3);
+    }
+    expect(next.find(r => r.entity_id === LAST && r.metric_key === "sax_percentage")?.methodology_version).toBe("contextual_rankings_v3_short_shooting");
+    expect(before.rows).toEqual(issued);
+    expect(next.filter(r => !SHOOTING.includes(r.metric_key))).toEqual((issued as Row[]).filter(r => !SHOOTING.includes(r.metric_key)));
+  });
+  it("an issued edition and real rolling fallback do not move when Sunday's support block arrives", async () => {
+    for (const w of windows) support(LAST).windows[w].ratio.expected_sh_pct[2] -= 1;
+    const built = await build();
+    db.tables.entity_metric_rankings = built.rows.map(row => ({ ...row, updated_at: `${DATE}T06:00:00.000Z` }));
+    const issued = structuredClone(db.tables.entity_metric_rankings);
+    const parsed = await parseContextualRankingsRequestWithResolvedTeam({ entity: "skaters", season: String(SEASON), window: "last5", strength: "5v5", metric: "sax_percentage", position: "all", peer_group: "all_skaters", as_of: DATE, min_gp: "1", min_toi: "300", limit: "50" } as never);
+    const matrixRequest = await parsePlayerMatrixRequestWithResolvedTeam({ entity: "skaters", season: String(SEASON), window: "last5", strength: "5v5", as_of: DATE, min_gp: "1", min_toi: "300", limit: "50", ranking_source: "fallback" } as never);
+    const snapshot = async () => {
+      clearContextualRankingsQueryCachesForTests(); clearEntityMetricRankingReaderCachesForTests(); clearPlayerMatrixSurfaceCachesForTests();
+      const published = await buildSnapshotFirstContextualRankingsSurface(parsed);
+      const fallback = await buildContextualRankingsSurface(parsed);
+      expect(published.meta.sourceTable).toBe("entity_metric_rankings");
+      expect(fallback.meta.sourceTable).toBe("rolling_player_game_metrics");
+      return [published.rankings, fallback.rankings, (await buildPlayerMatrixSurface(matrixRequest)).rows];
+    };
+    const before = await snapshot();
+    expect(before[0].length).toBeGreaterThan(0);
+    addShort(); // synthetic Sunday overwrite of support only
+    expect(await snapshot()).toEqual(before);
+    expect(db.tables.entity_metric_rankings).toEqual(issued);
+    // Repeating the same input does not affect previously issued numbers either.
+    addShort();
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it.each([
+    { counted: 0, goals: 0, ixg: 0, iff: 0 },
+    { version: "unknown-version" },
+    { gameIds: [999] },
+    { unknown: 1, knownZero: 0 },
+  ])("refuses invalid or unknown or zero-denominator evidence %j", async over => {
+    addShort(over);
+    // Use a genuinely all-proven-zero block when iff is zero.
+    if (over.iff === 0) for (const w of windows) {
+      const ev = support(LAST).windows[w].shootingEvidence;
+      ev.knownZero = ev.appearances; ev.unknown = 0;
+    }
+    const next = (await build(true)).rows as Row[];
+    for (const w of ["last_5","last_10","last_20"]) {
+      expect(value(next,w,"expected_shooting_percentage")).toBeNull();
+      expect(value(next,w,"sax_percentage")).toBeNull();
+    }
+  });
+
+  it("a missing game cannot recover either short value", async () => {
+    addShort({ knownZero: 0, unknown: 1 });
+    const next = (await build(true)).rows as Row[];
+    for (const w of ["last_5","last_10","last_20"]) {
+      expect(value(next,w,"expected_shooting_percentage")).toBeNull();
+      expect(value(next,w,"sax_percentage")).toBeNull();
+    }
+  });
 });

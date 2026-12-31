@@ -9,7 +9,7 @@ import {
   type RollingWindowCountSupport,
   type WindowCountSupportWindow
 } from "lib/rollingPlayerWindowCountSupport";
-import { createShootingEvidenceBuilder } from "lib/rollingPlayerShootingEvidence";
+import { classifyShootingGame, createShootingEvidenceBuilder } from "lib/rollingPlayerShootingEvidence";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import { ROLLING_RATIO_METRIC_SPECS } from "./rollingRatioMetricSpecs";
 import { teamsInfo } from "lib/teamsInfo";
@@ -3985,6 +3985,15 @@ async function processPlayer(
       const appearanceRefs: AppearanceRef[] = [];
       const historicalGpPctState = createHistoricalGpPctAccumulator();
       const shootingEvidence = createShootingEvidenceBuilder(config.state);
+      const shortShootingUncertainDates: string[] = [];
+      const shootingDateMultiplicity = new Map<string, number>();
+      const shootingIdMultiplicity = new Map<number, number>();
+      if (config.state === "5v5") {
+        for (const game of games) {
+          shootingDateMultiplicity.set(game.gameDate, (shootingDateMultiplicity.get(game.gameDate) ?? 0) + 1);
+          if (game.gameId != null) shootingIdMultiplicity.set(game.gameId, (shootingIdMultiplicity.get(game.gameId) ?? 0) + 1);
+        }
+      }
       const derivePhaseStartedAt = Date.now();
       logPipelinePhase({
         phase: "derive",
@@ -4078,6 +4087,17 @@ async function processPlayer(
           toiPerGame: getWgoToiForStrength(game.wgo, config.state),
           strengthSpecific: config.state !== "all"
         }).seconds;
+        if (config.state === "5v5") {
+          if (playedThisGame) {
+            const member = appearanceRefs[appearanceRefs.length - 1];
+            member.shooting = game.gameId == null || (canonicalGame && !isRegularSeasonGame(canonicalGame)) ||
+              (shootingDateMultiplicity.get(game.gameDate) ?? 0) !== 1 || (shootingIdMultiplicity.get(game.gameId) ?? 0) !== 1
+              ? { kind: "unknown" }
+              : classifyShootingGame({ gameDate: game.gameDate, counts: game.counts, rates: game.rates, nhlToiSeconds });
+          } else if ((nhlToiSeconds ?? 0) > 0 && (!canonicalGame || isRegularSeasonGame(canonicalGame))) {
+            shortShootingUncertainDates.push(game.gameDate);
+          }
+        }
         // The same games as the season's games played above, plus any the NHL shows ice time for and that count misses:
         // those make the evidence disagree with the games played, so a reader leaves the rate blank.
         if (
@@ -4177,7 +4197,8 @@ async function processPlayer(
                 acc.bySeason.get(game.season) ?? null
               ])
             ),
-            shootingEvidence: shootingEvidence.snapshot(game.season)
+            shootingEvidence: shootingEvidence.snapshot(game.season),
+            ...(config.state === "5v5" && game.season === 20262027 ? { shortShootingUncertainDates } : {})
           }),
         };
         outputs.push(output);

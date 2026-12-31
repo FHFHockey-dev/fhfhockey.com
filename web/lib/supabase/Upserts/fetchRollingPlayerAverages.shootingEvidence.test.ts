@@ -42,12 +42,13 @@ const client = {
 };
 
 let recompute: typeof import("./fetchRollingPlayerAverages").recomputePlayerRowsForValidation;
+let split: typeof import("./fetchRollingPlayerAverages").splitRollingUpsertRowForDurableStorage;
 beforeAll(async () => {
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://example.supabase.co");
   vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "test-service-role-key");
   vi.resetModules();
   vi.doMock("@supabase/supabase-js", () => ({ createClient: () => client }));
-  ({ recomputePlayerRowsForValidation: recompute } = await import("./fetchRollingPlayerAverages"));
+  ({ recomputePlayerRowsForValidation: recompute, splitRollingUpsertRowForDurableStorage: split } = await import("./fetchRollingPlayerAverages"));
   vi.doUnmock("@supabase/supabase-js");
 });
 beforeEach(() => {
@@ -222,6 +223,11 @@ describe("shooting evidence: the season block", () => {
   });
 });
 
+function stripShortBlocks(support: Row) {
+  for (const group of [support.windows, support.currentSeason?.windows]) {
+    for (const window of Object.values(group ?? {}) as Row[]) delete window.shootingEvidence;
+  }
+}
 describe("from the source rows to the season rates", () => {
   const rates = async (games: Game[], strength: Strength = "5v5") => {
     db.tables = {};
@@ -231,6 +237,7 @@ describe("from the source rows to the season rates", () => {
     });
     const { window_count_support: support, ...wide } = row;
     const { shootingEvidence: _block, ...rest } = support;
+    stripShortBlocks(rest);
     return { xs: read[0].rawValue, sax: read[1].rawValue, known: read[1].gamesKnown, today: JSON.stringify([wide, rest]) };
   };
   const eleven = Array.from({ length: 11 }, () => shot());
@@ -284,6 +291,28 @@ describe("from the source rows to the season rates", () => {
   });
 });
 
+const P65_BASELINE: Row = {
+  "all": [
+    "c965a8b18332ac8c1f2d0013b5c4294385c60c78d83b056061dc1110cdbe325c",
+    "5d060e3fc562bdf488aaad43038beac60b19dfca76ac401db37ecc511f52e033"
+  ],
+  "ev": [
+    "22ce40bec516937dab6276ad81a68ab960df488786ac6a53d9022e90a032d0ea",
+    "0d10c5e6edd3b932e07b4b081ab51c6ab9a96a45ce5f7cff0ace31e380ede53a"
+  ],
+  "5v5": [
+    "3b4ab9af0e456b9909357baa47b8d25585545121153e4c54324bada097f3a450",
+    "24a601c23a7e09f4b33d633f3545c385af464fe2fd2716b06edcc30adf27700d"
+  ],
+  "pp": [
+    "dcd277490593b847eec7afd2830cfe86f81ef8228d04b8834360be92ff382558",
+    "5ed225d5c614491b63126c822fa46a01f3378f6957e3169693e0433ec53e5635"
+  ],
+  "pk": [
+    "4ad9e0a19d625b0e243957942da06b2d6d406843c2cd83398f13d6dcefa4e320",
+    "29e41aa3bfba5a69a49a0c9b4c5c579c2ec080c9e5fb4287a4fb60947fd00c6f"
+  ]
+};
 describe("everything else the writer stores", () => {
   // Two seasons, all strengths, gaps of every kind. The pin was taken before the evidence block existed.
   it("is byte for byte what it was", async () => {
@@ -314,8 +343,78 @@ describe("everything else the writer stores", () => {
       }
     }
     const { rows } = await recompute({ playerId: PLAYER });
-    for (const row of rows) delete row.window_count_support.shootingEvidence;
+    const stable = structuredClone(rows);
+    for (const row of stable) stripShortBlocks(row.window_count_support);
+    const digest = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
+    const byStrength = Object.fromEntries(Object.keys(TABLE).map(strength => {
+      const selected = stable.filter(row => row.strength_state === strength);
+      const persisted = rows.filter(row => row.strength_state === strength).map(row => split(row as never));
+      for (const row of persisted) {
+        const payload = row.supportRow?.support_payload as Row | undefined;
+        if (payload?.windowCountSupport) stripShortBlocks(payload.windowCountSupport);
+      }
+      return [strength, [digest(selected), digest(persisted)]];
+    }));
+    expect(byStrength).toEqual(P65_BASELINE);
+    for (const row of rows) {
+      stripShortBlocks(row.window_count_support);
+      delete row.window_count_support.shootingEvidence;
+    }
     expect(rows).toHaveLength(300);
     expect(createHash("sha256").update(JSON.stringify(rows)).digest("hex")).toBe("e27d5a448f6e5a694dcfa12898daf2f0b578288838c4ada9699778395b1b2e47");
+  });
+});
+
+describe("short 5v5 shooting evidence", () => {
+  it("stores counted, proven-zero and missing separately in selected short windows", async () => {
+    const rows = await run([shot(), shot(), shot(), shot(), none(), { counts: null, rates: null }]);
+    const current = rows.at(-2)!.window_count_support;
+    const persisted = split(rows.at(-2)! as never);
+    expect((persisted.supportRow?.support_payload as Row).windowCountSupport).toEqual(current);
+    expect(persisted.rankingRow).not.toHaveProperty("window_count_support");
+    expect(current.windows.last5.shootingEvidence).toMatchObject({
+      appearances: 5, counted: 4, knownZero: 1, unknown: 0, goals: 0, ixg: 0.8, iff: 12,
+    });
+    const later = rows.at(-1)!.window_count_support;
+    expect(later.windows.last5.shootingEvidence).toMatchObject({ appearances: 5, counted: 3, knownZero: 1, unknown: 1 });
+    expect(later.currentSeason.windows.last10.shootingEvidence).toMatchObject({ appearances: 6, counted: 4, knownZero: 1, unknown: 1 });
+  });
+
+  it("uses exact current-season membership and refuses a duplicate date even at the window edge", async () => {
+    const cross = await run([shot({}, {}, { season: 20252026, date: "2026-04-12" }), shot(), none()]);
+    const last = cross.at(-1)!.window_count_support;
+    expect(last.windows.last5.shootingEvidence).toMatchObject({ appearances: 3, counted: 2, knownZero: 1 });
+    expect(last.currentSeason.windows.last5.shootingEvidence).toMatchObject({ appearances: 2, counted: 1, knownZero: 1 });
+    expect(cross[0].window_count_support.windows.last5.shootingEvidence).toBeUndefined();
+    db.tables = {};
+    const repeatedDate = "2026-11-15";
+    const repeated = await run([shot({}, {}, { date: repeatedDate }), none({}, {}, { date: repeatedDate }),
+      ...Array.from({ length: 4 }, (_, i) => shot({}, {}, { date: dateAt(i+3) }))]);
+    expect(repeated.at(-1)!.window_count_support.windows.last5.shootingEvidence).toMatchObject({ appearances: 5, counted: 4, unknown: 1 });
+  });
+
+  it("does not conceal an omitted positive-TOI appearance", async () => {
+    const rows = await run([shot(), none(), none({ toi: 0 })]);
+    const block = rows.at(-1)!.window_count_support.windows.last5.shootingEvidence;
+    expect(block.unknown).toBeGreaterThan(0);
+    expect(block.knownZero).toBe(0);
+  });
+
+  it("ordinary 14-day recompute keeps the same-input new blocks and existing numeric rows", async () => {
+    const games = Array.from({ length: 23 }, (_, i) => i % 7 === 0 ? none() : shot());
+    const full = await run(games);
+    const startDate = dateAt(9), endDate = dateAt(22);
+    const sunday = (await recompute({ playerId: PLAYER, strengths: ["5v5"], startDate, endDate, skipDiagnostics: true })).rows;
+    expect(sunday).toEqual(full.filter(row => row.game_date >= startDate && row.game_date <= endDate));
+  });
+
+  it.each(["all","ev","pp","pk"] as const)("does not add any short block to %s", async strength => {
+    const rows = await run([shot(), none()], strength);
+    for (const row of rows) {
+      for (const window of ["last5","last10","last20"]) {
+        expect(row.window_count_support.windows[window].shootingEvidence).toBeUndefined();
+        expect(row.window_count_support.currentSeason.windows[window].shootingEvidence).toBeUndefined();
+      }
+    }
   });
 });

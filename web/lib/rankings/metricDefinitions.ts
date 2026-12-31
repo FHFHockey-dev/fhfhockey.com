@@ -80,6 +80,7 @@ type ContextualRankingMetricDefinitionInput = Omit<
 export const DEFAULT_METHODOLOGY_VERSION = "contextual_rankings_v1";
 /** xS% and SAX%, v2: a season also counts the games proven to have no unblocked attempts, and says how many games are known. */
 export const SHOOTING_METHODOLOGY_VERSION = "contextual_rankings_v2";
+export const SHORT_SHOOTING_METHODOLOGY_VERSION = "contextual_rankings_v3_short_shooting";
 const PLAYER_WINDOW_SOURCE = "player_last_n_games_played";
 const TEAM_DEPLOYMENT_WINDOW_SOURCE = "team_last_n_games";
 

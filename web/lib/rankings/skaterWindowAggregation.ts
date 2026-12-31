@@ -4,7 +4,7 @@ import {
   ROLLING_WINDOW_COUNT_SUPPORT_VERSION,
   type RollingWindowCountSupport,
 } from "lib/rollingPlayerWindowCountSupport";
-import { readShootingEvidence, type ShootingEvidence } from "lib/rollingPlayerShootingEvidence";
+import { readShootingEvidence, readShortShootingEvidence, type ShootingEvidence } from "lib/rollingPlayerShootingEvidence";
 
 import {
   AVAILABLE_CONTEXTUAL_RANKING_METRIC_KEYS,
@@ -421,6 +421,7 @@ function scopeRollingRow(
           gameDates: truncated.gameDates,
           ratio: truncated.ratio,
           secondary: truncated.secondary,
+          ...(truncated.shootingEvidence ? { shootingEvidence: truncated.shootingEvidence } : {}),
         }
       : (null as unknown as WindowCountSupportWindow);
   }
@@ -622,12 +623,33 @@ function goalsAndIxgCounts(row: RowRecord, window: SkaterProductionWindow) {
   };
 }
 
+// Only the trusted next-edition build opts in. Public rolling fallback always keeps legacy semantics.
+function shortShootingMetric(row: RowRecord, window: SkaterProductionWindow, sax: boolean): ExtractedWindowMetric | null {
+  if (window === "season" || row.strength_state !== "5v5") return null;
+  const support = row.windowCountSupport as RollingWindowCountSupport | null | undefined;
+  const selected = readSupportWindow(row, window);
+  if (!selected || selected.shootingEvidence === undefined) return null; // Existing anchor: retain legacy value, never infer a zero.
+  const block = readShortShootingEvidence(selected.shootingEvidence, selected);
+  if (!block || support?.strengthState !== "5v5" || support.anchor?.season !== row.season ||
+      support.anchor.gameDate !== row.game_date || support.anchor.gameId !== row.game_id) return UNAVAILABLE_METRIC;
+  const gamesKnown: GamesKnown = { known: block.counted + block.knownZero, games: block.appearances, scope: "window" };
+  if (block.unknown > 0 || block.iff <= 0 || block.appearances <= 0) return { ...UNAVAILABLE_METRIC, gamesKnown };
+  const numerator = sax ? Number((block.goals - block.ixg).toFixed(6)) : block.ixg;
+  return { rawValue: percent(numerator, block.iff), numerator, denominator: block.iff,
+    sourceFields: [`${SUPPORT_FIELD}.${window}.shootingEvidence`], gamesKnown };
+}
+
 function extractDerivedWindowMetric(args: {
   row: RowRecord;
   formula: Exclude<NonNullable<MetricExtractionSpec["formula"]>, "rate_per_60">;
   window: SkaterProductionWindow;
+  prospectiveShortShooting?: boolean;
 }): ExtractedWindowMetric {
   const { row, window } = args;
+  if (args.prospectiveShortShooting && (args.formula === "expected_shooting_percentage" || args.formula === "sax_percentage")) {
+    const corrected = shortShootingMetric(row, window, args.formula === "sax_percentage");
+    if (corrected) return corrected;
+  }
 
   if (args.formula === "on_ice_gf_percentage") {
     const oiGfField = onIceComponentField("oi_gf", window);
@@ -809,11 +831,12 @@ function extractWindowMetric(args: {
   row: RowRecord;
   spec: MetricExtractionSpec;
   window: SkaterProductionWindow;
+  prospectiveShortShooting?: boolean;
 }): ExtractedWindowMetric {
   const { row, spec, window } = args;
 
   if (spec.formula && spec.formula !== "rate_per_60") {
-    return extractDerivedWindowMetric({ row, formula: spec.formula, window });
+    return extractDerivedWindowMetric({ row, formula: spec.formula, window, prospectiveShortShooting: args.prospectiveShortShooting });
   }
 
   if (window === "season") {
@@ -911,6 +934,7 @@ export function buildSkaterWindowAggregatesFromRollingRow(
     windows?: SkaterProductionWindow[];
     metricKeys?: ContextualRankingMetricKey[];
     windowScope?: SkaterWindowScope;
+    prospectiveShortShooting?: boolean;
   },
 ): SkaterWindowAggregate[] {
   const windowScope = options?.windowScope ?? DEFAULT_SKATER_WINDOW_SCOPE;
@@ -940,7 +964,7 @@ export function buildSkaterWindowAggregatesFromRollingRow(
     if (!definition || definition.availabilityStatus !== "available") continue;
 
     for (const window of windows) {
-      const extracted = extractWindowMetric({ row, spec, window });
+      const extracted = extractWindowMetric({ row, spec, window, prospectiveShortShooting: options?.prospectiveShortShooting });
       const gamesPlayed = resolveGamesPlayed(
         row,
         rollingRow.strength_state,

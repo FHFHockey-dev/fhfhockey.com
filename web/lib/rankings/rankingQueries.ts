@@ -461,6 +461,7 @@ async function buildRankedSnapshotFromRows(
   sourceRows: RollingPlayerGameMetricRow[],
   metricKeys: ContextualRankingMetricKey[],
   metadata?: RankingSnapshotMetadata,
+  prospectiveShortShooting = false,
 ) {
   const rows = sourceRows.filter((row) => request.teamId == null || row.team_id === request.teamId);
   const { playersById, teamsById } = metadata ?? await loadRankingSnapshotMetadata(supabase, rows);
@@ -470,6 +471,7 @@ async function buildRankedSnapshotFromRows(
     playersById,
     teamsById,
     metricKeys,
+    prospectiveShortShooting,
   });
   const rankedRowsByMetric = new Map(
     metricKeys.map((metricKey) => [
@@ -550,6 +552,7 @@ function buildCandidates(args: {
   playersById: Map<number, PlayerMeta>;
   teamsById: Map<number, TeamMeta>;
   metricKeys?: ContextualRankingMetricKey[];
+  prospectiveShortShooting?: boolean;
 }) {
   const candidates: ContextualRankingCandidate[] = [];
   const contextByEntityId = new Map<number, CandidateContext>();
@@ -585,6 +588,7 @@ function buildCandidates(args: {
       windows: [args.request.window],
       metricKeys,
       windowScope: args.request.windowScope,
+      prospectiveShortShooting: args.prospectiveShortShooting,
     });
     if (aggregates.length === 0) continue;
 
@@ -713,6 +717,7 @@ async function resolveRankedSnapshotsForMetrics(
   metricKeys: ContextualRankingMetricKey[],
   completeSeasonRows?: RollingPlayerGameMetricRow[],
   metadata?: RankingSnapshotMetadata,
+  prospectiveShortShooting = false,
 ): Promise<RankedSnapshotResolution> {
   const uniqueMetricKeys = Array.from(new Set(metricKeys));
   const availableMetricKeys: ContextualRankingMetricKey[] = [];
@@ -746,7 +751,7 @@ async function resolveRankedSnapshotsForMetrics(
       (date): date is string => typeof date === "string",
     ).sort().at(-1) ?? null;
     const snapshot = snapshotDate == null ? null : await buildRankedSnapshotFromRows(
-      request, snapshotDate, completeSeasonRows, availableMetricKeys, metadata,
+      request, snapshotDate, completeSeasonRows, availableMetricKeys, metadata, prospectiveShortShooting,
     );
     return {
       uniqueMetricKeys, availableMetricKeys, unavailableMetricKeys,
@@ -1008,13 +1013,14 @@ export async function buildContextualRankingsSurfaces(
 export async function buildContextualRankingSnapshotRowsByMetric(
   request: ContextualRankingsRequest,
   metricKeys: ContextualRankingMetricKey[],
-  options?: { completeSeasonRows?: RollingPlayerGameMetricRow[]; metadata?: RankingSnapshotMetadata },
+  options?: { completeSeasonRows?: RollingPlayerGameMetricRow[]; metadata?: RankingSnapshotMetadata; prospectiveShortShooting?: boolean },
 ): Promise<Map<ContextualRankingMetricKey, ContextualRankingSnapshotMetricRows>> {
   const resolution = await resolveRankedSnapshotsForMetrics(
     request,
     metricKeys,
     options?.completeSeasonRows,
     options?.metadata,
+    options?.prospectiveShortShooting,
   );
   const snapshots = new Map<
     ContextualRankingMetricKey,

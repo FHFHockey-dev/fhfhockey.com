@@ -44,7 +44,7 @@ export type ShootingGame = {
   nhlToiSeconds: number | null;
 };
 
-type Classified = { kind: "counted"; goals: number; ixg: number; iff: number } | { kind: "knownZero" } | { kind: "unknown" };
+export type Classified = { kind: "counted"; goals: number; ixg: number; iff: number } | { kind: "knownZero" } | { kind: "unknown" };
 
 const UNKNOWN: Classified = { kind: "unknown" };
 
@@ -118,4 +118,56 @@ export function readShootingEvidence(value: unknown, strength: string, season: n
   if (!whole(appearances) || !whole(counted) || !whole(knownZero) || !whole(unknown) || !whole(goals) || !whole(iff) || !isKnown(ixg)) return null;
   if (counted + knownZero + unknown !== appearances || goals > iff || ixg > iff || iff < counted) return null;
   return block as ShootingEvidence;
+}
+
+// Additive, only for the selected short 5v5 appearance windows. Existing season evidence and ratios are untouched.
+export const SHORT_SHOOTING_EVIDENCE_VERSION = "rolling-player-short-shooting-evidence-v1" as const;
+export type ShortShootingMember = { gameId: number | null; gameDate: string; shooting?: Classified };
+export type ShortShootingEvidence = {
+  version: typeof SHORT_SHOOTING_EVIDENCE_VERSION;
+  strength: "5v5";
+  gameIds: Array<number | null>;
+  gameDates: string[];
+  appearances: number; counted: number; knownZero: number; unknown: number;
+  goals: number; ixg: number; iff: number;
+};
+
+export function shortShootingEvidence(members: readonly ShortShootingMember[], uncertainDates: readonly string[]): ShortShootingEvidence {
+  const result: ShortShootingEvidence = {
+    version: SHORT_SHOOTING_EVIDENCE_VERSION, strength: "5v5",
+    gameIds: members.map(m => m.gameId), gameDates: members.map(m => m.gameDate),
+    appearances: members.length, counted: 0, knownZero: 0, unknown: 0, goals: 0, ixg: 0, iff: 0,
+  };
+  // A played game missing from selected strength membership cannot be silently dropped.
+  const ambiguous = members.length > 0 && uncertainDates.some(date => date >= members[0].gameDate);
+  for (const m of members) {
+    const observation = ambiguous || m.gameId == null || members.filter(other => other.gameDate === m.gameDate || other.gameId === m.gameId).length !== 1
+      ? UNKNOWN : m.shooting ?? UNKNOWN;
+    result[observation.kind] += 1;
+    if (observation.kind === "counted") {
+      result.goals += observation.goals;
+      result.ixg += observation.ixg;
+      result.iff += observation.iff;
+    }
+  }
+  result.ixg = Number(result.ixg.toFixed(6));
+  return result;
+}
+
+export function readShortShootingEvidence(value: unknown, window: { appearances: number; gameIds: Array<number | null>; gameDates: string[] }): ShortShootingEvidence | null {
+  const b = value as Partial<ShortShootingEvidence> | null | undefined;
+  if (!b || b.version !== SHORT_SHOOTING_EVIDENCE_VERSION || b.strength !== "5v5" ||
+      !Array.isArray(b.gameIds) || !Array.isArray(b.gameDates) || !Array.isArray(window.gameIds) || !Array.isArray(window.gameDates) ||
+      b.appearances !== window.appearances || b.gameIds.length !== b.appearances || b.gameDates.length !== b.appearances ||
+      window.gameIds.length !== b.appearances || window.gameDates.length !== b.appearances ||
+      !b.gameIds.every((id, i) => id === window.gameIds[i]) || !b.gameDates.every((date, i) => date === window.gameDates[i])) return null;
+  const { appearances, counted, knownZero, unknown, goals, ixg, iff } = b;
+  const whole = (v: unknown): v is number => isKnown(v) && Number.isInteger(v);
+  if (!whole(appearances) || !whole(counted) || !whole(knownZero) || !whole(unknown) || !whole(goals) || !whole(iff) || !isKnown(ixg)) return null;
+  if (counted + knownZero + unknown !== appearances || goals > iff || ixg > iff || iff < counted ||
+      (counted === 0 && (goals !== 0 || ixg !== 0 || iff !== 0))) return null;
+  if (unknown === 0 && (b.gameIds.some(id => !whole(id) || id === 0) ||
+      b.gameDates.some(d => typeof d !== "string" || !/^\d{4}-\d\d-\d\d$/.test(d)) ||
+      new Set(b.gameDates).size !== appearances || new Set(b.gameIds).size !== appearances)) return null;
+  return b as ShortShootingEvidence;
 }

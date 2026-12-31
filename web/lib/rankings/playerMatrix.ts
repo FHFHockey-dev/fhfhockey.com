@@ -918,7 +918,7 @@ function cellFromRow(args: {
     sourceQualityFlags: [...args.column.sourceQualityFlags],
     denominatorKey: args.column.denominatorKey,
     denominatorDescription: args.column.denominatorDescription,
-    methodologyVersion: args.column.methodologyVersion,
+    methodologyVersion: args.row?.methodologyVersion ?? args.column.methodologyVersion,
     snapshotDate: args.snapshotDate,
     warnings: args.row?.warnings ?? [],
     rankScopes: args.rankScopes,

@@ -7,6 +7,7 @@ import {
   DEFAULT_METHODOLOGY_VERSION,
   getContextualRankingMetricDefinition,
   SHOOTING_METHODOLOGY_VERSION,
+  SHORT_SHOOTING_METHODOLOGY_VERSION,
   type ContextualRankingMetricKey,
 } from "./metricDefinitions";
 import { gamesKnownNote } from "./gamesKnown";
@@ -81,13 +82,14 @@ export type EntityMetricRankingBuildResult = {
 };
 
 /** The version a metric's rows are published under. */
-function metricVersion(metricKey: ContextualRankingMetricKey) {
+function metricVersion(metricKey: ContextualRankingMetricKey, short = false) {
+  if (short && (metricKey === "expected_shooting_percentage" || metricKey === "sax_percentage")) return SHORT_SHOOTING_METHODOLOGY_VERSION;
   return getContextualRankingMetricDefinition(metricKey)?.methodologyVersion ?? DEFAULT_METHODOLOGY_VERSION;
 }
 
 /** One version for a whole publication: the newest among its metrics. */
 function publicationVersion(metricKeys: ContextualRankingMetricKey[]) {
-  return metricKeys.map(metricVersion).includes(SHOOTING_METHODOLOGY_VERSION)
+  return metricKeys.map(key => metricVersion(key)).includes(SHOOTING_METHODOLOGY_VERSION)
     ? SHOOTING_METHODOLOGY_VERSION
     : DEFAULT_METHODOLOGY_VERSION;
 }
@@ -191,6 +193,7 @@ function toInsertRow(args: {
   row: ContextualRankingRow;
   snapshotDate: string;
   snapshotUpdatedAt: string | null;
+  prospectiveShortShooting?: boolean;
 }): EntityMetricRankingInsert {
   const definition = getContextualRankingMetricDefinition(args.row.metricKey);
 
@@ -224,7 +227,7 @@ function toInsertRow(args: {
       sourceTable: "rolling_player_game_metrics",
       writer: "entityMetricRankingWriter",
       snapshotUpdatedAt: args.snapshotUpdatedAt,
-      methodologyVersion: metricVersion(args.row.metricKey),
+      methodologyVersion: metricVersion(args.row.metricKey, args.prospectiveShortShooting),
       metric: {
         key: args.row.metricKey,
         higherIsBetter: definition?.higherIsBetter ?? null,
@@ -232,8 +235,11 @@ function toInsertRow(args: {
         sourceQualityFlags: definition?.sourceQualityFlags ?? [],
       },
       warnings: args.row.warnings,
+      ...(args.prospectiveShortShooting && (args.row.metricKey === "expected_shooting_percentage" || args.row.metricKey === "sax_percentage")
+        ? { shortShootingEvidencePolicy: args.row.gamesKnown?.scope === "window" ? "validated_window_evidence" : "legacy_or_unavailable_no_new_value" }
+        : {}),
     } as unknown as Json,
-    methodology_version: metricVersion(args.row.metricKey),
+    methodology_version: metricVersion(args.row.metricKey, args.prospectiveShortShooting),
   };
 }
 
@@ -249,6 +255,7 @@ export function defaultEntityMetricRankingMetricKeys(args?: {
 export async function buildEntityMetricRankingRows(
   request: EntityMetricRankingBuildRequest,
   sources?: PreparedRankingSources,
+  options?: { prospectiveShortShooting?: boolean },
 ): Promise<EntityMetricRankingBuildResult> {
   const rows: EntityMetricRankingInsert[] = [];
   const contexts: EntityMetricRankingBuildResult["contexts"] = [];
@@ -274,6 +281,7 @@ export async function buildEntityMetricRankingRows(
   }
 
   for (const window of windows) {
+    const prospectiveShortShooting = options?.prospectiveShortShooting === true && request.strength === "5v5" && request.season === 20262027 && window !== "season";
     const snapshotRowsByMetric = await buildContextualRankingSnapshotRowsByMetric(
       contextualRequestForMetric({
         request,
@@ -281,7 +289,7 @@ export async function buildEntityMetricRankingRows(
         metric: metricKeys[0] ?? "points_per_60",
       }),
       metricKeys,
-      { completeSeasonRows, metadata: sources?.metadata },
+      { completeSeasonRows, metadata: sources?.metadata, ...(prospectiveShortShooting ? { prospectiveShortShooting: true } : {}) },
     );
     const contextStartRowCount = rows.length;
     let contextSnapshotDate: string | null = null;
@@ -322,6 +330,7 @@ export async function buildEntityMetricRankingRows(
             row,
             snapshotDate: snapshot.snapshotDate as string,
             snapshotUpdatedAt: snapshot.snapshotUpdatedAt,
+            prospectiveShortShooting,
           }),
         ),
       );
@@ -579,7 +588,7 @@ function publicationMarker(
     metric_set: [...new Set(built.request.metricKeys)].sort(),
     min_gp: PUBLICATION_MIN_GP,
     min_toi_seconds: PUBLICATION_MIN_TOI_SECONDS,
-    methodology_version: publicationVersion(built.request.metricKeys),
+    methodology_version: window.rows.some(row => row.methodology_version === SHORT_SHOOTING_METHODOLOGY_VERSION) ? SHORT_SHOOTING_METHODOLOGY_VERSION : publicationVersion(built.request.metricKeys),
     expected_rows: window.rows.length,
     expected_entities: built.expectedEntities,
     ...fields,
@@ -705,7 +714,7 @@ export async function publishEntityMetricRankingRows(
     if (options.stage) {
       await recordRankingPairStageReceipt(client, options.stage, {
         surface: "entity_metric_rankings", windowType: window.windowType, windowSize: window.windowSize,
-        methodologyVersion: publicationVersion(built.request.metricKeys), metricSet: [...new Set(built.request.metricKeys)].sort(),
+        methodologyVersion: window.rows.some(row => row.methodology_version === SHORT_SHOOTING_METHODOLOGY_VERSION) ? SHORT_SHOOTING_METHODOLOGY_VERSION : publicationVersion(built.request.metricKeys), metricSet: [...new Set(built.request.metricKeys)].sort(),
         expectedRows: window.rows.length, dbWrittenRows: counted.dbWrittenRows,
         expectedEntities: built.expectedEntities, writtenEntities: window.writtenEntities,
       });

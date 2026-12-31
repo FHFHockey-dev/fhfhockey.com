@@ -4,6 +4,7 @@ import { buildContextualRankingRows, type ContextualRankingRow } from "./ranking
 
 import {
   getContextualRankingMetricDefinition,
+  SHORT_SHOOTING_METHODOLOGY_VERSION,
   type ContextualRankingMetricDefinition,
   type ContextualRankingMetricKey,
 } from "./metricDefinitions";
@@ -65,6 +66,7 @@ const ENTITY_RANKING_SELECT_FIELDS = [
   "toi_seconds",
   "tags",
   "explanation_items",
+  "methodology_version",
   "updated_at",
 ].join(",");
 
@@ -647,6 +649,7 @@ function toApiRow(args: {
     ],
     warnings: ranking.warnings,
     ...(gamesKnown ? { gamesKnown } : {}),
+    ...(args.row.methodology_version === SHORT_SHOOTING_METHODOLOGY_VERSION ? { methodologyVersion: SHORT_SHOOTING_METHODOLOGY_VERSION } : {}),
     explanationItems: [...(ranking.rawRank == null
       ? [minimumSampleMet
         ? "Metric unavailable; rank and percentile unavailable."
@@ -700,6 +703,10 @@ function buildEntityMetricRankingSurfaceFromRows(args: {
   };
   }
 
+  const usesShortVersion = args.rows.length > 0 && args.rows.every(row => row.methodology_version === SHORT_SHOOTING_METHODOLOGY_VERSION);
+  const mixedShortVersion = !usesShortVersion && args.rows.some(row => row.methodology_version === SHORT_SHOOTING_METHODOLOGY_VERSION);
+  // A mixed short-method edition is not a valid new edition; no ranking is served from it.
+  const publicationRows = mixedShortVersion ? [] : args.rows;
   const entityIdFilter =
     args.request.entityIds == null ? null : new Set(args.request.entityIds);
   // Stored ranks belong to the publishing minimums. Rank the full snapshot
@@ -710,7 +717,7 @@ function buildEntityMetricRankingSurfaceFromRows(args: {
     minGp: args.request.minGp ?? undefined,
     minToiSeconds: args.request.minToiSeconds ?? undefined,
     window: args.request.window,
-    candidates: args.rows.map(row => ({
+    candidates: publicationRows.map(row => ({
       entityId: row.entity_id,
       teamId: row.team_id,
       metricKey: args.request.metric,
@@ -722,7 +729,7 @@ function buildEntityMetricRankingSurfaceFromRows(args: {
     })),
   }).map(row => [row.entityId, row]));
   const sortedApiRows = sortRows(
-    args.rows.flatMap((row) => {
+    publicationRows.flatMap((row) => {
       const ranking = rankedById.get(row.entity_id);
       if (!ranking) return [];
       return [toApiRow({
@@ -755,18 +762,18 @@ function buildEntityMetricRankingSurfaceFromRows(args: {
       latestAvailableSnapshotDate: args.snapshotDate,
       snapshotSelectionReason: "latest_available",
       sourceTable: "entity_metric_rankings",
-      metric: metricResponseMetadata(definition, args.request.metric),
-      unavailable: args.rows.length === 0,
+      metric: { ...metricResponseMetadata(definition, args.request.metric), ...(usesShortVersion ? { methodologyVersion: SHORT_SHOOTING_METHODOLOGY_VERSION } : {}) },
+      unavailable: publicationRows.length === 0,
       rowCount: apiRows.length,
       limit: args.request.limit,
-      methodologyVersion: definition?.methodologyVersion ?? null,
+      methodologyVersion: usesShortVersion ? SHORT_SHOOTING_METHODOLOGY_VERSION : definition?.methodologyVersion ?? null,
       methodologyUpdatedAt: definition
         ? CONTEXTUAL_RANKINGS_METHODOLOGY_UPDATED_AT
         : null,
       sourceQualityFlags: [...(definition?.sourceQualityFlags ?? [])],
       sourceWarnings: args.derivedFromAllSkaters ? [DERIVED_PEER_POOL_WARNING] : [],
       message:
-        args.rows.length === 0
+        publicationRows.length === 0
           ? "No entity_metric_rankings rows matched the selected snapshot."
           : apiRows.length === 0
             ? "No ranking rows matched the request."

@@ -97,7 +97,17 @@ async function upsertRows(): Promise<{ rows: Record<string, unknown>[]; queried:
     });
     const stored = JSON.parse(JSON.stringify(rows));
     // Added after the baseline and tested in fetchRollingPlayerAverages.shootingEvidence.test.ts; everything else must match.
-    for (const row of stored) delete row.support_payload?.windowCountSupport?.shootingEvidence;
+    for (const row of stored) {
+      const support = row.support_payload?.windowCountSupport;
+      if (!support) continue;
+      delete support.shootingEvidence;
+      // P65 separately pins the new block on 5v5 and byte-identical other strengths.
+      for (const collection of [support.windows, support.currentSeason?.windows]) {
+        for (const window of Object.values(collection ?? {}) as Array<Record<string, unknown>>) {
+          delete window.shootingEvidence;
+        }
+      }
+    }
     return { rows: stored, queried };
   } finally {
     vi.doUnmock("@supabase/supabase-js");

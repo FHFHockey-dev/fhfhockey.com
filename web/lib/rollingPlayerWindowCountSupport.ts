@@ -6,7 +6,7 @@ import {
   isRollingRatioMetricKey,
   ROLLING_RATIO_METRIC_SPECS
 } from "lib/supabase/Upserts/rollingRatioMetricSpecs";
-import type { ShootingEvidence } from "lib/rollingPlayerShootingEvidence";
+import { shortShootingEvidence, type ShootingEvidence, type ShortShootingEvidence, type Classified } from "lib/rollingPlayerShootingEvidence";
 
 /**
  * Explicit count support for rolling windows (W1 P0 #10, W2-P0-11, W3-6 N1).
@@ -71,6 +71,7 @@ export type CurrentSeasonWindowCounts = {
   gameDates: string[];
   ratio: Record<string, WindowRatioCounts>;
   secondary: Record<string, [number, number]>;
+  shootingEvidence?: ShortShootingEvidence;
 };
 
 export type RollingWindowCountSupport = {
@@ -91,6 +92,7 @@ export type RollingWindowCountSupport = {
       gameDates: string[];
       ratio: Record<string, WindowRatioCounts>;
       secondary: Record<string, [number, number]>;
+      shootingEvidence?: ShortShootingEvidence;
     }
   >;
   /** Absent on rows written before it existed: unknown, never zero. */
@@ -115,6 +117,7 @@ export type AppearanceRef = {
   season?: number;
   /** This appearance's ratio components (same tuples as `game.ratio`). */
   ratio?: Record<string, RatioComponentTuple | null>;
+  shooting?: Classified;
 };
 
 function round6(value: number): number {
@@ -169,6 +172,7 @@ export function buildRollingWindowCountSupport(args: {
   /** Season-to-date components of the anchor's season, per ratio metric. */
   seasonComponents?: Record<string, RatioComponentTotals | null>;
   shootingEvidence?: ShootingEvidence;
+  shortShootingUncertainDates?: readonly string[];
 }): RollingWindowCountSupport {
   const windows = {} as RollingWindowCountSupport["windows"];
   const currentSeasonWindows =
@@ -187,7 +191,8 @@ export function buildRollingWindowCountSupport(args: {
       appearances: members.length,
       gameIds: members.map((member) => member.gameId),
       gameDates: members.map((member) => member.gameDate),
-      ...window
+      ...window,
+      ...(args.shortShootingUncertainDates ? { shootingEvidence: shortShootingEvidence(members, args.shortShootingUncertainDates) } : {})
     };
 
     // Decision 103: the same window, truncated to the anchor's season.
@@ -213,7 +218,8 @@ export function buildRollingWindowCountSupport(args: {
       appearances: seasonMembers.length,
       gameIds: seasonMembers.map((member) => member.gameId),
       gameDates: seasonMembers.map((member) => member.gameDate),
-      ...truncated
+      ...truncated,
+      ...(args.shortShootingUncertainDates ? { shootingEvidence: shortShootingEvidence(seasonMembers, args.shortShootingUncertainDates) } : {})
     };
   }
 

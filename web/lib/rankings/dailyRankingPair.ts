@@ -43,7 +43,7 @@ export async function prepareDailyRankingPair(
   const sources = { ...loaded, metadata };
   const rankings = await buildEntityMetricRankingRows({
     ...request, metricKeys, windows: ["season", "last5", "last10", "last20"],
-  }, sources);
+  }, sources, { prospectiveShortShooting: true });
   const plan = planEntityMetricRankingPublication(rankings);
   if (!plan.marked || plan.windows.length !== 4 || rankings.rows.length !== expectedRankingRows ||
       plan.windows.some(window => window.snapshotDate !== cutoffDate || window.blockers.length)) {

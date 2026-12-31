@@ -105,8 +105,9 @@ export type ContextualRankingApiRow = {
   tags: string[];
   warnings: RankingPeerGroupWarning[];
   explanationItems: string[];
-  /** Season xS% and SAX% only; absent on rows published before it existed. */
+  /** xS% and SAX% only; absent on rows published before it existed. */
   gamesKnown?: GamesKnown;
+  methodologyVersion?: string;
 };
 
 export type ContextualRankingsResponse = {

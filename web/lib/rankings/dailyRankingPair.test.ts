@@ -91,7 +91,16 @@ describe("daily paired Rankings", () => {
     manualFrom.mockImplementation(memory.from);
     const manualRankings = await buildEntityMetricRankingRows(prepared.rankings.request);
     const manual = await buildSkaterCompositeRatingRows(prepared.composites.request);
-    expect(prepared.rankings.rows).toEqual(manualRankings.rows);
+    expect(prepared.rankings.rows.map((row, index) => {
+      if (row.window_type === "season" || !["expected_shooting_percentage", "sax_percentage"].includes(row.metric_key)) return row;
+      const old = manualRankings.rows[index]!;
+      expect(row.methodology_version).toBe("contextual_rankings_v3_short_shooting");
+      const metadata = { ...(row.provenance as Record<string, unknown>) };
+      expect(metadata.shortShootingEvidencePolicy).toBe("legacy_or_unavailable_no_new_value");
+      delete metadata.shortShootingEvidencePolicy;
+      metadata.methodologyVersion = old.methodology_version;
+      return { ...row, methodology_version: old.methodology_version, provenance: metadata };
+    })).toEqual(manualRankings.rows);
     expect(prepared.composites.rows).toEqual(manual.rows);
     manualFrom.mockReset().mockImplementation(() => { throw new Error("Unexpected default client read"); });
     const { client: atomic, rpc, markersAtPublish } = stagingClient(memory.from);
