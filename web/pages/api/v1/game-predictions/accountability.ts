@@ -93,7 +93,8 @@ export default async function handler(
     );
     return res.status(500).json({
       success: false,
-      error: error?.message ?? "Unable to load prediction accountability",
+      code: "GAME_PREDICTION_ACCOUNTABILITY_UNAVAILABLE",
+      error: "Unable to load prediction accountability",
     });
   }
 }
