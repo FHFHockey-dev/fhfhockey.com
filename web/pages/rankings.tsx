@@ -60,6 +60,7 @@ import {
   defaultDirectionForSort,
   defaultMinGpForWindow,
   normalizeRankingsFilters,
+  resolveRankingsSeason,
   windowScopeParam,
 } from "lib/rankings/rankingUrlState";
 import type { ContextualRankingsMetadataResponse } from "lib/rankings/rankingMetadata";
@@ -1741,6 +1742,7 @@ export default function RankingsPage() {
             <RankingsFilters
               value={filters}
               seasonNavigationKey={seasonNavigationKey}
+              defaultSeason={resolveRankingsSeason("", currentSeasonId)}
               showMetric={filters.tab === "metric_explorer"}
               matrixMetricGroups={matrixData?.meta.metricGroups ?? []}
               matrixMetricColumns={matrixData?.meta.metricColumns ?? []}

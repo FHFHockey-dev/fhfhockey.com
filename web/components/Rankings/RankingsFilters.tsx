@@ -23,6 +23,7 @@ export type { RankingsFilterState };
 type RankingsFiltersProps = {
   value: RankingsFilterState;
   seasonNavigationKey?: string;
+  defaultSeason?: string;
   onChange: (patch: Partial<RankingsFilterState>) => void;
   onReset?: () => void;
   showMetric?: boolean;
@@ -269,17 +270,21 @@ function formatSeasonLabel(season: string) {
 
 // Keep an unfinished edit out of the URL (and out of data request keys).
 // A navigation to a different season clears the draft without remounting the input.
-function SeasonInput({ season, navigationKey, onChange }: { season: string; navigationKey: string; onChange: (season: string) => void }) {
+function SeasonInput({ season, navigationKey, defaultSeason, onChange }: { season: string; navigationKey: string; defaultSeason?: string; onChange: (season: string) => void }) {
   const empty = { base: navigationKey, draft: null, submitted: false };
   const [edit, setEdit] = useState<{ base: string; draft: string | null; submitted: boolean }>(empty);
-  if (edit.base !== navigationKey) setEdit(empty);
-  const active = edit.base === navigationKey ? edit : empty;
+  // Clearing when this is already the resolved default may be an identical URL replace.
+  // Acknowledge that no-op rather than waiting forever for a navigation key change.
+  const acknowledged = edit.submitted && (edit.draft === "" ? season === defaultSeason : edit.draft?.replace("-", "") === season);
+  if (edit.base !== navigationKey || acknowledged) setEdit(empty);
+  const active = edit.base === navigationKey && !acknowledged ? edit : empty;
   const draft = active.draft;
   const discard = () => setEdit(empty);
   const finish = () => {
     if (active.submitted) return; // Keep the committed text visible until the URL responds.
     if (draft === "") {
-      setEdit({ base: navigationKey, draft: "", submitted: true });
+      if (season === defaultSeason) discard();
+      else setEdit({ base: navigationKey, draft: "", submitted: true });
       onChange("");
     } else discard();
   };
@@ -310,6 +315,7 @@ function SeasonInput({ season, navigationKey, onChange }: { season: string; navi
 export default function RankingsFilters({
   value,
   seasonNavigationKey = value.season,
+  defaultSeason,
   onChange,
   onReset,
   showMetric = true,
@@ -471,7 +477,7 @@ export default function RankingsFilters({
         <span>Season</span>
         <div className={styles.controlField}>
           <ToolbarIcon name="calendar" />
-          <SeasonInput season={value.season} navigationKey={seasonNavigationKey} onChange={(season) => onChange({ season })} />
+          <SeasonInput season={value.season} navigationKey={seasonNavigationKey} defaultSeason={defaultSeason} onChange={(season) => onChange({ season })} />
           <ToolbarIcon name="chevron" />
         </div>
       </label>

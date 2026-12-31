@@ -1910,6 +1910,40 @@ describe("RankingsPage interactions", () => {
     expect(input.value).toBe("2026-2027");
   });
 
+  it("CW1482 restores the displayed season after a clear that resolves to the same explicit current season", () => {
+    routerState.query = { season: "20262027" };
+    seasonState.data = { seasonId: 20262027 };
+    const view = render(<RankingsPage />);
+    const input = screen.getByRole("textbox", { name: "Season" }) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "" } });
+    expect(input.value).toBe("");
+    fireEvent.blur(input);
+    expect(replaceMock.mock.calls[0][0].query.season).toBe("20262027");
+    routerState.query = replaceMock.mock.calls[0][0].query;
+    view.rerender(<RankingsPage />);
+    expect(input.value).toBe("2026-2027");
+  });
+
+  it("CW1482 does not keep a submitted empty draft when an unresolved default later arrives", () => {
+    routerState.query = {};
+    seasonState.data = null;
+    seasonState.isFetching = true;
+    const view = render(<RankingsPage />);
+    const input = screen.getByRole("textbox", { name: "Season" }) as HTMLInputElement;
+    expect(input.value).toBe("");
+    fireEvent.change(input, { target: { value: "202" } });
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.blur(input);
+    expect(input.value).toBe("");
+    expect(replaceMock.mock.calls[0][0].query).not.toHaveProperty("season");
+    routerState.query = replaceMock.mock.calls[0][0].query;
+    view.rerender(<RankingsPage />);
+    seasonState.data = { seasonId: 20262027 };
+    seasonState.isFetching = false;
+    view.rerender(<RankingsPage />);
+    expect(input.value).toBe("2026-2027");
+  });
+
   it("waits for URL readiness before fetching the selected ranking context", async () => {
     swrMode.actual = true;
     routerState.isReady = false;
