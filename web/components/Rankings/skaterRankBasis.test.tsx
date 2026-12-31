@@ -10,6 +10,7 @@ import type { PlayerMatrixMetricCell, PlayerMatrixResponse, PlayerMatrixRow } fr
 import ComparisonSummaryPanel from "./ComparisonSummaryPanel";
 import PlayerMatrixTable from "./PlayerMatrixTable";
 import PlayerSnapshotPanel from "./PlayerSnapshotPanel";
+import { snapshotRankBasis, matrixRankBasis, comparisonRankBasis } from "./skaterRankBasis";
 
 const metric = "points_per_60";
 const column = getMatrixMetricColumn(metric)!;
@@ -503,4 +504,80 @@ it("withholds an indistinguishable team Overall fallback while naming the raw fi
   ]);
   expect(html[1].replaceAll("&#x27;", "'")).toContain("No Overall value · 75.0% among his team's first line");
   expect(html[1]).not.toContain("75.0% overall percentile");
+});
+
+// 56B R2, REC's exact counts-only gap shape. All 16 ordinary values other
+// than SAX remain valid; empty SAX says available and reason null, with scope
+// records but neither displayed field. Ratings may independently be absent.
+const emptySaxScope = { rank:null, percentile:null, qualifiedPeerCount:0, peerGroupKey:"all" };
+function saxGapRow(id=701) {
+  const row = skater("all",id);
+  const template = row.metrics[metric];
+  const columns = getDefaultMatrixMetricColumns({strength:"5v5"});
+  expect(columns).toHaveLength(21);
+  row.metrics = Object.fromEntries(columns.map(definition => {
+    const k = definition.metricKey;
+    const cell: PlayerMatrixMetricCell = {...template,...definition, metricKey:k, sourceQualityFlags:[], rankScopes:{
+      overall:{rank:3,percentile:75,qualifiedPeerCount:9,peerGroupKey:"all"},
+      deployment:{rank:3,percentile:75,qualifiedPeerCount:9,peerGroupKey:"L1"},
+    }};
+    if (["offense_rating","defense_rating","mcm_score","beast_tier"].includes(k)) {
+      Object.assign(cell,{availabilityState:"unavailable",availabilityReason:"Synthetic missing input",rank:null,percentile:null,rankScopes:{overall:null,deployment:null}});
+    }
+    if (k==="sax_percentage") Object.assign(cell,{availabilityState:"available",availabilityReason:null,rawValue:null,formattedValue:null,
+      rank:null,percentile:null,qualifiedPeerCount:0,rankScopes:{overall:{...emptySaxScope},deployment:{...emptySaxScope}}});
+    return [k,cell];
+  }));
+  row.sort.rankScopes=row.metrics[metric].rankScopes;
+  return row;
+}
+const cleanContext = { strength:"5v5", deployment:"all", position:"all", teamId:null } as const;
+
+describe("56B R2 empty values are not unknown ranking groups", () => {
+  it.each(["overall","deployment"] as const)("ignores exact live blank SAX in %s and keeps Matrix's known group", mode => {
+    const row = saxGapRow();
+    const frozen = JSON.stringify(row);
+    const expectedMatrix = mode==="overall" ? groupText.all : groupText.ev;
+    const expectedSnapshot = mode==="overall" ? "Ranked with all skaters" : shortLine;
+    const columns = Object.keys(row.metrics);
+    expect(matrixRankBasis([row],mode,columns,cleanContext)).toBe(expectedMatrix+".");
+    expect(snapshotRankBasis(row,mode,cleanContext)).toBe(expectedSnapshot+".");
+    expect(JSON.stringify(row)).toBe(frozen);
+  });
+
+  it.each(["overall","deployment"] as const)("preserves real rank-only and percentile-only unknown groups in %s", mode => {
+    const expected = mode==="overall" ? "Ranked with all skaters" : shortLine;
+    for (const field of ["rank","percentile"] as const) {
+      const row = saxGapRow();
+      const cell=row.metrics.sax_percentage;
+      cell.rankScopes![mode]={...emptySaxScope,peerGroupKey:null,[field]:field==="rank"?3:75};
+      expect(snapshotRankBasis(row,mode,cleanContext)).toBe(expected+partialGroup+".");
+      cell.rankScopes![mode]={...emptySaxScope};
+      row.peerGroup.key="unproved";
+      cell[field]=field==="rank"?3:75;
+      expect(snapshotRankBasis(row,mode,cleanContext)).toBe(expected+partialGroup+".");
+    }
+  });
+
+  it.each(["overall","deployment"] as const)("keeps nothing-known fallback when all ordinary values are blank in %s", mode => {
+    const row=saxGapRow();
+    row.metrics={sax_percentage:row.metrics.sax_percentage};
+    row.sort={metricKey:"sax_percentage",rank:null,percentile:null,rankScopes:row.metrics.sax_percentage.rankScopes};
+    expect(snapshotRankBasis(row,mode,cleanContext)).toBe(groupText.unknown+".");
+    expect(matrixRankBasis([row],mode,Object.keys(row.metrics),cleanContext)).toBe(groupText.unknown+".");
+    expect(comparisonRankBasis([row],"sax_percentage",cleanContext)).toBe(groupText.unknown+".");
+  });
+
+  it("retains Comparison's exact proven and all-empty group controls", () => {
+    const known=saxGapRow(702), blank=saxGapRow();
+    Object.assign(known.metrics.sax_percentage,{rank:3,percentile:75,qualifiedPeerCount:9});
+    expect(comparisonRankBasis([known],"sax_percentage",cleanContext)).toBe(groupText.all+".");
+    expect(comparisonRankBasis([blank,blank],"sax_percentage",cleanContext)).toBe(groupText.unknown+".");
+    for (const field of ["rank","percentile"] as const) {
+      const unknown=saxGapRow();
+      unknown.peerGroup.key="unproved";
+      unknown.metrics.sax_percentage[field]=field==="rank"?3:75;
+      expect(comparisonRankBasis([known,unknown],"sax_percentage",cleanContext)).toBe(groupText.all+partialGroup+".");
+    }
+  });
 });

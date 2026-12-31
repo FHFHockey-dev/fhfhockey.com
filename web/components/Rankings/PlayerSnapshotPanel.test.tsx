@@ -426,15 +426,17 @@ describe("snapshot scope integrity (invented CW2956 and CW2957)", () => {
       points_per_60: inventedCell("points_per_60", "Missing", 90, null),
     });
     const { rerender } = render(<PlayerSnapshotPanel payload={mixed} selectedPlayerId={1} rankMode="deployment" />);
-    expect(section("Weak Spots").getByText(/Deployment percentile unavailable/)).toBeTruthy();
-    expect(section("Profile Read").getByText(/Some stats have no Deployment value\./)).toBeTruthy();
-    expect(screen.queryByText(/no (major |sub-40th percentile )weak spot/i)).toBeNull();
+    expect(section("Weak Spots").getByText("No sub-40th percentile weak spot among the stats with a value. No Deployment value: Missing. Weak spots cannot be ruled out.")).toBeTruthy();
+    expect(section("Profile Read").getByText(/No Deployment value: Missing\. Weak spots cannot be ruled out\./)).toBeTruthy();
+    expect(screen.queryByText(/no major weak spot|No sub-40th percentile weak spot appears in the visible metric set/)).toBeNull();
     rerender(<PlayerSnapshotPanel payload={inventedProfile({
       goals_per_60: inventedCell("goals_per_60", "Missing", 90, null),
     })} selectedPlayerId={1} rankMode="deployment" />);
-    expect(section("Profile Read").getByText("None of these stats have a Deployment value.")).toBeTruthy();
+    expect(section("Profile Read").getByText("No Deployment value: Missing. Weak spots cannot be ruled out.")).toBeTruthy();
+    expect(section("Weak Spots").getByText("No Deployment value: Missing. Weak spots cannot be ruled out.")).toBeTruthy();
+    expect(section("Weak Spots").queryByText(/among the stats with a value/)).toBeNull();
     expect(section("Live Strengths").queryByText(/Missing:/)).toBeNull();
-    expect(screen.queryByText(/no (major |sub-40th percentile )weak spot/i)).toBeNull();
+    expect(screen.queryByText(/no major weak spot|No sub-40th percentile weak spot appears in the visible metric set/)).toBeNull();
   });
 
   it("switches scopes without substituting the other cohort or modifying input ranks", () => {
@@ -502,7 +504,7 @@ describe("V018 default-column missing signals and exact Overall ratings", () => 
     const data = defaultProfile();
     const frozen = JSON.stringify(data);
     const { rerender } = render(<PlayerSnapshotPanel payload={data} selectedPlayerId={1} rankMode={mode}/>);
-    expect(section("Profile Read").queryByText(/Some stats have no|cannot be ruled out/)).toBeNull();
+    expect(section("Profile Read").queryByText(/Some stats have no|No (Overall|Deployment) value:|cannot be ruled out/)).toBeNull();
     expect(section("Weak Spots").getByText("No sub-40th percentile weak spot appears in the visible metric set.")).toBeTruthy();
     const offense = within(section("Composite Status").getByText("Offense Rating").closest("article")!);
     if (mode === "overall") {
@@ -517,9 +519,10 @@ describe("V018 default-column missing signals and exact Overall ratings", () => 
     const missing = structuredClone(data);
     missing.rows[0].metrics.goals_per_60.rankScopes![mode] = null;
     rerender(<PlayerSnapshotPanel payload={missing} selectedPlayerId={1} rankMode={mode}/>);
-    expect(section("Profile Read").getByText(/Some stats have no (Overall|Deployment) value\./)).toBeTruthy();
-    expect(section("Weak Spots").getByText(/weak spots cannot be ruled out/)).toBeTruthy();
-    expect(section("Weak Spots").queryByText(/No sub-40th/)).toBeNull();
+    const label = mode === "overall" ? "Overall" : "Deployment";
+    expect(section("Profile Read").getByText(new RegExp(`No ${label} value: G/60\\. Weak spots cannot be ruled out\\.`))).toBeTruthy();
+    expect(section("Weak Spots").getByText(`No sub-40th percentile weak spot among the stats with a value. No ${label} value: G/60. Weak spots cannot be ruled out.`)).toBeTruthy();
+    expect(section("Weak Spots").queryByText(/in the visible metric set/)).toBeNull();
   });
 
   it.each([
@@ -558,8 +561,109 @@ describe("V018 optional luck is not a missing ordinary statistic", () => {
       rank:null, percentile:null,
     };
     render(<PlayerSnapshotPanel payload={data} selectedPlayerId={1} rankMode={mode}/>);
-    expect(section("Profile Read").queryByText(/Some stats have no|cannot be ruled out/)).toBeNull();
+    expect(section("Profile Read").queryByText(/Some stats have no|No (Overall|Deployment) value:|cannot be ruled out/)).toBeNull();
     expect(section("Weak Spots").getByText("No sub-40th percentile weak spot appears in the visible metric set.")).toBeTruthy();
     expect(within(section("Composite Status").getByText("Results Luck Index").closest("article")!).getByText("No "+(mode==="overall"?"Overall":"Deployment")+" value")).toBeTruthy();
+  });
+});
+
+// REC 56B: reproduce the observed SAX-only gap with invented default columns.
+// Other non-key ordinary metrics let us isolate the half threshold independent
+// of the Key Metric Percentiles override; hide one/two key columns to produce
+// exact half / strictly more-than-half custom visible sets.
+const nonKeyOrdinary = ["assists_per_60", "primary_assists_per_60", "on_ice_gf_percentage",
+  "expected_shooting_percentage", "sax_percentage", "goals_above_expected",
+  "unrealized_xg", "penalties_taken_per_60"];
+function gapProfile(mode: "overall" | "deployment", gaps: readonly string[], omit: readonly string[] = []) {
+  const data = defaultProfile();
+  const metrics = data.rows[0].metrics;
+  for (const key of omit) delete metrics[key];
+  for (const key of gaps) {
+    // REC's 12:05 live-gap observation: SAX is marked available with no
+    // reason, value, or rank; each observed scope exists but is empty.
+    // For other gaps, leave the opposite scope intact (no borrowing).
+    const m = metrics[key];
+    expect(m).toBeDefined();
+    m.rankScopes![mode] = null;
+    if (key === "sax_percentage") {
+      Object.assign(m, { availabilityState:"available", availabilityReason:null, rawValue:null,
+        formattedValue:null, rank:null, percentile:null, qualifiedPeerCount:0,
+        rankScopes:{overall:inventedScope(null,"all",null,0),deployment:inventedScope(null,"all",null,0)} });
+    }
+  }
+  return data;
+}
+
+describe.each(["overall", "deployment"] as const)("56B named missing ordinary values in %s", mode => {
+  const label = mode === "overall" ? "Overall" : "Deployment";
+  function assertMissing(names: string, warning: boolean) {
+    const detail = `No ${label} value: ${names}.`;
+    const profile = section("Profile Read").getByText((text) => text.includes(detail));
+    expect(profile.textContent).toContain(detail);
+    expect(profile.textContent?.includes("Weak spots cannot be ruled out.")).toBe(warning);
+    expect(section("Weak Spots").getByText(`No sub-40th percentile weak spot among the stats with a value. ${detail}${warning ? " Weak spots cannot be ruled out." : ""}`)).toBeTruthy();
+    expect(profile.textContent).not.toContain("Some stats have no");
+    expect(profile.textContent).not.toContain("no major weak spot appears in the visible metric set");
+  }
+
+  it("names only SAX% in the 21-column page and never exaggerates uncertainty", () => {
+    const data = gapProfile(mode, ["sax_percentage"]);
+    // The receipt also reports absent ratings/tier, not ordinary stats.
+    // Invented combination only (no claim of actual same-player correlation).
+    Object.assign(data.rows[0].metrics.offense_rating, {availabilityState:"unavailable",availabilityReason:"Synthetic missing inputs",rank:null,percentile:null});
+    Object.assign(data.rows[0].metrics.beast_tier, {availabilityState:"unavailable",availabilityReason:"Synthetic missing inputs"});
+    const frozen = JSON.stringify(data);
+    render(<PlayerSnapshotPanel payload={data} selectedPlayerId={1} rankMode={mode}/>);
+    assertMissing("SAX%", false);
+    expect(section("Profile Read").queryByText(/Weak spots cannot be ruled out/)).toBeNull();
+    expect(section("Weak Spots").queryByText(/Weak spots cannot be ruled out/)).toBeNull();
+    expect(JSON.stringify(data)).toBe(frozen);
+  });
+
+  it("warns when G/60, a displayed key metric, is missing even at 1/17", () => {
+    render(<PlayerSnapshotPanel payload={gapProfile(mode, ["goals_per_60"])} selectedPlayerId={1} rankMode={mode}/>);
+    assertMissing("G/60", true);
+  });
+
+  it("lists first three ordered short labels and remainder exactly at 8/17, 8/16 and 8/15", () => {
+    const {rerender} = render(<PlayerSnapshotPanel payload={gapProfile(mode, [...nonKeyOrdinary].reverse())} selectedPlayerId={1} rankMode={mode}/>);
+    const names = "A1+A2/60, A1/60, oiGF% and 5 more";
+    assertMissing(names, false); // 8/17 default
+    rerender(<PlayerSnapshotPanel payload={gapProfile(mode, nonKeyOrdinary, ["blocks_per_60"])} selectedPlayerId={1} rankMode={mode}/>);
+    assertMissing(names, false); // exactly half: 8 of 16, no missing displayed key
+    rerender(<PlayerSnapshotPanel payload={gapProfile(mode, nonKeyOrdinary, ["blocks_per_60", "hits_per_60"])} selectedPlayerId={1} rankMode={mode}/>);
+    assertMissing(names, true); // strictly more than half: 8/15, no missing displayed key
+  });
+
+  it("names exactly three missing stats in column order with no remainder", () => {
+    render(<PlayerSnapshotPanel payload={gapProfile(mode, ["sax_percentage", "on_ice_gf_percentage", "assists_per_60"])} selectedPlayerId={1} rankMode={mode}/>);
+    assertMissing("A1+A2/60, oiGF%, SAX%", false);
+  });
+
+  it("keeps true zero a weakness, names SAX% in the profile, and doesn't call known weakness absent", () => {
+    const data = gapProfile(mode, ["sax_percentage"]);
+    const zero = data.rows[0].metrics.blocks_per_60.rankScopes![mode]!;
+    Object.assign(zero, {rank:zero.qualifiedPeerCount, percentile:0});
+    render(<PlayerSnapshotPanel payload={data} selectedPlayerId={1} rankMode={mode}/>);
+    expect(section("Profile Read").getByText(/weakest visible area is.*0\.0%/)).toBeTruthy();
+    expect(section("Profile Read").getByText(/No (Overall|Deployment) value: SAX%\./)).toBeTruthy();
+    expect(section("Weak Spots").getByText(/0\.0% (overall|deployment) percentile/)).toBeTruthy();
+    expect(section("Weak Spots").queryByText(/No sub-40th/)).toBeNull();
+  });
+});
+
+describe.each(["overall","deployment"] as const)("56B R2 all ordinary values blank in %s", mode => {
+  it("starts Weak Spots with named gaps, not a claim about nonexistent ordinary values", () => {
+    const data = defaultProfile();
+    for (const cell of Object.values(data.rows[0].metrics)) {
+      if (defaultCompositeKeys.has(cell.metricKey)) continue;
+      cell.rankScopes![mode]=null;
+    }
+    render(<PlayerSnapshotPanel payload={data} selectedPlayerId={1} rankMode={mode}/>);
+    const label = mode==="overall"?"Overall":"Deployment";
+    const detail=`No ${label} value: G/60, P/60, ixG/60 and 14 more. Weak spots cannot be ruled out.`;
+    expect(section("Weak Spots").getByText(detail)).toBeTruthy();
+    expect(section("Weak Spots").queryByText(/No sub-40th percentile/)).toBeNull();
+    expect(section("Profile Read").getByText((value)=>value.includes(detail))).toBeTruthy();
   });
 });

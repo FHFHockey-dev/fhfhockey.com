@@ -117,9 +117,14 @@ const SNAPSHOT_COMPOSITE_METRICS = new Set([
   "shoot_first_score", "pass_first_score", "play_driver_score", "results_luck_index",
 ]);
 
-function missingScope(entries: SnapshotMetricCell[]) {
-  return !entries.length || entries.some((entry) =>
-    !SNAPSHOT_COMPOSITE_METRICS.has(entry.cell.metricKey) && entry.scope == null);
+function missingScope(entries: SnapshotMetricCell[], displayedMetrics: SnapshotMetricCell[], mode: SnapshotRankMode) {
+  const ordinary = entries.filter((entry) => !SNAPSHOT_COMPOSITE_METRICS.has(entry.cell.metricKey));
+  const missing = ordinary.filter((entry) => entry.scope == null);
+  const names = missing.slice(0, 3).map((entry) => entry.cell.shortLabel).join(", ");
+  const detail = missing.length ? `No ${displayMode(mode)} value: ${names}${missing.length > 3 ? ` and ${missing.length - 3} more` : ""}.` : "";
+  const uncertain = missing.length * 2 > ordinary.length ||
+    displayedMetrics.some((entry) => missing.includes(entry));
+  return { missing: !entries.length || missing.length > 0, detail, uncertain, allOrdinaryMissing: ordinary.length > 0 && missing.length === ordinary.length };
 }
 
 function caveats(row: PlayerMatrixRow) {
@@ -144,23 +149,23 @@ function caveats(row: PlayerMatrixRow) {
   return Array.from(notes).slice(0, 5);
 }
 
-function profileSummary(entries: SnapshotMetricCell[], rankMode: SnapshotRankMode) {
+function profileSummary(entries: SnapshotMetricCell[], rankMode: SnapshotRankMode, gaps: ReturnType<typeof missingScope>) {
   const strengths = topStrengths(entries);
   const weak = weakSpots(entries);
-  const missing = missingScope(entries);
+  const detail = gaps.detail + (gaps.uncertain && !weak.length ? " Weak spots cannot be ruled out." : "");
   if (!strengths.length) {
-    return missing ? `None of these stats have a ${displayMode(rankMode)} value.`
-      : "No live strengths are available for this filter set.";
+    return detail || (gaps.missing ? `None of these stats have a ${displayMode(rankMode)} value.`
+      : "No live strengths are available for this filter set.");
   }
 
   const leader = strengths[0];
   const strengthText = `${leader.cell.fullLabel} (${formatPercentile(leader.scope.percentile)} ${scopeLabel(rankMode)})`;
   if (!weak.length) {
-    return missing
-      ? `Best live signal is ${strengthText}. Some stats have no ${displayMode(rankMode)} value. Weak spots cannot be ruled out.`
+    return gaps.missing
+      ? `Best live signal is ${strengthText}.${detail ? " " + detail : ""}`
       : `Best live signal is ${strengthText}; no major weak spot appears in the visible metric set.`;
   }
-  return `Best live signal is ${strengthText}; weakest visible area is ${weak[0].cell.fullLabel} (${formatPercentile(weak[0].scope.percentile)} ${scopeLabel(rankMode)}).${missing ? ` Some stats have no ${displayMode(rankMode)} value.` : ""}`;
+  return `Best live signal is ${strengthText}; weakest visible area is ${weak[0].cell.fullLabel} (${formatPercentile(weak[0].scope.percentile)} ${scopeLabel(rankMode)}).${detail ? " " + detail : ""}`;
 }
 
 function sourceState(cell: PlayerMatrixMetricCell) {
@@ -322,9 +327,9 @@ export default function PlayerSnapshotPanel({
   const entries = metricEntries(row, rankMode, context);
   const strengths = topStrengths(entries);
   const weaknesses = weakSpots(entries);
-  const missing = missingScope(entries);
   const caveatItems = caveats(row);
   const metricCells = snapshotMetricCells(entries);
+  const gaps = missingScope(entries, metricCells, rankMode);
   const cards = compositeCards(row);
 
   return (
@@ -379,13 +384,13 @@ export default function PlayerSnapshotPanel({
 
       <section className={styles.snapshotProfile}>
         <h3>Profile Read</h3>
-        <p>{profileSummary(entries, rankMode)}</p>
+        <p>{profileSummary(entries, rankMode, gaps)}</p>
       </section>
 
       <MetricList
         title="Live Strengths"
         cells={strengths}
-        emptyText={missing ? `${unavailablePercentile(rankMode)} for the visible metric set.` : "No live strengths are available for this filter set."}
+        emptyText={gaps.missing ? `${unavailablePercentile(rankMode)} for the visible metric set.` : "No live strengths are available for this filter set."}
         mode="strength"
         rankMode={rankMode}
       />
@@ -393,7 +398,9 @@ export default function PlayerSnapshotPanel({
       <MetricList
         title="Weak Spots"
         cells={weaknesses}
-        emptyText={missing ? `${unavailablePercentile(rankMode)} for some or all metrics; weak spots cannot be ruled out.` : "No sub-40th percentile weak spot appears in the visible metric set."}
+        emptyText={gaps.missing
+          ? `${gaps.allOrdinaryMissing ? gaps.detail : "No sub-40th percentile weak spot among the stats with a value." + (gaps.detail ? " " + gaps.detail : "")}${gaps.uncertain ? " Weak spots cannot be ruled out." : ""}`
+          : "No sub-40th percentile weak spot appears in the visible metric set."}
         mode="weakness"
         rankMode={rankMode}
       />

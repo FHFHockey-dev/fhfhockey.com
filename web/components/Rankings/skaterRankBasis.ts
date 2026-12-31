@@ -291,7 +291,8 @@ export function snapshotRankBasis(row: PlayerMatrixRow, mode: Mode, context?: Sk
     } else if (cohort) {
       // The card labels this fallback separately as a current-cohort percentile.
       evidence.push(...readValue(row, { ...cell, rankScopes: undefined }, mode, context));
-    } else if (cell.rank != null || cell.percentile != null || cell.rankScopes?.[mode]) {
+    } else if (cell.rank != null || cell.percentile != null ||
+      cell.rankScopes?.[mode]?.rank != null || cell.rankScopes?.[mode]?.percentile != null) {
       evidence.push({ pool: null });
     }
   }
