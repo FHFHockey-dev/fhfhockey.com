@@ -1,6 +1,8 @@
 // /Users/tim/Desktop/fhfhockey.com/web/pages/goalies.js
 
 import React, { useEffect, useMemo, useState } from "react";
+import Head from "next/head";
+import Link from "next/link";
 import Fetch from "lib/cors-fetch";
 import supabase from "lib/supabase";
 import GoalieList from "components/GoaliePage/GoalieList";
@@ -881,10 +883,15 @@ const GoalieTrends = () => {
 
   return (
     <div className={styles.pageContainer}>
+      <Head>
+        <title>Variance Goalies | FHFHockey</title>
+        <meta name="description" content="Goalie variance leaderboard and metrics for the selected window." />
+      </Head>
       <div className={styles.headerWrapper}>
         <h1 className={styles.pageTitle}>
-          NHL <span className={styles.spanColorBlue}>Goalie</span> Stats
+          Variance <span className={styles.spanColorBlue}>Goalies</span>
         </h1>
+        <Link href="/variance">Back to Variance</Link>
       </div>
 
       <div className={styles.controlsWrapper}>
