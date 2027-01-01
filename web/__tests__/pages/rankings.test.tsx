@@ -1649,6 +1649,16 @@ describe("RankingsPage interactions", () => {
     vi.unstubAllGlobals();
   });
 
+  it("CW1604 R4 goalie card describes stored season share as observed starts and keeps the displayed value",()=>{
+    routerState.query={entity:"goalies",tab:"rankings",selected_goalie:"31"};
+    render(<RankingsPage/>);
+    const card=within(screen.getByLabelText("Goalie snapshot"));
+    expect(card.getByText(/Role source: season starts so far divided by team games so far/)).toBeTruthy();
+    expect(card.getByText(/Season starts so far \/ team games so far: 3.2%/)).toBeTruthy();
+    expect(card.queryByText(/projected season start share/i)).toBeNull();
+    expect(screen.getByText(/Roles use this season’s starts so far, divided by the team’s games so far/)).toBeTruthy();
+  });
+
   it("CW1604 R3 withholds builder metadata outside development but retains it for developer inspection",()=>{
     vi.stubEnv("NODE_ENV","production");
     try {
@@ -2444,7 +2454,7 @@ describe("RankingsPage interactions", () => {
       screen.getByRole("heading", { name: "Goalie Rankings Matrix" }),
     ).toBeTruthy();
     expect(screen.getAllByText("Trent Miner").length).toBeGreaterThan(0);
-    expect(screen.getByText(/Roles come from projected season start share/)).toBeTruthy();
+    expect(screen.getByText(/Roles use this season’s starts so far, divided by the team’s games so far/)).toBeTruthy();
     expect(screen.getByLabelText("Goalie snapshot")).toBeTruthy();
     expect(screen.getByRole("complementary", { name: "Comparison context" })).toBeTruthy();
     expect(
@@ -2453,7 +2463,7 @@ describe("RankingsPage interactions", () => {
       ).length,
     ).toBeGreaterThan(0);
     expect(screen.getByRole("heading", { name: "Why He Stands Out" })).toBeTruthy();
-    expect(screen.getByText(/Start share: 3.2%/)).toBeTruthy();
+    expect(screen.getByText(/Season starts so far \/ team games so far: 3.2%/)).toBeTruthy();
     expect(screen.getByText(/Role confidence: medium/)).toBeTruthy();
     expect(screen.getByText(/Raw window start share: 30.0%/)).toBeTruthy();
     expect(screen.getByText(/Adjusted core start share: 30.0%/)).toBeTruthy();
@@ -2485,7 +2495,7 @@ describe("RankingsPage interactions", () => {
     expect(
       within(screen.getByLabelText("Goalie snapshot")).getByText("Casey DeSmith"),
     ).toBeTruthy();
-    expect(screen.getByText(/Start share: 22.0%/)).toBeTruthy();
+    expect(screen.getByText(/Season starts so far \/ team games so far: 22.0%/)).toBeTruthy();
     expect(swrMock).toHaveBeenCalledWith(
       expect.stringMatching(/^\/api\/v1\/contextual-rankings\/goalies\?/),
     );

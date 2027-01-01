@@ -12,7 +12,7 @@ import {
 
 import { formatCaveats } from "./caveatLabels";
 import {methodologyHeaderText} from "./skaterMetricMethodology";
-import {goalieMetricMethodology,type GoalieMethodologyFilters} from "./goalieMetricMethodology";
+import {goalieMetricMethodology,goalieVisitorSampleFloor,type GoalieMethodologyFilters} from "./goalieMetricMethodology";
 import ScoreText from "./ScoreText";
 import ScrollRegion from "./ScrollRegion";
 
@@ -255,7 +255,7 @@ export default function GoalieMatrixTable({
                     }
                     title={(() => {
                       const contract = goalieMetricMethodology(methodologyFilters,payload,column.metricKey);
-                      const description = column.metricKey === "start_share" ? contract.metricNote ?? column.label : column.description;
+                      const description = column.metricKey === "start_share" ? contract.metricNote ?? column.label : column.metricKey === "gsaa_per_60" ? column.description.replace(" (decision 10)", "") : column.description;
                       return [description, methodologyHeaderText(contract)].filter(Boolean).join("\n");
                     })()}
                   >
@@ -342,9 +342,8 @@ export default function GoalieMatrixTable({
         </table>
       </ScrollRegion>
       <div className={styles.inlineNotice}>
-        {payload?.meta.sampleFloor ? `${payload.meta.sampleFloor.label} ` : ""}
-        Roles come from projected season start share when available, otherwise
-        from this window&apos;s starts among each team&apos;s top two goalies.
+        {payload?.meta.sampleFloor ? `${goalieVisitorSampleFloor(payload)} ` : ""}
+        Roles use this season’s starts so far, divided by the team’s games so far when available; otherwise verified starts in the latest team’s selected game window.
         Workload notes are estimates, not injury news.
         {payload?.meta.sourceWarnings.length
           ? ` Data notes: ${formatCaveats(payload.meta.sourceWarnings)}.`

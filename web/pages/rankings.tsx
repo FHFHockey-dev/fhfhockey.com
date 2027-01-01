@@ -8,7 +8,7 @@ import { formatCaveat, formatCaveats } from "components/Rankings/caveatLabels";
 import DeploymentTiersPanel from "components/Rankings/DeploymentTiersPanel";
 import ExperimentalToolkitPanel from "components/Rankings/ExperimentalToolkitPanel";
 import GoalieMatrixTable from "components/Rankings/GoalieMatrixTable";
-import {goalieMetricMethodology} from "components/Rankings/goalieMetricMethodology";
+import {goalieMetricMethodology,goalieVisitorRoleNote} from "components/Rankings/goalieMetricMethodology";
 import { ServedRoleObservation } from "components/Rankings/SkaterRoleObservation";
 import PlayerMatrixTable from "components/Rankings/PlayerMatrixTable";
 import {skaterMetricMethodology,formatMethodologyNotes} from "components/Rankings/skaterMetricMethodology";
@@ -627,7 +627,7 @@ function goalieResultSummary(
       ? "all goalie roles"
       : (payload.rows[0]?.role.deploymentLabel ?? filters.goalieRole);
   const season = String(payload.request.season).replace(/^(\d{4})(\d{4})$/, "$1–$2");
-  return `${season} performance · Sorted by ${sortMetric?.label ?? payload.request.metric} percentile · ${window} · ${role} · Min ${payload.request.minStarts} starts · Min ${payload.request.minShots} shots`;
+  return `${season} performance · Sorted by ${sortMetric?.label ?? payload.request.metric} percentile · ${window} · ${role} · Min ${payload.request.minStarts} starts · Min ${payload.request.minShots} shots${payload.request.strength === "5v5" ? " (all situations)" : ""}`;
 }
 
 function teamResultSummary(payload: TeamMatrixResponse | undefined) {
@@ -805,7 +805,7 @@ function GoalieSnapshotPanel({
             Role source:{" "}
             {row.role.deploymentSource ===
             "goalie_start_projections.season_start_pct"
-              ? "projected season start share"
+              ? "season starts so far divided by team games so far"
               : row.role.deploymentSource === "adjusted_core_start_share"
                 ? "inferred top-two/core start share"
                 : row.role.deploymentSource ===
@@ -813,7 +813,7 @@ function GoalieSnapshotPanel({
                   ? "selected-window team start share"
                   : "Source Pending"}
           </li>
-          <li>Start share: {pctValue(row.role.seasonStartShare)}</li>
+          <li>Season starts so far / team games so far: {pctValue(row.role.seasonStartShare)}</li>
           <li>Raw window start share: {pctValue(row.role.rawStartShare)}</li>
           <li>
             Adjusted core start share: {pctValue(row.role.adjustedStartShare)}
@@ -822,7 +822,7 @@ function GoalieSnapshotPanel({
           <li>Excluded non-core starts: {row.role.excludedTeamStarts}</li>
           <li>Start probability: {pctValue(row.role.startProbability)}</li>
           {row.role.roleNotes.map((note) => (
-            <li key={note}>{note}</li>
+            <li key={note}>{goalieVisitorRoleNote(note)}</li>
           ))}
           {(payload.meta.sourceWarnings.length
             ? payload.meta.sourceWarnings

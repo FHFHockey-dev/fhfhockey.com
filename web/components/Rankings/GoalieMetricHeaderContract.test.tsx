@@ -48,3 +48,8 @@ it("CW1604 R4 season share is observed starts divided by team games, not a forec
   expect(goalieMetricMethodology(undefined,payload,"start_share").metricNote).toBe("This season’s starts so far, divided by the team’s games so far.");
   expect(goalieMetricMethodology(undefined,{...payload,request:{...payload.request,window:"last10"}},"start_share").metricNote).toBe("Verified starts divided by latest-team starts in the selected window.");
 });
+it("CW1604 R4 goalie 5v5 labels actual all-situation minimum and hides internal GSAA decision number",()=>{
+  const payload={success:true,request:{season:20252026,window:"last10",strength:"5v5",metric:"gsaa_per_60",sortDirection:"desc",minStarts:2,minShots:100},rows:[],meta:{sourcePendingMetricContracts:[],sourceTables:[],strength:"5v5",sampleFloor:{minStarts:2,minShots:100,label:"Ranked at 2+ starts and 100+ shots against; lower rows show Insufficient sample."},sourceQualityFlags:[],sourceWarnings:[],metricColumns:[{metricKey:"gsaa_per_60",label:"5v5 GSAA/60",description:"GSAA per 60 NST minutes (decision 10).",source:"NST",lowerIsBetter:false}],rowCount:0,totalRankedRows:0,page:1,pageCount:1,pageSize:10}} as unknown as GoalieMatrixResponse;
+  render(<GoalieMatrixTable payload={payload} isLoading={false} selectedGoalieId={null} onSortMetric={noop} onPageChange={noop} onPageSizeChange={noop} onSelectGoalie={noop}/>);
+  const title=screen.getByRole("button",{name:/GSAA\/60/}).getAttribute("title");expect(title).toContain("Min 100 shots (all situations)");expect(title).not.toContain("decision 10");expect(title).toContain("Per: 60 5v5 NST minutes");
+});
