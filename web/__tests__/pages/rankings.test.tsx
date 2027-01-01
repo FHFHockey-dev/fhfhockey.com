@@ -2624,4 +2624,22 @@ describe("RankingsPage interactions", () => {
       ),
     ).toBe(true);
   });
+  it("C8 goalie snapshot and Compare hide ineligible percentiles without changing the source row",()=>{
+    const original=goaliePayload.rows[0].metrics;
+    const fixture=structuredClone(original);
+    for(const cell of Object.values(fixture)) Object.assign(cell,{qualifiedPeerCount:4,percentile:99.6});
+    goaliePayload.rows[0].metrics=fixture;
+    const frozen=JSON.stringify(goaliePayload);
+    try {
+      routerState.query={entity:"goalies",tab:"rankings",selected_goalie:"31"};
+      render(<RankingsPage/>);
+      const snapshot=within(screen.getByLabelText("Goalie snapshot"));
+      expect(snapshot.getByText("No live goalie percentile signal is available in this context.")).toBeTruthy();
+      expect(snapshot.getAllByText(/N\/A.*#.*Very small peer group/).length).toBeGreaterThan(0);
+      const compare=within(screen.getByRole("complementary",{name:"Comparison context"}));
+      expect(compare.getAllByText(/N\/A percentile.*Very small peer group/).length).toBeGreaterThan(0);
+      expect(JSON.stringify(goaliePayload)).toBe(frozen);
+    } finally {goaliePayload.rows[0].metrics=original;}
+  });
+
 });

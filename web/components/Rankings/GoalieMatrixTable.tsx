@@ -2,12 +2,11 @@ import type {
   GoalieMatrixMetricKey,
   GoalieMatrixResponse,
 } from "lib/rankings/goalieMatrix";
-import { formatToiClock } from "lib/rankings/rankingFormatters";
+import { formatToiClock, formatQualifiedPercentile, qualifiedPeerCaution } from "lib/rankings/rankingFormatters";
 import type { ContextualRankingsSortDirection } from "lib/rankings/rankingTypes";
 import type { RankingsFilterState } from "lib/rankings/rankingUrlState";
 
 import {
-  formatPercentileScore,
   getScoreTileTone,
 } from "./matrixScoreFormatting";
 
@@ -105,11 +104,14 @@ function GoalieMetricCell({
     cell.qualifiedPeerCount === 0 || cell.rawValue == null || cell.percentile == null;
   const effectiveStaleSource = staleSource && !unavailable;
   const state = goalieMetricState(cell, row, effectiveStaleSource);
+  const percentileLabel = formatQualifiedPercentile(cell.percentile, cell.qualifiedPeerCount);
+  const peerCaution = cell.percentile != null ? qualifiedPeerCaution(cell.qualifiedPeerCount) : null;
   const title = [
     column.label,
     cell.formattedValue ? `Value ${cell.formattedValue}` : null,
     cell.rank == null ? null : `Rank ${cell.rank}`,
-    cell.percentile == null ? null : `Percentile ${cell.percentile.toFixed(1)}%`,
+    cell.percentile == null ? null : `Percentile ${percentileLabel}`,
+    peerCaution,
     column.lowerIsBetter ? "Lower raw values are better" : null,
     effectiveStaleSource
       ? "Snapshot is older than latest available goalie matrix snapshot"
@@ -122,7 +124,6 @@ function GoalieMetricCell({
     row.warnings.length ? `Caveats: ${formatCaveats(row.warnings)}` : null,
     column.source,
   ].filter(Boolean).join(" | ");
-  const percentileLabel = formatPercentileScore(cell.percentile);
   const rankLabel = cell.rank == null ? "–" : `#${cell.rank}`;
   const primaryLabel =
     displayMode === "raw_rank"
@@ -138,7 +139,7 @@ function GoalieMetricCell({
     <td>
       <div
         className={`${styles.matrixMetricCell} ${
-          unavailable ? styles.scoreToneMuted : getScoreTileTone(cell.percentile)
+          unavailable || percentileLabel === "N/A" ? styles.scoreToneMuted : getScoreTileTone(cell.percentile)
         }`}
         title={title}
         aria-label={title}
@@ -154,6 +155,7 @@ function GoalieMetricCell({
               {unavailable ? "N/A" : rankLabel}
             </span>
           ) : null}
+          {peerCaution ? <small title={peerCaution}>{typeof cell.qualifiedPeerCount === "number" && Number.isSafeInteger(cell.qualifiedPeerCount) && cell.qualifiedPeerCount >= 0 ? `${cell.qualifiedPeerCount < 5 ? "Very small" : "Small"}: ${cell.qualifiedPeerCount} peers` : peerCaution}</small> : null}
           <span className={styles.metricValueLine}>
             {insufficientSample && cell.formattedValue
               ? cell.formattedValue

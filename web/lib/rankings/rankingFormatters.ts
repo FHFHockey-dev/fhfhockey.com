@@ -27,6 +27,24 @@ export function skaterPeerCaution(peers: number | null | undefined) {
   return `${peers < 5 ? "Very small" : "Small"} peer group: ${peers} qualified peers`;
 }
 
+// Goalie and team publication rows already supply the exact qualified count.
+// Old cached answers or malformed counts cannot establish that a percentile is displayable.
+function knownQualifiedPeerCount(peers: number | null | undefined): peers is number {
+  return typeof peers === "number" && Number.isSafeInteger(peers) && peers >= 0;
+}
+
+export function formatQualifiedPercentile(value: number | null | undefined, peers: number | null | undefined) {
+  return knownQualifiedPeerCount(peers) ? formatSkaterPercentile(value, peers) : "N/A";
+}
+
+export function hasVisibleQualifiedPercentile(value: number | null | undefined, peers: number | null | undefined) {
+  return formatQualifiedPercentile(value, peers) !== "N/A";
+}
+
+export function qualifiedPeerCaution(peers: number | null | undefined) {
+  return knownQualifiedPeerCount(peers) ? skaterPeerCaution(peers) : "Peer count unknown";
+}
+
 export const SKATER_ROLE_WINDOW_HELP =
   "Observed roles use team games in the selected window; production uses the player's own appearances. Roles without enough observed evidence may be unavailable.";
 

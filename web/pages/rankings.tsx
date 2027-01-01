@@ -67,6 +67,9 @@ import type { ContextualRankingsMetadataResponse } from "lib/rankings/rankingMet
 import type { ContextualRankingSnapshotResponse } from "lib/rankings/snapshot";
 import {
   formatPercentile,
+  formatQualifiedPercentile,
+  hasVisibleQualifiedPercentile,
+  qualifiedPeerCaution,
   SKATER_ROLE_WINDOW_HELP,
   formatToiClock,
 } from "lib/rankings/rankingFormatters";
@@ -881,12 +884,12 @@ function GoalieSnapshotPanel({
       text:
         cell?.rank == null
           ? "Source pending"
-          : `${compactPercent(cell.percentile)} · #${cell.rank}`,
+          : `${formatQualifiedPercentile(cell.percentile, cell.qualifiedPeerCount)} · #${cell.rank}${qualifiedPeerCaution(cell.qualifiedPeerCount) ? " · " + qualifiedPeerCaution(cell.qualifiedPeerCount) : ""}`,
     };
   });
   const bestMetric = payload.meta.metricColumns
     .map((column) => ({ column, cell: row.metrics[column.metricKey] }))
-    .filter((entry) => entry.cell?.percentile != null)
+    .filter((entry) => hasVisibleQualifiedPercentile(entry.cell?.percentile, entry.cell?.qualifiedPeerCount))
     .sort((a, b) => (b.cell.percentile ?? 0) - (a.cell.percentile ?? 0))[0];
 
   return (
@@ -932,7 +935,7 @@ function GoalieSnapshotPanel({
         <h3>Why He Stands Out</h3>
         <p>
           {bestMetric
-            ? `${bestMetric.column.label} leads the visible goalie profile at ${compactPercent(bestMetric.cell.percentile)} with a raw value of ${bestMetric.cell.formattedValue ?? "N/A"}.`
+            ? `${bestMetric.column.label} leads the visible goalie profile at ${formatQualifiedPercentile(bestMetric.cell.percentile, bestMetric.cell.qualifiedPeerCount)} with a raw value of ${bestMetric.cell.formattedValue ?? "N/A"}.${qualifiedPeerCaution(bestMetric.cell.qualifiedPeerCount) ? " " + qualifiedPeerCaution(bestMetric.cell.qualifiedPeerCount) + "." : ""}`
             : "No live goalie percentile signal is available in this context."}
         </p>
       </section>

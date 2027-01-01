@@ -1,6 +1,6 @@
 import SkaterRoleObservation from "./SkaterRoleObservation";
 import type { ContextualRankingComparisonResponse } from "lib/rankings/comparison";
-import { formatPercentile, formatSkaterPercentile, skaterPeerCaution, formatSampleConfidence, formatSampleMinimums, formatToiClock } from "lib/rankings/rankingFormatters";
+import { formatPercentile, formatSkaterPercentile, skaterPeerCaution, formatQualifiedPercentile, qualifiedPeerCaution, formatSampleConfidence, formatSampleMinimums, formatToiClock } from "lib/rankings/rankingFormatters";
 import type { TrendingResponse } from "lib/rankings/trending";
 
 import { formatCaveat, formatCaveats } from "./caveatLabels";
@@ -78,16 +78,19 @@ function caveatLabel(subject: ComparisonSubject, row: ComparisonRow | null) {
   return formatCaveats(Array.from(caveats).slice(0, 3));
 }
 
-function metricLabel(cell: ComparisonMetricCell | undefined, isSkater: boolean) {
+function metricLabel(cell: ComparisonMetricCell | undefined, entity: ContextualRankingComparisonResponse["request"]["entity"]) {
+  const isSkater = entity === "skaters";
+  const strictPeers = entity === "goalies";
   if (!cell) return "Metric unavailable";
   const value = cell.formattedValue ?? "N/A";
   const percentile =
-    cell.percentile == null ? "no percentile" : `${isSkater ? formatSkaterPercentile(cell.percentile, cell.qualifiedPeerCount) : formatPercentile(cell.percentile)} percentile`;
+    strictPeers ? `${formatQualifiedPercentile(cell.percentile, cell.qualifiedPeerCount)} percentile`
+      : cell.percentile == null ? "no percentile" : `${isSkater ? formatSkaterPercentile(cell.percentile, cell.qualifiedPeerCount) : formatPercentile(cell.percentile)} percentile`;
   const rank =
     cell.rank == null
       ? "unranked"
       : `rank ${cell.rank} of ${cell.qualifiedPeerCount ?? "unknown"}`;
-  const caution = isSkater && cell.percentile != null ? skaterPeerCaution(cell.qualifiedPeerCount) : null;
+  const caution = strictPeers && cell.percentile != null ? qualifiedPeerCaution(cell.qualifiedPeerCount) : isSkater && cell.percentile != null ? skaterPeerCaution(cell.qualifiedPeerCount) : null;
   return `${value} - ${percentile}, ${rank}${caution ? " · " + caution : ""}`;
 }
 
@@ -176,7 +179,7 @@ export default function ComparisonSummaryPanel({
                     </div>
                     <div>
                       <dt>Metric</dt>
-                      <dd>{metricLabel(cell, payload.request.entity === "skaters")}</dd>
+                      <dd>{metricLabel(cell, payload.request.entity)}</dd>
                     </div>
                     <div>
                       <dt>Sample</dt>

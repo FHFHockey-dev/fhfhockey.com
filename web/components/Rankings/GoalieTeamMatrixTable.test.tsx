@@ -551,7 +551,7 @@ describe("GoalieMatrixTable and TeamMatrixTable", () => {
     expect(screen.getAllByLabelText("Source pending").length).toBeGreaterThan(0);
     expect(screen.getByLabelText("Goalie source state legend")).toBeTruthy();
     expect(screen.getAllByText("N/A").length).toBeGreaterThan(0);
-    expect(screen.getByLabelText(/SV%.*Value \.925.*Rank 3.*Percentile 88\.4%/)).toBeTruthy();
+    expect(screen.getByLabelText(/SV%.*Value \.925.*Rank 3.*Percentile 88%/)).toBeTruthy();
     const selectGoalie = screen.getByRole("button", {
       name: "Select Test Goalie",
     });
@@ -777,5 +777,23 @@ describe("GoalieMatrixTable and TeamMatrixTable", () => {
         /Fwd Top Load.*Line usage no data; 0 resolved games; latest none.*Line-usage coverage: Forward lines unresolved/,
       ),
     ).toBeTruthy();
+  });
+});
+
+describe("C8 goalie percentile display",()=>{
+  it.each([[4,99.6,"N/A"],[5,99.6,"99%"],[9,0.4,"1%"],[10,49.5,"50%"],[10,100,"100%"],[10,0,"0%"],[undefined,90,"N/A"],[NaN,90,"N/A"],[-1,90,"N/A"]] as const)("keeps honest goalie presentation %s %s", (count,percentile,label)=>{
+    const fixture=structuredClone(goaliePayload), cell=fixture.rows[0].metrics.save_percentage;
+    Object.assign(cell,{qualifiedPeerCount:count,percentile,rank:3});
+    const before=JSON.stringify(fixture);
+    render(<GoalieMatrixTable payload={fixture} isLoading={false} selectedGoalieId={31} onSelectGoalie={vi.fn()} onSortMetric={vi.fn()} onPageChange={vi.fn()} onPageSizeChange={vi.fn()} displayMode="both"/>);
+    const element=screen.getByLabelText(/SV%.*Value \.925.*Rank 3/);
+    expect(element.querySelector("strong")?.textContent).toBe(label);
+    expect(element.textContent).toContain("#3");
+    expect(element.textContent).toContain(".925");
+    expect(element.getAttribute("title")).toContain("Percentile "+label);
+    if(label==="N/A") expect(element.className).toMatch(/scoreToneMuted/);
+    if(count===4 || count===5 || count===9) expect(element.textContent).toContain(count+" peers");
+    if(count===undefined || count===-1 || Number.isNaN(count)) expect(element.textContent).toContain("Peer count unknown");
+    expect(JSON.stringify(fixture)).toBe(before);
   });
 });
