@@ -11,6 +11,8 @@ import {
 } from "./matrixScoreFormatting";
 
 import { formatCaveats } from "./caveatLabels";
+import {methodologyHeaderText} from "./skaterMetricMethodology";
+import {goalieMetricMethodology,type GoalieMethodologyFilters} from "./goalieMetricMethodology";
 import ScoreText from "./ScoreText";
 import ScrollRegion from "./ScrollRegion";
 
@@ -30,6 +32,7 @@ type GoalieMatrixTableProps = {
   onSelectGoalie: (goalieId: number) => void;
   displayMode?: RankingsFilterState["displayMode"];
   density?: RankingsFilterState["density"];
+  methodologyFilters?: GoalieMethodologyFilters;
 };
 
 function sortDirectionForMetric(args: {
@@ -209,6 +212,7 @@ export default function GoalieMatrixTable({
   onSelectGoalie,
   displayMode = "both",
   density = "detailed",
+  methodologyFilters,
 }: GoalieMatrixTableProps) {
   const metricColumnCount = payload?.meta.metricColumns.length ?? 0;
   const colSpan = 10 + metricColumnCount;
@@ -249,7 +253,7 @@ export default function GoalieMatrixTable({
                         }),
                       )
                     }
-                    title={column.description}
+                    title={`${column.description} | ${methodologyHeaderText(goalieMetricMethodology(methodologyFilters,payload,column.metricKey))}`}
                   >
                     {column.label}
                   </button>
