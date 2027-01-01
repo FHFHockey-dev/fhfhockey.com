@@ -392,7 +392,7 @@ describe("PlayerMatrixTable", () => {
     expect(screen.queryByText(scoreText("92%"))).toBeNull();
     expect(screen.queryByText("#4")).toBeNull();
     expect(screen.getByRole("button", { name: "P/60 Val descending" })).toBeTruthy();
-    expect(screen.getByText("xGA/60 Val")).toBeTruthy();
+    expect(screen.getByText("xGA/60 Val · lower is better")).toBeTruthy();
     expect(screen.getByText("3.20")).toBeTruthy();
     expect(screen.getByText("1.70")).toBeTruthy();
     expect(screen.getByLabelText("Points/60 value 3.20")).toBeTruthy();
@@ -1156,9 +1156,38 @@ describe("skater matrix metric header help categories", () => {
       expect(buttons.map(button => button.getAttribute("title"))).toEqual(expected);
       columns.forEach((column, index) => {
         const label = displayMode === "metric_value" ? `${column.shortLabel} Val` : column.shortLabel;
-        expect(buttons[index].querySelector("span")?.textContent).toBe(label);
+        expect(buttons[index].querySelector("span")?.textContent).toBe(label + (displayMode === "metric_value" && column.lowerIsBetter ? " · lower is better" : ""));
       });
     },
   );
 });
 
+
+it("T28 R2 rank view shows normalized higher direction only and distinguishes missing reasons", () => {
+  const row = payload.rows[0];
+  const clone = { ...payload, rows: [{ ...row, metrics: { ...row.metrics,
+    points_per_60: { ...row.metrics.points_per_60, rank: null, percentile: null, rankScopes: undefined, rankUnavailableReason: "too_few_games" },
+    xga_per_60: { ...row.metrics.xga_per_60, rawValue: null, formattedValue: null, rank: null, percentile: null, rankScopes: undefined, sampleConfidence: "low" as const },
+  }}] } as PlayerMatrixResponse;
+  render(<PlayerMatrixTable payload={clone} isLoading={false} selectedPlayerId={1} onSelectPlayer={vi.fn()} onSortMetric={vi.fn()} onPageChange={vi.fn()} onPageSizeChange={vi.fn()} />);
+  expect(screen.getByText("Higher percentiles are always better.")).toBeTruthy();
+  expect(screen.queryByText(/lower is better/i)).toBeNull();
+  expect(screen.getByText("Too few games")).toBeTruthy();
+  expect(screen.getByLabelText(/Points\/60.*Too few games/)).toBeTruthy();
+  expect(screen.getByText("Not available")).toBeTruthy();
+});
+
+it("T28 raw values keep actual zero and never call an available value missing for its GP rank", () => {
+  const row = payload.rows[0];
+  const clone = {...payload,rows:[{...row,metrics:{...row.metrics,
+    points_per_60:{...row.metrics.points_per_60,rawValue:0,formattedValue:"0.00",percentile:null,rank:null,rankScopes:undefined,rankUnavailableReason:"too_few_games" as const},
+    xga_per_60:{...row.metrics.xga_per_60,rawValue:null,formattedValue:null,rank:null,percentile:null,rankScopes:undefined},
+  }}]};
+  render(<PlayerMatrixTable payload={clone} isLoading={false} selectedPlayerId={1} displayMode="metric_value" onSelectPlayer={vi.fn()} onSortMetric={vi.fn()} onPageChange={vi.fn()} onPageSizeChange={vi.fn()} />);
+  expect(screen.getByText("0.00")).toBeTruthy();
+  expect(screen.getByText("Higher is better unless a column says otherwise.")).toBeTruthy();
+  expect(screen.getByText(/xGA\/60 Val.*lower is better/i)).toBeTruthy();
+  expect(screen.queryByText("Higher percentiles are always better.")).toBeNull();
+  expect(screen.queryByText("Too few games")).toBeNull();
+  expect(screen.getByText("Not available")).toBeTruthy();
+});

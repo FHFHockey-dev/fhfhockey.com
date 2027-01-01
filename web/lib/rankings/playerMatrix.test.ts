@@ -150,6 +150,51 @@ describe("playerMatrix", () => {
     buildEntityMetricRankingSurfacesMock.mockReset();
   });
 
+  it("T28 attributes a missing rank only to the same metric's proven GP floor", async () => {
+    buildContextualRankingsSurfacesMock.mockImplementation(async (request: ContextualRankingsRequest, metricKeys: string[]) => {
+      const surfaces = new Map();
+      const ids = request.entityIds ?? [1, 2, 3, 4, 5, 6, 7, 8, 9];
+      for (const metricKey of metricKeys) {
+        const metricRequest = {...request, metric: metricKey as ContextualRankingsRequest["metric"]};
+        const rows = ids.map(id => {
+          const row = rankingRow(id, metricRequest);
+          if (metricKey !== "xga_per_60") return row;
+          if (id === 5) return {...row, metric:{...row.metric, value:0,formattedValue:"0.00"}};
+          return {...row,
+            sample:{...row.sample, gamesPlayed:id===2 ? null : 2, minimumSampleMet:id===3},
+            warnings:id===4 ? [] : id===8 ? ["sample_below_minimum","metric_unavailable"] : ["sample_below_minimum"],
+            metric:{...row.metric, value:id===6 ? null : id===7 ? 0 : id===9 ? Number.NaN : row.metric.value, rawRank:null, percentile:null},
+          };
+        });
+        surfaces.set(metricKey, {success:true,request:metricRequest,rankings:rows,meta:{
+          generatedAt:"2026-06-08T00:00:00Z",snapshotDate:"2026-04-16",snapshotUpdatedAt:null,
+          latestAvailableSnapshotDate:"2026-04-16",snapshotSelectionReason:"latest_available",
+          sourceTable:"rolling_player_game_metrics",metric:{key:metricKey,displayName:metricKey,availabilityStatus:"available",
+          higherIsBetter:true,description:null,formulaDescription:null,applicableStrengthStates:[request.strength],
+          denominatorKey:null,denominatorDescription:null,sampleRequirements:null,methodologyVersion:null,methodologyUpdatedAt:null,sourceQualityFlags:[]},
+          unavailable:false,rowCount:rows.length,limit:request.limit,message:null
+        }});
+      }
+      return surfaces;
+    });
+    const response = await buildPlayerMatrixSurface(parsePlayerMatrixRequest({
+      season:"20252026", strength:"5v5",window:"last5",min_gp:"3",sort_metric:"points_per_60",
+      ranking_source:"fallback",metric_columns:"points_per_60,xga_per_60"
+    }));
+    const cell = (id:number) => response.rows.find(row=>row.entity.id===id)?.metrics.xga_per_60;
+    expect(cell(1)?.rankUnavailableReason).toBe("too_few_games");
+    expect(cell(2)?.rankUnavailableReason).toBeUndefined();
+    expect(cell(3)?.rankUnavailableReason).toBeUndefined();
+    expect(cell(4)?.rankUnavailableReason).toBeUndefined();
+    expect(cell(5)?.rawValue).toBe(0);
+    expect(cell(5)?.rankUnavailableReason).toBeUndefined();
+    expect(cell(6)?.rankUnavailableReason).toBeUndefined();
+    expect(cell(7)?.rawValue).toBe(0);
+    expect(cell(7)?.rankUnavailableReason).toBe("too_few_games");
+    expect(cell(8)?.rankUnavailableReason).toBeUndefined();
+    expect(cell(9)?.rankUnavailableReason).toBeUndefined();
+  });
+
   it("requests the full internal ranking set before paginating matrix rows", async () => {
     const compositeQuery = mockCompositeRows();
     const rollingQueries: Array<{ limit: ReturnType<typeof vi.fn>; range: ReturnType<typeof vi.fn> }> = [];

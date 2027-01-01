@@ -2051,6 +2051,69 @@ describe("RankingsPage interactions", () => {
     expect(screen.getByRole("button", { name: "Show controls" })).toBeTruthy();
   });
 
+  it.each([[10, 367, "Min 10 GP · Min 6:07 TOI"], [0, 0, "Min 0 GP · Min 0:00 TOI"]])("T28 shows the served active minimum instead of the registry floor (%i GP)", (gp, toi, label) => {
+    routerState.query = {season:"20252026",strength:"5v5", min_gp:String(gp),min_toi:String(toi)};
+    const defaultResponse = swrMock.getMockImplementation()!;
+    swrMock.mockImplementation((key: string | null) => key?.startsWith("/api/v1/contextual-rankings/matrix")
+      ? {data:{...matrixPayload,request:{...matrixPayload.request,minGp:gp,minToiSeconds:toi}},error:null,isLoading:false}
+      : defaultResponse(key));
+    render(<RankingsPage />);
+    fireEvent.click(screen.getByText("Legend & Methodology"));
+    expect(screen.getByText("Applicable strengths")).toBeTruthy();
+    expect(screen.getByText(text=>text.startsWith(String(label)))).toBeTruthy();
+  });
+
+  it("T28 Metric Explorer reports its matching served request and applicable strength", () => {
+    routerState.query={season:"20252026",tab:"metric_explorer",metric:"goals_per_60",window:"season",strength:"5v5",min_gp:"4",min_toi:"61"};
+    const defaultResponse=swrMock.getMockImplementation()!;
+    swrMock.mockImplementation((key:string|null)=>key?.startsWith("/api/v1/contextual-rankings?")
+      ? {data:{...explorerPayload,request:{...explorerPayload.request,season:20252026,metric:"goals_per_60",window:"season",strength:"5v5",minGp:4,minToiSeconds:61}},error:null,isLoading:false}
+      : defaultResponse(key));
+    render(<RankingsPage />);
+    fireEvent.click(screen.getByText("Legend & Methodology"));
+    const strength=screen.getByText("Applicable strengths");
+    expect(strength.parentElement?.textContent).toBe("Applicable strengths5V5");
+    expect(screen.getByText(/^Min 4 GP · Min 1:01 TOI/)).toBeTruthy();
+    expect(screen.queryByText(/^Selected:/)).toBeNull();
+  });
+
+  it("T28 R2 an unavailable matching explorer echo is selected only", () => {
+    routerState.query={season:"20252026",tab:"metric_explorer",metric:"goals_per_60",window:"season",strength:"5v5",min_gp:"4",min_toi:"61"};
+    const defaultResponse=swrMock.getMockImplementation()!;
+    swrMock.mockImplementation((key:string|null)=>key?.startsWith("/api/v1/contextual-rankings?")
+      ? {data:{...explorerPayload,meta:{...explorerPayload.meta,unavailable:true},request:{...explorerPayload.request,season:20252026,metric:"goals_per_60",window:"season",strength:"5v5",minGp:4,minToiSeconds:61}},error:null,isLoading:false}
+      : defaultResponse(key));
+    render(<RankingsPage />);
+    fireEvent.click(screen.getByText("Legend & Methodology"));
+    expect(screen.getByText(/^Selected: Min 4 GP · Min 1:01 TOI/)).toBeTruthy();
+    expect(screen.queryByText("Applicable strengths")).toBeNull();
+    expect(screen.queryByText(/Applied minimum/)).toBeNull();
+  });
+
+  it.each(["fallback","unavailable","empty"] as const)("T28 R2 Matrix %s is selected only", mode => {
+    routerState.query={season:"20252026",window:"season",strength:"5v5",sort_metric:"points_per_60",min_gp:"4",min_toi:"61"};
+    const defaultResponse=swrMock.getMockImplementation()!;
+    swrMock.mockImplementation((key:string|null)=>key?.startsWith("/api/v1/contextual-rankings/matrix")
+      ? {data:{...matrixPayload,request:{...matrixPayload.request,minGp:4,minToiSeconds:61},meta:{...matrixPayload.meta,
+          sortMetric:mode==="fallback"?"goals_per_60":"points_per_60",
+          unavailableMetrics:mode==="unavailable"?[{metricKey:"points_per_60",label:"Points/60",reason:"unavailable"}]:[],
+          sortMetricAvailableRowCount:mode==="empty"?0:1}},error:null,isLoading:false}
+      : defaultResponse(key));
+    render(<RankingsPage />);
+    fireEvent.click(screen.getByText("Legend & Methodology"));
+    expect(screen.getByText(/^Selected: Min 4 GP · Min 1:01 TOI/)).toBeTruthy();
+    expect(screen.queryByText("Applicable strengths")).toBeNull();
+    expect(screen.queryByText(/Applied minimum/)).toBeNull();
+  });
+
+  it("T28 keeps unrelated Trending methodology markup unchanged", () => {
+    routerState.query={season:"20252026",tab:"trending"};
+    render(<RankingsPage />);
+    fireEvent.click(screen.getByText("Legend & Methodology"));
+    expect(screen.queryByText("Applicable strengths")).toBeNull();
+    expect(screen.queryByText(/^Selected:/)).toBeNull();
+  });
+
   it("wires matrix sorting, pagination, page size, and row selection into URL state", () => {
     render(<RankingsPage />);
 
@@ -2081,6 +2144,8 @@ describe("RankingsPage interactions", () => {
     expect(screen.getByText("Legend & Methodology")).toBeTruthy();
     fireEvent.click(screen.getByText("Legend & Methodology"));
     expect(screen.getByRole("heading", { name: "Ranking Legend" })).toBeTruthy();
+    expect(screen.queryByText("Applicable strengths")).toBeNull();
+    expect(screen.getByText(/^Selected: Min 10 GP/)).toBeTruthy();
     expect(
       screen.getByText(
         "Percentile is the mid-rank percentile among qualified peers after metric directionality is applied; tied rows share one value.",
@@ -2237,6 +2302,8 @@ describe("RankingsPage interactions", () => {
 
     expect(screen.getByRole("region", { name: "Trending players" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Trending Players" })).toBeTruthy();
+    expect(screen.getByText(/The last 5 are part of the last 20/)).toBeTruthy();
+    expect(screen.queryByText(/changes in ice time and role/)).toBeNull();
     expect(screen.getByText("+18.4")).toBeTruthy();
     expect(screen.getByText("+22.1 pct")).toBeTruthy();
     expect(screen.getByText("TOI Up")).toBeTruthy();

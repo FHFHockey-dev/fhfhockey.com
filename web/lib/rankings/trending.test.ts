@@ -394,3 +394,14 @@ describe("trending", () => {
     ).toMatchObject({ type: "shot_volume_spike", severity: "medium" });
   });
 });
+
+it("T28 describes actual overlapping last20 and last5 opportunity values", () => {
+  const signals = buildOpportunitySignals({
+    toiTrend:{seasonSeconds:950,last20Seconds:920,last10Seconds:960,last5Seconds:1025,deltaLast5VsLast20Seconds:105},
+    metrics:[{metricKey:"shot_attempts_per_60",label:"Shot Attempts/60",shortLabel:"Attempts/60",season:null,last20:{value:1,formattedValue:"1",percentile:0,rank:100},last10:null,last5:{value:2,formattedValue:"2",percentile:10,rank:90},deltaLast5VsLast20:10,deltaLast5VsSeason:null}],
+  });
+  expect(signals[0].evidence).toContain("Ice time 15:20 over the last 20 games, 17:05 over the last 5.");
+  expect(signals[0].evidence).toContain("The last 5 are part of the last 20.");
+  expect(signals[1].evidence).toContain("0.0% over the last 20 games, 10.0% over the last 5.");
+  expect(signals[1].evidence).toContain("The last 5 are part of the last 20.");
+});

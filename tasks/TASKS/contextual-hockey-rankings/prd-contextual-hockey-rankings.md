@@ -830,6 +830,8 @@ Suggested gates:
 | BEAST+ | All 3 Riff categories at or above 80th percentile, at least 2 scoring categories at or above 75th percentile, at least 4 of 7 total categories at or above 80th percentile, and MCM Score >= 88. |
 | BEAST Elite | Reserved for the top transparent flag tier when thresholds are finalized. |
 
+At 5-on-5, power-play points don't count, so a skater needs four of six categories instead of four of seven.
+
 **FR-135:** The UI should show MCM Score as a number and BEAST Tier as a badge once implemented.
 
 **FR-136:** BEAST and MCM labels must be explainable from visible percentile flags. Do not publish only an opaque composite score.

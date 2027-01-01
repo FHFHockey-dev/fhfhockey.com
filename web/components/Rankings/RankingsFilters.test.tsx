@@ -256,3 +256,14 @@ describe("RankingsFilters", () => {
     expect(screen.queryByLabelText("Games from")).toBeNull();
   });
 });
+
+it("T28 skater metric options visibly indicate direction without changing selected values", () => {
+  const onChange = vi.fn();
+  render(<RankingsFilters value={{...DEFAULT_RANKINGS_FILTERS, tab:"metric_explorer"}} onChange={onChange} showMetric />);
+  fireEvent.click(screen.getByRole("button", {name:"More Filters"}));
+  const field = screen.getByLabelText("Metric");
+  expect(within(field).getByRole("option", {name:/Goals\/60.*Higher is better/i})).toBeTruthy();
+  expect(within(field).getByRole("option", {name:/xGA\/60.*Lower raw value is better/i})).toBeTruthy();
+  fireEvent.change(field,{target:{value:"xga_per_60"}});
+  expect(onChange).toHaveBeenCalledWith({metric:"xga_per_60"});
+});

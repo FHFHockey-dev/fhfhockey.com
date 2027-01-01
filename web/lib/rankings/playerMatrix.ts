@@ -101,6 +101,8 @@ export type PlayerMatrixMetricCell = {
   availabilityState: "available" | "planned" | "unavailable";
   availabilityReason: string | null;
   sampleConfidence: RankingSampleConfidence;
+  /** Display-only reason for an unranked metric; not a claim about its raw value. */
+  rankUnavailableReason?: "too_few_games";
   sourceQualityFlags: string[];
   denominatorKey: string | null;
   denominatorDescription: string | null;
@@ -896,7 +898,16 @@ function cellFromRow(args: {
   snapshotDate: string | null;
   unavailableReason: string | null;
   rankScopes: PlayerMatrixRankScopes;
+  request: PlayerMatrixRequest;
 }): PlayerMatrixMetricCell {
+  const sample = args.row?.sample;
+  const minGp = args.request.minGp ?? Number(defaultMinGpForWindow(args.request.window));
+  const tooFewGames = !args.unavailableReason && sample != null && !sample.minimumSampleMet &&
+    args.row?.warnings.includes("sample_below_minimum") && !args.row.warnings.includes("metric_unavailable") &&
+    typeof args.row.metric.value === "number" && Number.isFinite(args.row.metric.value) &&
+    typeof sample.gamesPlayed === "number" && Number.isFinite(sample.gamesPlayed) && sample.gamesPlayed >= 0 &&
+    sample.gamesPlayed < minGp && args.row.metric.rawRank == null && args.row.metric.percentile == null &&
+    Object.values(args.rankScopes).every(scope => scope == null || (scope.rank == null && scope.percentile == null));
   return {
     metricKey: args.column.metricKey,
     shortLabel: args.column.shortLabel,
@@ -915,6 +926,7 @@ function cellFromRow(args: {
       : "available",
     availabilityReason: args.unavailableReason,
     sampleConfidence: args.row?.sample.confidence ?? "low",
+    ...(tooFewGames ? { rankUnavailableReason: "too_few_games" as const } : {}),
     sourceQualityFlags: [...args.column.sourceQualityFlags],
     denominatorKey: args.column.denominatorKey,
     denominatorDescription: args.column.denominatorDescription,
@@ -1509,6 +1521,7 @@ async function buildPlayerMatrixOnce(
         row: metricRow,
         snapshotDate: snapshotByMetric.get(entry.column.metricKey) ?? null,
         unavailableReason,
+        request,
         rankScopes: rankScopesFor({ overallRow, deploymentRow }),
       });
     }

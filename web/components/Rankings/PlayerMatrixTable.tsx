@@ -156,8 +156,12 @@ function MatrixMetricCell({
             ? "N/A"
             : String(Math.round(cell.rawValue))
           : formatPercentileScore(rank.percentile);
-  const rankLabel = rank.rank == null ? "–" : `#${rank.rank}`;
-  const title = metricCellTitle(cell, staleSource, rankMode);
+  const missingRankText = cell.rankUnavailableReason === "too_few_games" && rank.rank == null && rank.percentile == null && !unavailable
+    ? "Too few games" : "Not available";
+  const rankLabel = rank.rank == null ? (rank.percentile == null ? missingRankText : "–") : `#${rank.rank}`;
+  const title = [metricCellTitle(cell, staleSource, rankMode),
+    displayMode !== "metric_value" && cell.availabilityState !== "planned" && (unavailable || (rank.rank == null && rank.percentile == null))
+      ? (unavailable ? "Not available" : missingRankText) : null].filter(Boolean).join(" | ");
   const toneClass = unavailable
     ? styles.scoreToneMuted
     : getScoreTileTone(rank.percentile);
@@ -201,13 +205,13 @@ function MatrixMetricCell({
     <td className={styles.matrixMetricScoreCell}>
       {showValue ? (
         <span
-          className={`${styles.metricValueTile} ${toneClass}`}
+          className={`${styles.metricValueTile} ${toneClass}${cell.availabilityState !== "planned" && (unavailable || cell.formattedValue == null) ? " " + styles.matrixMissingValue : ""}`}
           title={title}
           aria-label={`${cell.fullLabel} value ${
-            unavailable ? "not available" : (cell.formattedValue ?? "-")
+            unavailable ? "not available" : (cell.formattedValue ?? "not available")
           }`}
         >
-          {unavailable ? "N/A" : (cell.formattedValue ?? "-")}
+          {cell.availabilityState === "planned" ? "N/A" : unavailable ? "Not available" : (cell.formattedValue ?? "Not available")}
         </span>
       ) : (
         <div
@@ -221,8 +225,8 @@ function MatrixMetricCell({
                 <ScoreText label={score} />
               </strong>
             </div>
-            <span className={styles.metricRankLine}>
-              {unavailable ? "N/A" : rankLabel}
+            <span className={`${styles.metricRankLine}${cell.availabilityState !== "planned" && (unavailable || (rank.rank == null && rank.percentile == null)) ? " " + styles.matrixMissingValue : ""}`}>
+              {cell.availabilityState === "planned" ? "N/A" : unavailable ? "Not available" : rankLabel}
             </span>
           </div>
         </div>
@@ -539,7 +543,8 @@ export default function PlayerMatrixTable({
     <section className={styles.matrixSection}>
       {payload && !isLoading && !errorMessage && payload.rows.length > 0 && (
         <p className={styles.snapshotMuted}>
-          {matrixRankBasis(payload.rows, activeRankMode, payload.meta.metricColumns.map(column => column.metricKey), payload.request)}
+          <span>{matrixRankBasis(payload.rows, activeRankMode, payload.meta.metricColumns.map(column => column.metricKey), payload.request)}</span>
+          {" "}<span>{displayMode === "metric_value" ? "Higher is better unless a column says otherwise." : "Higher percentiles are always better."}</span>
         </p>
       )}
       {payload?.meta.unavailableMetrics.length ? (
@@ -610,7 +615,7 @@ export default function PlayerMatrixTable({
                         onSortMetric(column.metricKey, nextDirection)
                       }
                     >
-                      <span>{metricHeaderLabel({ column, displayMode })}</span>
+                      <span>{metricHeaderLabel({ column, displayMode })}{displayMode === "metric_value" && column.lowerIsBetter ? " · lower is better" : ""}</span>
                       {active ? (
                         <small>
                           <span aria-hidden="true">

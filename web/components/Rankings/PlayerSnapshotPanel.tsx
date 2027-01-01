@@ -248,7 +248,7 @@ function statusLabel(value: number | string | null | undefined) {
   return value == null || value === "" ? "Source pending" : String(value);
 }
 
-function compositeCards(row: PlayerMatrixRow) {
+function compositeCards(row: PlayerMatrixRow, fiveOnFive: boolean) {
   const source =
     row.composite == null
       ? "Source pending"
@@ -285,7 +285,7 @@ function compositeCards(row: PlayerMatrixRow) {
         : row.composite?.mcmScore?.toFixed(1) ?? null,
       text: row.composite?.mcmScore == null
         ? "Source pending"
-        : `${MCM_SCORE_CONTRACT.label}: fantasy multi-category composite from ${source}; PP points included when PP rows are available.${snapshot}`,
+        : `${MCM_SCORE_CONTRACT.label}: fantasy multi-category composite from ${source}${fiveOnFive ? "." : "; PP points included when PP rows are available."}${snapshot}`,
     },
     {
       title: "Results Luck Index",
@@ -331,7 +331,7 @@ export default function PlayerSnapshotPanel({
   const caveatItems = caveats(row);
   const metricCells = snapshotMetricCells(entries);
   const gaps = missingScope(entries, metricCells, rankMode);
-  const cards = compositeCards(row);
+  const cards = compositeCards(row, context?.strength === "5v5");
 
   return (
     <aside className={styles.snapshotPanel} aria-label={label}>
@@ -450,7 +450,7 @@ export default function PlayerSnapshotPanel({
               <article key={card.title} className={styles.snapshotScoreCard}>
                 <span>{card.title}</span>
                 <strong>{statusLabel(card.value)}</strong>
-                <small>{card.text}</small>
+                <small>{card.text}{card.metricKey === "mcm_score" && context?.strength === "5v5" ? " At 5-on-5, power-play points don't count, so a skater needs four of six categories instead of four of seven." : ""}</small>
                 {entry?.cohort && (
                   <small>
                     {cohortLabel(entry.cohort)}

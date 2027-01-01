@@ -1,4 +1,5 @@
 import type { NextApiRequest } from "next";
+import { formatToiClock } from "./rankingFormatters";
 
 import {
   getContextualRankingMetricDefinition,
@@ -387,7 +388,7 @@ function buildToiOpportunitySignal(
     baselineValue: toiTrend.last20Seconds,
     currentValue: toiTrend.last5Seconds,
     delta: deltaSeconds,
-    evidence: `TOI/G ${positive ? "up" : "down"} ${formatSecondsDelta(deltaSeconds)} from last 20 to last 5.`,
+    evidence: `TOI/G ${positive ? "up" : "down"} ${formatSecondsDelta(deltaSeconds)}. Ice time ${toiTrend.last20Seconds == null || !Number.isFinite(toiTrend.last20Seconds) ? "not available" : formatToiClock(toiTrend.last20Seconds)} over the last 20 games, ${toiTrend.last5Seconds == null || !Number.isFinite(toiTrend.last5Seconds) ? "not available" : formatToiClock(toiTrend.last5Seconds)} over the last 5. The last 5 are part of the last 20.`,
   };
 }
 
@@ -420,7 +421,7 @@ function buildShotVolumeOpportunitySignal(
     baselineValue: metric.last20?.percentile ?? null,
     currentValue: metric.last5?.percentile ?? null,
     delta: metric.deltaLast5VsLast20,
-    evidence: `${metric.shortLabel} percentile ${formatSigned(metric.deltaLast5VsLast20)} from last 20 to last 5.`,
+    evidence: `${metric.shortLabel} percentile ${formatSigned(metric.deltaLast5VsLast20)} points. ${metric.last20?.percentile == null || !Number.isFinite(metric.last20.percentile) ? "Not available" : metric.last20.percentile.toFixed(1) + "%"} over the last 20 games, ${metric.last5?.percentile == null || !Number.isFinite(metric.last5.percentile) ? "not available" : metric.last5.percentile.toFixed(1) + "%"} over the last 5. The last 5 are part of the last 20.`,
   };
 }
 

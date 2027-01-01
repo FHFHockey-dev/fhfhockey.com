@@ -1955,6 +1955,15 @@ td.stickyPlayerCell {
   font-size: 11px;
 }
 
+.metricRankLine.matrixMissingValue,
+.metricValueTile.matrixMissingValue {
+  white-space: normal;
+  text-align: center;
+  overflow-wrap: anywhere;
+  font-size: 9px;
+  line-height: 1;
+}
+
 .metricValueLine {
   color: v.$text-primary; // $text-soft at 88% opacity was 3.9–4.4:1 on tinted tiles
   font-size: 8px;
@@ -2805,6 +2814,12 @@ td.stickyPlayerCell {
   font-size: 10px;
   font-weight: v.$font-weight-bold;
   text-transform: uppercase;
+}
+
+.opportunityEvidence {
+  display: block;
+  text-transform: none;
+  font-weight: normal;
 }
 
 .opportunitySignalFalling {

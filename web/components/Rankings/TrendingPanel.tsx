@@ -96,6 +96,7 @@ function Row({ row }: { row: TrendingRow }) {
                 title={signal.evidence}
               >
                 {signal.label}
+                <span className={styles.opportunityEvidence}>{signal.evidence}</span>
               </span>
             ))
           ) : (
@@ -139,7 +140,7 @@ export default function TrendingPanel({
         <div>
           <h2>Trending Players</h2>
           <p>
-            Last 5 games against the last 20: who is rising, with changes in ice time and role.
+            Last 5 games against the last 20: changes in ice time and performance. The last 5 are part of the last 20.
           </p>
         </div>
       </div>

@@ -837,7 +837,7 @@ export default function RankingsFilters({
                               key={metric.metricKey}
                               value={metric.metricKey}
                             >
-                              {metric.displayName}
+                              {metric.displayName} · {metric.higherIsBetter ? "Higher is better" : "Lower raw value is better"}
                               {metric.availabilityStatus === "available"
                                 ? ""
                                 : " (soon)"}

@@ -223,7 +223,7 @@ describe("PlayerSnapshotPanel", () => {
     expect(screen.getByText("BEAST+ · 88.6")).toBeTruthy();
     expect(
       screen.getByText(
-        /MCM Score: fantasy multi-category composite from skater_composite_ratings.*PP points included when PP rows are available/,
+        /MCM Score: fantasy multi-category composite from skater_composite_ratings.*At 5-on-5, power-play points don't count/,
       ),
     ).toBeTruthy();
     expect(screen.getByText("Results Luck Index")).toBeTruthy();
@@ -666,4 +666,27 @@ describe.each(["overall","deployment"] as const)("56B R2 all ordinary values bla
     expect(section("Weak Spots").queryByText(/No sub-40th percentile/)).toBeNull();
     expect(section("Profile Read").getByText((value)=>value.includes(detail))).toBeTruthy();
   });
+});
+
+it("T28 shows the confirmed BEAST rule sentence exactly once for 5v5 only", () => {
+  const sentence = /At 5-on-5, power-play points don't count, so a skater needs four of six categories instead of four of seven\./;
+  const {rerender} = render(<PlayerSnapshotPanel payload={payload} selectedPlayerId={1} />);
+  expect(screen.getAllByText(sentence)).toHaveLength(1);
+  rerender(<PlayerSnapshotPanel payload={{...payload,request:{...payload.request,strength:"all"}}} selectedPlayerId={1} />);
+  expect(screen.queryByText(sentence)).toBeNull();
+});
+
+it.each(["BEAST", "BEAST+"])("T28 R2 5v5 %s card never contradicts the approved rule", tier => {
+  const row={...payload.rows[0],composite:{...payload.rows[0].composite!,beastTier:tier,mcmScore:88}};
+  const fixture={...payload,rows:[row]};
+  const sentence=/At 5-on-5, power-play points don't count, so a skater needs four of six categories instead of four of seven\./;
+  const contradiction=/PP points included when PP rows are available/;
+  const {rerender}=render(<PlayerSnapshotPanel payload={fixture} selectedPlayerId={1}/>);
+  expect(screen.getAllByText(sentence)).toHaveLength(1);
+  expect(screen.queryByText(contradiction)).toBeNull();
+  for(const strength of ["all","pp"] as const) {
+    rerender(<PlayerSnapshotPanel payload={{...fixture,request:{...fixture.request,strength}}} selectedPlayerId={1}/>);
+    expect(screen.queryByText(sentence)).toBeNull();
+    expect(screen.getByText(contradiction)).toBeTruthy();
+  }
 });

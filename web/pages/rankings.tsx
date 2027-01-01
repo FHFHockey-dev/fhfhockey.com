@@ -545,16 +545,42 @@ function activeMethodologySummary({
           }`
         : (explorerData?.meta.sourceTable ?? "contextual ranking snapshots");
 
+  const scopedMethodology = filters.tab === "rankings" || filters.tab === "metric_explorer";
+  const selectedFloor = (value: string) => value.trim() !== "" && Number.isInteger(Number(value)) && Number(value) >= 0 ? Number(value) : null;
+  const requestedGp = selectedFloor(filters.minGp);
+  const requestedToi = selectedFloor(filters.minToi);
+  const candidateRequest = filters.tab === "rankings" && matrixData?.success &&
+    matrixData.request.sortMetric === filters.matrixSortMetric &&
+    matrixData.meta.sortMetric === filters.matrixSortMetric &&
+    !matrixData.meta.unavailableMetrics.some(metric => metric.metricKey === filters.matrixSortMetric) &&
+    matrixData.meta.sortMetricAvailableRowCount !== 0
+    ? matrixData.request
+    : filters.tab === "metric_explorer" && explorerData?.success &&
+      explorerData.request.metric === filters.metric && explorerData.meta.metric.key === filters.metric &&
+      !explorerData.meta.unavailable
+      ? explorerData.request : undefined;
+  const servedRequest = candidateRequest &&
+    candidateRequest.season === Number(filters.season) &&
+    candidateRequest.window === filters.window && candidateRequest.strength === filters.strength &&
+    candidateRequest.minGp === requestedGp && candidateRequest.minToiSeconds === requestedToi
+      ? candidateRequest : undefined;
+  const activeMinGp = servedRequest?.minGp ?? requestedGp ?? Number(defaultMinGpForWindow(servedRequest?.window ?? filters.window));
+  const selectedDefinition = getContextualRankingMetricDefinition(filters.tab === "metric_explorer" ? filters.metric : filters.matrixSortMetric);
+  const activeMinToi = servedRequest?.minToiSeconds ?? requestedToi ??
+    (servedRequest ? definition : selectedDefinition)?.sampleRequirements?.minimumToiSeconds ?? 0;
+  const originalSample = definition?.sampleRequirements
+    ? `Min ${definition.sampleRequirements.minimumGp} GP · Min ${Math.round(definition.sampleRequirements.minimumToiSeconds / 60)}:00 TOI · ${definition.sampleRequirements.windowSource}`
+    : `Min ${filters.minGp} GP · Min ${Math.round((Number(filters.minToi) || 0) / 60)}:00 TOI`;
+
   return {
     label: definition?.displayName ?? metricKey,
     denominator:
       definition?.denominatorDescription ?? "Metric-specific denominator.",
     methodologyVersion: definition?.methodologyVersion ?? "Source Pending",
-    sample: definition?.sampleRequirements
-      ? `Min ${definition.sampleRequirements.minimumGp} GP · Min ${Math.round(
-          definition.sampleRequirements.minimumToiSeconds / 60,
-        )}:00 TOI · ${definition.sampleRequirements.windowSource}`
-      : `Min ${filters.minGp} GP · Min ${Math.round((Number(filters.minToi) || 0) / 60)}:00 TOI`,
+    sample: scopedMethodology
+      ? `${servedRequest ? "" : "Selected: "}Min ${activeMinGp} GP · Min ${formatToiClock(activeMinToi)} TOI${servedRequest ? (definition?.sampleRequirements?.windowSource ? " · " + definition.sampleRequirements.windowSource : "") : " · Strength " + (filters.strength === "all" ? "All" : filters.strength.toUpperCase())}`
+      : originalSample,
+    ...(scopedMethodology && servedRequest ? { applicableStrengths: definition?.applicableStrengthStates?.map(strength => strength === "all" ? "All" : strength.toUpperCase()).join(", ") || "Not available" } : {}),
     source:
       filters.tab === "rankings"
         ? matrixSource
@@ -678,6 +704,12 @@ function WorkstationMethodologyPanel({
               <strong>Sample</strong>
               <span>{active.sample}</span>
             </li>
+            {"applicableStrengths" in active && active.applicableStrengths ? (
+              <li>
+                <strong>Applicable strengths</strong>
+                <span>{active.applicableStrengths}</span>
+              </li>
+            ) : null}
             <li>
               <strong>Methodology</strong>
               <span>{active.methodologyVersion}</span>
