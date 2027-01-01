@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildTeamRatingNarrative } from "./teamRatingNarrative";
+import { buildTeamRatingNarrative, type TeamRatingNarrativeSource } from "./teamRatingNarrative";
 
 describe("buildTeamRatingNarrative", () => {
   it("prioritizes the biggest real rating drivers before context bullets", () => {
@@ -233,7 +233,7 @@ describe("T36 genuine Power Score drivers", () => {
     const flat = { ga60: 3, gf60: 3, pace60: 56, sa60: 28, sf60: 28, xga60: 3.1, xgf60: 3 };
     const baseline = { components: flat, date: "2026-04-03", defRating: 100, offRating: 100,
       paceRating: 100, pkTier: 2, ppTier: 2 };
-    const row = { ...baseline, defRating: 100 + direction, offRating: 100 + 2 * direction,
+    const row: TeamRatingNarrativeSource = { ...baseline, defRating: 100 + direction, offRating: 100 + 2 * direction,
       paceRating: 100 + 50 * direction, pkTier: 1, ppTier: 1,
       disciplineRating: 100, finishingRating: 100, goalieRating: 100, teamAbbr: "AAA" };
     const result = buildTeamRatingNarrative({ history: [{ ...row, date: "2026-04-05" }, baseline],
@@ -246,7 +246,7 @@ describe("T36 genuine Power Score drivers", () => {
     const flat = { ga60: 3, gf60: 3, pace60: 56, sa60: 28, sf60: 28, xga60: 3.1, xgf60: 3 };
     const baseline = { components: flat, date: "2026-04-03", defRating: 100, offRating: 100,
       paceRating: 100, pkTier: 2, ppTier: 2 };
-    const row = { ...baseline, paceRating: 150, pkTier: 1, ppTier: 1,
+    const row: TeamRatingNarrativeSource = { ...baseline, paceRating: 150, pkTier: 1, ppTier: 1,
       disciplineRating: 100, finishingRating: 100, goalieRating: 100, teamAbbr: "AAA" };
     const result = buildTeamRatingNarrative({ history: [{ ...row, date: "2026-04-05" }, baseline],
       leagueAverageFutureSos: null, row });

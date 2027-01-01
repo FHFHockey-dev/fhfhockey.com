@@ -97,7 +97,9 @@ describe("PlayerStatsFilters", () => {
     const initial = surface === "landing"
       ? createDefaultLandingFilterState({ currentSeasonId: 20252026 })
       : createDefaultDetailFilterState({ currentSeasonId: 20252026 });
-    const state = { ...initial, expandable: { ...initial.expandable, positionGroup: "centers" as const } };
+    const state = initial.surface === "landing"
+      ? { ...initial, expandable: { ...initial.expandable, positionGroup: "centers" as const } }
+      : { ...initial, expandable: { ...initial.expandable, positionGroup: "centers" as const } };
     const onModeChange = vi.fn((mode) => applyPlayerStatsModeChange(state, mode));
     const props = {
       seasonOptions: [{ value: 20252026, label: "2025-26" }], teamOptions: [],
