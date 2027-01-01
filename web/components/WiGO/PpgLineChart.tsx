@@ -147,6 +147,7 @@ const PpgLineChart: React.FC<PpgLineChartProps> = ({ playerId, seasonId }) => {
             : WIGO_CHART_ROLES.SECONDARY,
           backgroundColor: WIGO_COLORS.TRANSPARENT,
           borderWidth: 2,
+          borderDash: [8, 4],
           fill: false,
           tension: 0.2,
           pointRadius: 0,
@@ -284,7 +285,7 @@ const PpgLineChart: React.FC<PpgLineChartProps> = ({ playerId, seasonId }) => {
     return baseOptions;
   }, [chartContext]);
   return (
-    <WigoSectionCard title="Points / game" toolbar={<><span className="wigo-trend-legend"><span style={{ color: WIGO_CHART_ROLES.BAR }}>▮</span>Pts · <span style={{ color: WIGO_CHART_ROLES.PRIMARY }}>━</span>5-GM · <span style={{ color: WIGO_CHART_ROLES.SECONDARY }}>━</span>10-GM · <span style={{ color: WIGO_CHART_ROLES.AVERAGE }}>┄</span>Avg</span><button type="button" aria-label="Reset" title="Drag to zoom; Shift+drag to pan; Reset restores all games" onClick={() => chartRef.current?.resetZoom()}>↺</button></>}>
+    <WigoSectionCard title="Points / game" toolbar={<><span className="wigo-trend-legend"><span style={{ color: WIGO_CHART_ROLES.BAR }}>▮</span>Pts · <span style={{ color: WIGO_CHART_ROLES.PRIMARY }}>━</span>5-GM · <span style={{ color: WIGO_CHART_ROLES.SECONDARY }}>━ ━</span>10-GM · <span style={{ color: WIGO_CHART_ROLES.AVERAGE }}>┄</span>Avg</span><button type="button" aria-label="Reset" title="Drag to zoom; Shift+drag to pan; Reset restores all games" onClick={() => chartRef.current?.resetZoom()}>↺</button></>}>
       {/* Render the chart structure if NO error */}
       {/* Shows empty state (with dummy labels) while loading */}
       {!error && (

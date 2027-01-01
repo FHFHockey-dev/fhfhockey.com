@@ -82,3 +82,21 @@ describe("Points chart viewport", () => {
     expect(data()).toEqual(before);
   });
 });
+
+it("distinguishes 5/10-game and season references without color, including surface rings and hover", () => {
+  render(<PpgLineChart playerId={1} seasonId={20252026} />);
+  const datasets = refs.data.datasets;
+  const find = (label: string) => datasets.find((d: any) => d.label === label);
+  const five = find("5-Game Rolling Avg");
+  const ten = find("10-Game Rolling Avg");
+  const season = find("Season Avg PPG");
+  expect(five.borderDash ?? []).toEqual([]);
+  expect(ten.borderDash).toEqual([8,4]);
+  expect(find("10-Game Rolling Avg ring").borderDash).toEqual([8,4]);
+  expect(season.borderDash).toEqual([3,3]);
+  expect(screen.getByText("━ ━").parentElement?.textContent).toContain("10-GM");
+  expect(refs.options.plugins.tooltip.filter({dataset:ten})).toBe(true);
+  expect(refs.options.plugins.tooltip.callbacks.label({dataset:ten, parsed:{y:1}})).toBe("10-Game Rolling Avg: 1.00");
+  expect(ten.data.slice(8)).toEqual([null,1]);
+  expect(season.data).toEqual(Array(10).fill(2));
+});
