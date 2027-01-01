@@ -1,6 +1,6 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import PerGameStatsTable from "./PerGameStatsTable";
 
@@ -30,7 +30,7 @@ it("CW13182/13185/13186 exact one-in-three pace and visible constant-rate limita
   render(<QueryClientProvider client={client}><PerGameStatsTable playerId={101} seasonId={20262027}/></QueryClientProvider>);
   await screen.findByText("2026–27");expect(screen.getByRole("heading",{name:"Per-game / 84-game pace"})).toBeTruthy();
   const cells=(metric:string)=>within(screen.getByRole("rowheader",{name:metric}).closest("tr")!).getAllByRole("cell").map(x=>x.textContent);
-  expect(cells("G")).toEqual(["0.33","28"]);expect(cells("GP")).toEqual(["3","-"]);expect(cells("S%")).toEqual(["25.0%","-"]);
+  await waitFor(()=>expect(cells("G")).toEqual(["0.33","28"]));expect(cells("GP")).toEqual(["3","-"]);expect(cells("S%")).toEqual(["25.0%","-"]);
   const help=screen.getByRole("button",{name:"How pace is calculated"});
   const note=document.getElementById(help.getAttribute("popovertarget")!);
   expect(note?.getAttribute("popover")).toBe("auto");expect(note?.textContent).toContain("Constant-rate pace, not a remaining-game, availability or health prediction.");
