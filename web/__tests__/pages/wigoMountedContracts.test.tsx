@@ -7,7 +7,7 @@ const state = vi.hoisted(() => ({
   season: 20262027,
   router: { pathname: "/wigoCharts", query: {} as Record<string, string | number>, replace: vi.fn() },
   identity: vi.fn(), totals: vi.fn(), logs: vi.fn(), aggregate: vi.fn(),
-  ratings: vi.fn(), positions: vi.fn(), rates: vi.fn(), statLog: vi.fn(), rpc: vi.fn(), network: vi.fn(),
+  ratings: vi.fn(), positions: vi.fn(), rates: vi.fn(), statLog: vi.fn(), rpc: vi.fn(), network: vi.fn(), schedule: vi.fn(),
 }));
 vi.mock("next/router", () => ({ useRouter: () => state.router }));
 // Only the season transport boundary is substituted; the dashboard hook and all
@@ -33,16 +33,18 @@ vi.mock("utils/fetchWigoPlayerStats", () => ({
 }));
 vi.mock("utils/fetchWigoRatingStats", () => ({ fetchRawStatsForAllStrengths: state.ratings, fetchSkaterPositionGroups: state.positions }));
 vi.mock("utils/fetchWigoPercentiles", () => ({ fetchPercentileCohortForPlayer: state.rates }));
+vi.mock("lib/cors-fetch", () => ({ default: state.schedule }));
 // Unrelated legacy radar transport is stubbed, not the actual panel or rate/ratings query.
 vi.mock("hooks/usePercentileRank", () => ({ default: () => ({ data: null, loading: false, error: null, sample: null }) }));
 vi.mock("next/image", () => ({ default: ({ alt, src }: { alt: string; src: string }) => <img alt={alt} src={src} /> }));
 vi.mock("chartjs-plugin-zoom", () => ({ default: {} }));
 vi.mock("react-chartjs-2", async () => {
   const R = await import("react");
-  const Canvas = R.forwardRef(function Canvas(_: unknown, ref) { R.useImperativeHandle(ref, () => ({ resetZoom() {} })); return <div data-testid="canvas-boundary" />; });
+  const Canvas = R.forwardRef(function Canvas(props: {data?: unknown}, ref) { R.useImperativeHandle(ref, () => ({ resetZoom() {} })); return <div data-testid="canvas-boundary" data-chart={JSON.stringify(props.data ?? null)} />; });
   return { Chart: Canvas, Bar: Canvas, Line: Canvas, Radar: Canvas, Doughnut: Canvas, Pie: Canvas, Scatter: Canvas };
 });
 import WigoCharts from "pages/wigoCharts";
+import OpponentGamelog from "components/WiGO/OpponentGamelog";
 
 const dateNow = new Date("2026-03-01T00:00:00Z");
 const first = { id: 101, firstName: "Invented", lastName: "One", fullName: "Invented One", birthDate: "2000-02-29", heightInCentimeters: 183, weightInKilograms: 83, position: "C", sweater_number: 12, team_id: null, image_url: "/fictional.png" };
@@ -59,7 +61,7 @@ const counts = () => [state.identity.mock.calls.length,state.totals.mock.calls.l
 beforeEach(() => {
   vi.useFakeTimers({toFake:["Date"]}); vi.setSystemTime(dateNow);
   state.season=20262027; state.router.query={playerId:"101",tab:"overview"};
-  for (const mock of [state.identity,state.totals,state.logs,state.aggregate,state.ratings,state.positions,state.rates,state.statLog,state.rpc,state.network,state.router.replace]) mock.mockReset();
+  for (const mock of [state.identity,state.totals,state.logs,state.aggregate,state.ratings,state.positions,state.rates,state.statLog,state.rpc,state.network,state.schedule,state.router.replace]) mock.mockReset();
   state.router.replace.mockImplementation(async (next: {query: Record<string, string | number>}) => {state.router.query=next.query;return true;});
   state.identity.mockImplementation(async (_key:string,id:number)=>({data:id===101?first:second,error:null}));
   state.totals.mockImplementation(async (id:number,season:number)=>({player_id:id,season:String(season),games_played:20,goals:7,assists:11,points:18,shots:41,hits:0,blocked_shots:null,pp_points:4,penalty_minutes:3,toi_per_game:1000,pp_toi_pct_per_game:0.4}));
@@ -67,7 +69,7 @@ beforeEach(() => {
   state.network.mockRejectedValue(new Error("No external fetch allowed"));vi.stubGlobal("fetch",state.network);
   client=new QueryClient({defaultOptions:{queries:{retry:false}}});resize(1440);
 });
-afterEach(()=>{cleanup();client.clear();vi.useRealTimers();vi.unstubAllGlobals();});
+afterEach(()=>{cleanup();client.clear();vi.useRealTimers();vi.restoreAllMocks();vi.unstubAllGlobals();});
 
 // Actual mounted page, actual query observers; only chart canvas and I/O boundaries are mocks.
 describe("CW13164/13165 mounted WiGO cache and responsive URL",()=>{
@@ -111,4 +113,45 @@ describe("CW13174/13178 actual selected player biography",()=>{
     act(()=>resize(390));expect(scope(container,"C03").getByText("Height").parentElement?.textContent).toBe('Height6\' 0"');expect(state.identity.mock.calls).toEqual([["id",101]]);
     state.router.query={playerId:"102",tab:"overview"};rerender(view());await waitFor(()=>expect(scope(container,"C03").getByRole("heading",{name:/Invented\s*Two/})).toBeTruthy());expect(scope(container,"C03").getByRole("heading",{name:/Invented\s*Two/}).nextElementSibling?.textContent).toBe("—");for(const label of ["Age","Height","Weight"])expect(scope(container,"C03").getByText(label).parentElement?.textContent).toBe(`${label}—`);expect(state.identity.mock.calls).toEqual([["id",101],["id",102]]);expect(state.network).not.toHaveBeenCalled();
   });
+});
+
+// AVC V163: a wrong season in the actual TOI caller must fail even if all
+// totals fixtures would otherwise happen to return the same value.
+it("CW13182 actual mounted TOI chart uses the selected player's exact season totals, shared with pace",async()=>{
+  state.logs.mockResolvedValue([{game_id:901,date:"2026-10-10",points:0,shots:1,hits:0,blocked_shots:1,toi_per_game:900,pp_toi_per_game:120,pp_toi_pct_per_game:0.25}]);
+  state.totals.mockImplementation(async (id:number,season:number)=>({player_id:id,season:String(season),games_played:3,goals:1,assists:0,points:1,shots:4,toi_per_game:season===20262027?1200:660,pp_toi_pct_per_game:0.4}));
+  const {container,rerender}=mount();
+  const average=()=>{
+    const canvas=scope(container,"C16").getByTestId("canvas-boundary");
+    const chart=JSON.parse(canvas.getAttribute("data-chart")!);
+    return chart.datasets.find((d:{label:string})=>d.label==="Season Avg Total TOI").data;
+  };
+  await waitFor(()=>expect(average()).toEqual([1200]));
+  expect(state.totals.mock.calls).toEqual([[101,20262027]]);
+  expect(scope(container,"C04").getByText("2026–27")).toBeTruthy();
+  state.season=20252026;rerender(view());await waitFor(()=>expect(average()).toEqual([660]));
+  expect(state.totals.mock.calls).toEqual([[101,20262027],[101,20252026]]);
+  expect(scope(container,"C04").getByText("2025–26")).toBeTruthy();
+  expect(state.network).not.toHaveBeenCalled();
+});
+
+it("CW13192 two actual mounted opponent panels share season-keyed schedule and the registered live poll refreshes",async()=>{
+  vi.setSystemTime(new Date("2026-10-10T18:00:00Z"));
+  const intervals=vi.spyOn(globalThis,"setInterval");
+  const games=(season:number,live:boolean)=>[{id:season===20262027?90001:90002,season,gameType:2,gameDate:season===20262027?"2026-10-10":"2025-10-10",startTimeUTC:season===20262027?"2026-10-10T16:00:00Z":"2025-10-10T16:00:00Z",gameState:live?"LIVE":"OFF",gameScheduleState:"OK",homeTeam:{id:1,abbrev:"NJD",score:3},awayTeam:{id:2,abbrev:"NYI",score:live?1:2}}];
+  const url=(s:number)=>`https://api-web.nhle.com/v1/club-schedule-season/NJD/${s}`;
+  state.schedule.mockImplementation(async (u:string)=>({ok:true,json:async()=>({games:games(u.endsWith("20262027")?20262027:20252026,u.endsWith("20262027"))})}));
+  const panels=(season:number)=><QueryClientProvider client={client}><OpponentGamelog teamId={1} seasonId={season}/><OpponentGamelog teamId={1} seasonId={season}/></QueryClientProvider>;
+  const {rerender}=render(panels(20262027));await waitFor(()=>expect(screen.getAllByText("Live 3-1")).toHaveLength(2));
+  expect(state.schedule.mock.calls).toEqual([[url(20262027)]]);
+  expect(client.getQueryCache().find({queryKey:["wigoTeamSchedule","NJD",20262027],exact:true})?.getObserversCount()).toBe(2);
+  // Trigger only a real timer registered by the mounted query, not its pure interval helper or direct refetch.
+  await waitFor(()=>expect(intervals.mock.calls.some(([,delay])=>delay===30_000)).toBe(true));
+  const entry=intervals.mock.calls.filter(([,delay])=>delay===30_000).at(-1)!;
+  const tick=entry[0];if(typeof tick!=="function")throw new Error("Expected mounted live-poll callback");
+  act(()=>{tick();});await waitFor(()=>expect(state.schedule.mock.calls).toEqual([[url(20262027)],[url(20262027)]]));
+  rerender(panels(20252026));await waitFor(()=>expect(screen.getAllByText("W 3-2")).toHaveLength(2));
+  expect(state.schedule.mock.calls).toEqual([[url(20262027)],[url(20262027)],[url(20252026)]]);
+  expect(client.getQueryCache().find({queryKey:["wigoTeamSchedule","NJD",20252026],exact:true})?.getObserversCount()).toBe(2);
+  expect(screen.queryByText("Live 3-1")).toBeNull();expect(state.network).not.toHaveBeenCalled();
 });
