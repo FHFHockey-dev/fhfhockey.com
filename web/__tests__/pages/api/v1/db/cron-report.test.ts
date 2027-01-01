@@ -250,6 +250,36 @@ describe("/api/v1/db/cron-report", () => {
     const report=cronAuditEmailMock.mock.calls.at(-1)?.[0].teamStatsWarning;
     expect(report.lines.some((line:string)=>line.includes("manual fill"))).toBe(false);expect(report.warning).toBe(false);
   });
+  it("older ALL-only holes require owner and TJ approval, not manual fill; recent freeze count still unchanged", async () => {
+    loadNhlSeasonWindowMock.mockResolvedValueOnce(teamSeason);
+    const fixture={days:["2026-03-19","2026-02-17"].map(date=>classifyTeamRepairDay(date,["AAA","BBB"],{AAA:"BBB",BBB:"AAA"},{
+      nst_team_all:date==="2026-02-17"?["BBB"]:[],nst_team_5v5:[],nst_team_pp:[],nst_team_pk:[]
+    })),newestStoredDate:{}};
+    readTeamRepairCoverageMock.mockResolvedValueOnce(fixture);
+    const res=createMockRes();await handler({method:"GET"} as any,res);
+    const report=cronAuditEmailMock.mock.calls.at(-1)?.[0].teamStatsWarning;
+    expect(report.lines).toContain("nst_team_all: older repair frozen on purpose, fill only with the study owner's conditions and TJ's yes; missing dates: 2026-02-17.");
+    expect(report.lines.some((line:string)=>line.startsWith("nst_team_all: manual fill"))).toBe(false);
+    expect(report.lines.some((line:string)=>line.startsWith("nst_team_all frozen;"))).toBe(false);
+    expect(report.warning).toBe(true);
+  });
+  it("ALL uses protected fill wording and exact range/count while other three retain manual-fill wording", async () => {
+    loadNhlSeasonWindowMock.mockResolvedValueOnce(teamSeason);
+    const missing=["2025-11-21","2025-11-22","2025-11-23","2025-11-24","2025-11-25","2025-11-27"];
+    const fixture={days:["2026-03-19",...missing.slice().reverse()].map(date=>{
+      const missingTeams=missing.includes(date)?["BBB"]:[];
+      return classifyTeamRepairDay(date,["AAA","BBB"],{AAA:"BBB",BBB:"AAA"},{
+        nst_team_all:missingTeams,nst_team_5v5:missingTeams,nst_team_pp:missingTeams,nst_team_pk:missingTeams
+      });
+    }),newestStoredDate:{}};
+    readTeamRepairCoverageMock.mockResolvedValueOnce(fixture);
+    const res=createMockRes();await handler({method:"GET"} as any,res);
+    const report=cronAuditEmailMock.mock.calls.at(-1)?.[0].teamStatsWarning;
+    const dates="6 days: 2025-11-21 to 2025-11-25, 2025-11-27.";
+    expect(report.lines).toContain("nst_team_all: older repair frozen on purpose, fill only with the study owner's conditions and TJ's yes; missing dates: "+dates);
+    for(const table of ["nst_team_5v5","nst_team_pp","nst_team_pk"])expect(report.lines).toContain(table+": manual fill needed for "+dates);
+    expect(report.lines.some((line:string)=>line.startsWith("nst_team_all: manual fill"))).toBe(false);
+  });
   it("names a contradictory stored ALL day unknown and counts it toward freeze, other coverage remains visible", async () => {
     loadNhlSeasonWindowMock.mockResolvedValueOnce(teamSeason);
     const fixture=teamCoverageFixture(10,false);

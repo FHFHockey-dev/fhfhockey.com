@@ -2107,7 +2107,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             }
             description = `${dates.length} days: ${ranges.map(({ start, end }) => start === end ? start : `${start} to ${end}`).join(", ")}`;
           }
-          lines.push(`${table}: manual fill needed for ${description}.`);
+          lines.push(table === "nst_team_all"
+            ? `${table}: older repair frozen on purpose, fill only with the study owner's conditions and TJ's yes; missing dates: ${description}.`
+            : `${table}: manual fill needed for ${description}.`);
         }
         if (table === "nst_team_all") {
           const recentMissing = coverage.days.filter(day => day.complete[table] === false && age(day.date) >= 1 && age(day.date) <= 30).length;
