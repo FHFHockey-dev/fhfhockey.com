@@ -2084,7 +2084,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         lines.push(`${table}: newest complete played day ${newest}; ${behind} played days behind.`);
         if (behind > 2) warning = true;
         const age = (date: string) => (todayMs - Date.parse(`${date}T00:00:00Z`)) / 86_400_000;
-        const holes = coverage.days.filter(day => day.complete[table] === false && age(day.date) >= 15 && age(day.date) <= 30);
+        const unknown = coverage.days.filter(day => day.unknown?.[table]);
+        if (unknown.length) {
+          warning = true;
+          lines.push(`${table}: unknown stored coverage for ${unknown.map(day => day.date).join(", ")}.`);
+        }
+        const holes = coverage.days.filter(day => !day.unknown?.[table] && day.complete[table] === false && age(day.date) >= 15 && age(day.date) <= 30);
         if (holes.length) {
           warning = true;
           lines.push(`${table}: manual fill needed for ${holes.map(day => day.date).join(", ")}.`);

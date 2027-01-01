@@ -201,14 +201,53 @@ describe("T55 missing played team/date repair",()=>{
     expect(requested("5v5")).toEqual([date(1)]);expect(requested("pp")).toEqual([]);expect(requested("pk")).toEqual([]);
     expect(r.body.complete).toBe(false);expect(r.body.remainingPairsCount).toBe(3);
   });
-  it("penalty-free game with both PP and PK teams missing is complete once 5v5 is stored",async()=>{
+  it("penalty-free whole day remains open and retries both pages within nightly window",async()=>{
     fixture([1]);miss(tables[2],1);miss(tables[3],1);
-    const r=await run(manual(tables[2]+","+tables[3],date(1),date(1)));
-    expect(daily()).toHaveLength(0);expect(r.body.complete).toBe(true);expect(r.body.remainingPairsCount).toBe(0);
+    state.source.set(key("pp",date(1)),[]);state.source.set(key("pk",date(1)),[]);
+    const r=await run();expect(requested("pp")).toEqual([date(1)]);expect(requested("pk")).toEqual([date(1)]);
+    expect(r.body.complete).toBe(false);expect(r.body.remainingPairsCount).toBe(2);m.fetch.mockClear();await run();expect(daily()).toHaveLength(2);
   });
   it("5v5 is stored first; paired absence is rejudged before PP/PK dispatch",async()=>{
     addGame(1);const r=await run(manual([tables[1],tables[2],tables[3]].join(","),date(1),date(1)));
-    expect(daily().map(u=>u.searchParams.get("sit"))).toEqual(["5v5"]);expect(r.body.complete).toBe(true);
+    expect(daily().map(u=>u.searchParams.get("sit"))).toEqual(["5v5","pp","pk"]);expect(r.body.complete).toBe(true);
+  });
+  it.each(["nightly","manual"])("both special tables wholly empty on multigame day are filled: %s",async(mode)=>{
+    fixture([1]);const C=teams.find(t=>![A.abbr,B.abbr].includes(t.abbr))!,E=teams.find(t=>![A.abbr,B.abbr,C.abbr].includes(t.abbr))!;
+    addGame(1,C,E);for(const t of [tables[0],tables[1]])fill(1,t,[C.abbr,E.abbr]);
+    miss(tables[2],1);miss(tables[3],1);
+    const r=await run(mode==="manual"?manual(tables[2]+","+tables[3],date(1),date(1)):{});
+    expect(requested("pp")).toEqual([date(1)]);expect(requested("pk")).toEqual([date(1)]);
+    for(const t of [tables[2],tables[3]])expect(state.rows[t]).toHaveLength(4);
+    expect(r.body.complete).toBe(true);
+  });
+  it("contradictory stored team row leaves only that pair unknown; other dates & table proceed",async()=>{
+    fixture([1,3]);const C=teams.find(t=>![A.abbr,B.abbr].includes(t.abbr))!;
+    state.rows[tables[1]].push(row(date(1),C.abbr));miss(tables[1],3);miss(tables[2],1,B.abbr);
+    const r=await run();expect(requested("5v5")).toEqual([date(3)]);
+    expect(r.body.openPairs).toContainEqual(expect.objectContaining({date:date(1),table:tables[1],reason:"stored_cohort_unknown"}));
+    expect(r.body.complete).toBe(false);expect(state.rows[tables[1]].filter(x=>x.date===date(3))).toHaveLength(2);
+    expect(state.rows[tables[1]].find(x=>x.team_abbreviation===C.abbr)?.marker).toBe("old");
+  });
+  it("an ALL contradictory complete-looking day counts toward freeze; another table still repairs",async()=>{
+    fixture(Array.from({length:12},(_,i)=>i+1));for(let age=1;age<=10;age++)miss(tables[0],age);
+    state.rows[tables[0]].find(x=>x.date===date(11))!.gp=2;miss(tables[1],1);
+    const r=await run();expect(r.body.teamAllFreeze?.missingPlayedDays).toBe(11);
+    expect(requested("all")).toEqual([]);expect(requested("5v5")).toEqual([date(1)]);
+    expect(r.body.openPairs).toContainEqual(expect.objectContaining({date:date(11),table:tables[0],reason:"stored_cohort_unknown"}));
+  });
+  it("a reread finds a contradiction after the source request: no write for that pair, older pair continues",async()=>{
+    fixture([1,3]);miss(tables[1],1);miss(tables[1],3);const original=m.fetch.getMockImplementation()!;
+    m.fetch.mockImplementation(async(u:string)=>{const r=await original(u);
+      if(new URL(u).searchParams.get("fd")===date(1))state.rows[tables[1]].push(row(date(1),A.abbr,2));return r;});
+    const r=await run(manual(tables[1]));expect(requested("5v5")).toEqual([date(1),date(3)]);
+    expect(state.writes.filter(w=>w.table===tables[1]).flatMap(w=>w.rows.map(x=>x.date))).toEqual([date(3),date(3)]);
+    expect(r.body.openPairs).toContainEqual(expect.objectContaining({date:date(1),table:tables[1],reason:"stored_cohort_unknown",remainingTeams:null}));
+  });
+  it("unreadable team reread stops older repair, unlike a named stored contradiction",async()=>{
+    fixture([1,3]);miss(tables[1],1);miss(tables[1],3);const original=m.fetch.getMockImplementation()!;
+    m.fetch.mockImplementation(async(u:string)=>{const r=await original(u);state.readError.add(tables[1]);return r;});
+    const r=await run(manual(tables[1]));expect(requested("5v5")).toEqual([date(1)]);
+    expect(state.writes).toEqual([]);expect(r.body.openPairs).toContainEqual(expect.objectContaining({date:date(1),table:tables[1],reason:"coverage_unknown"}));
   });
   it("matching missing counts across separate games do not prove same-game opponents",async()=>{
     fixture([1]);const C=teams.find(t=>![A.abbr,B.abbr].includes(t.abbr))!,E=teams.find(t=>![A.abbr,B.abbr,C.abbr].includes(t.abbr))!;

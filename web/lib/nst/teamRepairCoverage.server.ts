@@ -4,7 +4,7 @@ import { teamsInfo } from "lib/teamsInfo";
 
 export const TEAM_REPAIR_TABLES=["nst_team_all","nst_team_5v5","nst_team_pp","nst_team_pk"] as const;
 export type TeamRepairTable=typeof TEAM_REPAIR_TABLES[number];
-export type TeamRepairDay={date:string;expected:string[];opponents:Record<string,string>;physicalMissing:Partial<Record<TeamRepairTable,string[]>>;missing:Partial<Record<TeamRepairTable,string[]>>;complete:Partial<Record<TeamRepairTable,boolean>>};
+export type TeamRepairDay={date:string;expected:string[];opponents:Record<string,string>;physicalMissing:Partial<Record<TeamRepairTable,string[]>>;missing:Partial<Record<TeamRepairTable,string[]>>;complete:Partial<Record<TeamRepairTable,boolean>>;unknown?:Partial<Record<TeamRepairTable,true>>};
 export type TeamRepairCoverage={days:TeamRepairDay[];newestStoredDate:Partial<Record<TeamRepairTable,string|null>>};
 type GameRow={id:number;date:string;seasonId:number;type:number;homeTeamId:number;awayTeamId:number;home:unknown;away:unknown;game_schedule_state:string|null};
 type StoredRow={date:string;team_abbreviation:string;gp:number};
@@ -21,6 +21,7 @@ const opts=(deadlineAt:number)=>({deadlineAt,requestTimeoutMs:5000,countMode:"pe
 function validateStored(rows:StoredRow[],from:string,to:string,expected:ReadonlyMap<string,Set<string>>,table:TeamRepairTable){
   const stored=new Map<string,Set<string>>();
   let newest:string|null=null;
+  const unknown=new Set<string>();
   for(const row of rows){
     if(!row||!validDate(row.date)||row.date<from||row.date>to||!validTeam(row.team_abbreviation))throw Error("Unreadable team coverage for "+table);
     const seen=stored.get(row.date)??new Set<string>();
@@ -29,20 +30,20 @@ function validateStored(rows:StoredRow[],from:string,to:string,expected:Readonly
     if(!newest||row.date>newest)newest=row.date;
     const teams=expected.get(row.date);
     // Rows on non-played dates never imply a game and are not overwritten.
-    if(teams&&(!teams.has(row.team_abbreviation)||row.gp!==1))throw Error("Stored team/date cohort contradicts played games for "+table+" "+row.date);
+    if(teams&&(!teams.has(row.team_abbreviation)||row.gp!==1))unknown.add(row.date);
   }
-  return {stored,newest};
+  return {stored,newest,unknown};
 }
-export function classifyTeamRepairDay(date:string,expected:string[],opponents:Record<string,string>,physicalMissing:TeamRepairDay["physicalMissing"]):TeamRepairDay{
+export function classifyTeamRepairDay(date:string,expected:string[],opponents:Record<string,string>,physicalMissing:TeamRepairDay["physicalMissing"],unknown:NonNullable<TeamRepairDay["unknown"]>={}):TeamRepairDay{
   const complete:TeamRepairDay["complete"]={};
-  for(const table of TEAM_REPAIR_TABLES)if(physicalMissing[table]!==undefined)complete[table]=physicalMissing[table]!.length===0;
+  for(const table of TEAM_REPAIR_TABLES)if(physicalMissing[table]!==undefined)complete[table]=!unknown[table]&&physicalMissing[table]!.length===0;
   const pp=physicalMissing.nst_team_pp,pk=physicalMissing.nst_team_pk;
   if(pp&&pk){
     const a=new Set(pp),b=new Set(pk);
-    const reciprocal=complete.nst_team_5v5===true&&pp.every(team=>b.has(opponents[team]))&&pk.every(team=>a.has(opponents[team]));
+    const reciprocal=complete.nst_team_5v5===true&&!unknown.nst_team_pp&&!unknown.nst_team_pk&&pp.length<expected.length&&pk.length<expected.length&&pp.every(team=>b.has(opponents[team]))&&pk.every(team=>a.has(opponents[team]));
     complete.nst_team_pp=reciprocal;complete.nst_team_pk=reciprocal;
   }
-  return {date,expected,opponents,physicalMissing,complete,missing:Object.fromEntries(Object.entries(physicalMissing).map(([table,missing])=>[table,complete[table as TeamRepairTable]?[]:missing]))};
+  return {date,expected,opponents,physicalMissing,complete,unknown,missing:Object.fromEntries(Object.entries(physicalMissing).map(([table,missing])=>[table,complete[table as TeamRepairTable]?[]:missing]))};
 }
 export async function readTeamRepairCoverage(client:SupabaseClient,seasonId:number,from:string,to:string,tables:readonly TeamRepairTable[],deadlineAt:number):Promise<TeamRepairCoverage>{
   if(!Number.isSafeInteger(seasonId)||!validDate(from)||!validDate(to)||from>to||!tables.length||new Set(tables).size!==tables.length||tables.some(t=>!TEAM_REPAIR_TABLES.includes(t)))throw Error("Invalid team coverage scope");
@@ -74,21 +75,30 @@ export async function readTeamRepairCoverage(client:SupabaseClient,seasonId:numb
   return {
     newestStoredDate:Object.fromEntries(stored.map(s=>[s.table,s.newest])),
     days:[...expected.entries()].sort(([a],[b])=>b.localeCompare(a)).map(([date,teams])=>classifyTeamRepairDay(date,[...teams].sort(),opponentsByDate.get(date)!,
-      Object.fromEntries(stored.map(s=>[s.table,[...teams].filter(t=>!s.stored.get(date)?.has(t)).sort()]))))
+      Object.fromEntries(stored.map(s=>[s.table,[...teams].filter(t=>!s.stored.get(date)?.has(t)).sort()])),
+      Object.fromEntries(stored.filter(s=>s.unknown.has(date)).map(s=>[s.table,true]))))
 
   };
+}
+export class StoredTeamCohortUnknown extends Error {
+  constructor(readonly table:TeamRepairTable,readonly date:string){super("Stored team/date cohort contradicts played games for "+table+" "+date);}
 }
 export async function readTeamRepairMissing(client:SupabaseClient,table:TeamRepairTable,date:string,expected:readonly string[],deadlineAt:number):Promise<string[]>{
   const s=await readReportSource<StoredRow>((a,b,signal,q)=>client.from(table).select("date,team_abbreviation,gp",{count:q.count})
     .eq("date",date).order("date").order("team_abbreviation").range(a,b).abortSignal(signal),
     row=>row.date+"/"+row.team_abbreviation,500,4,15000,opts(deadlineAt));
   if(!s.complete)throw Error("Date/team coverage unreadable or incomplete: "+table+" "+date);
-  const {stored}=validateStored(s.rows,date,date,new Map([[date,new Set(expected)]]),table);
+  const {stored,unknown}=validateStored(s.rows,date,date,new Map([[date,new Set(expected)]]),table);
+  if(unknown.has(date))throw new StoredTeamCohortUnknown(table,date);
   return expected.filter(t=>!stored.get(date)?.has(t));
 }
 
 export async function readTeamRepairSpecialDay(client:SupabaseClient,date:string,expected:string[],opponents:Record<string,string>,deadlineAt:number):Promise<TeamRepairDay>{
   const needed=["nst_team_5v5","nst_team_pp","nst_team_pk"] as const;
-  const missing=await Promise.all(needed.map(table=>readTeamRepairMissing(client,table,date,expected,deadlineAt)));
-  return classifyTeamRepairDay(date,expected,opponents,Object.fromEntries(needed.map((table,i)=>[table,missing[i]])));
+  const unknown:NonNullable<TeamRepairDay["unknown"]>={};
+  const missing=await Promise.all(needed.map(async table=>{
+    try{return await readTeamRepairMissing(client,table,date,expected,deadlineAt);}
+    catch(error){if(!(error instanceof StoredTeamCohortUnknown))throw error;unknown[table]=true;return expected;}
+  }));
+  return classifyTeamRepairDay(date,expected,opponents,Object.fromEntries(needed.map((table,i)=>[table,missing[i]])),unknown);
 }

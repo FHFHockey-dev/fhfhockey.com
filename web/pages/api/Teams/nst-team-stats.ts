@@ -17,7 +17,7 @@ import adminOnly from "utils/adminOnlyMiddleware";
 import { getCurrentSeason } from "lib/NHL/server";
 import { teamsInfo, teamNameToAbbreviationMap } from "lib/teamsInfo";
 import { assessNstRequestPlan } from "lib/cron/nstRateLimitPolicy";
-import { TEAM_REPAIR_TABLES, readTeamRepairCoverage, readTeamRepairMissing, readTeamRepairSpecialDay, repairDateIsValid, type TeamRepairTable, type TeamRepairDay } from "lib/nst/teamRepairCoverage.server";
+import { TEAM_REPAIR_TABLES, readTeamRepairCoverage, readTeamRepairMissing, readTeamRepairSpecialDay, StoredTeamCohortUnknown, repairDateIsValid, type TeamRepairTable, type TeamRepairDay } from "lib/nst/teamRepairCoverage.server";
 
 const teamTableFunctionUrl =
   "https://functions-fhfhockey.vercel.app/api/fetch_team_table";
@@ -98,7 +98,7 @@ interface TeamStat {
 
 type NstPace={lastCompletedAt:number;sequence:number};
 type RepairPair={date:string;table:TeamRepairTable;expected:string[];opponents:Record<string,string>};
-type OpenPair={date:string;table:TeamRepairTable;remainingTeams:number;reason:string};
+type OpenPair={date:string;table:TeamRepairTable;remainingTeams:number|null;reason:string};
 const normalizedTeamLookup = new Map<string, string>();
 
 Object.entries(
@@ -446,7 +446,14 @@ const workHandler=withNhlOffSeasonSkip(async(req:any,res:NextApiResponse)=>{
     const teamAllFreeze=missingAll>10?{frozen:true,missingPlayedDays:missingAll,newestDay:coverage.newestStoredDate.nst_team_all??null}:null;
     const activeDays=coverage.days.filter(d=>scope.manual||dayAge(today,d.date)<=14);
     const allPairs:RepairPair[]=activeDays.flatMap(day=>[...TEAM_REPAIR_TABLES].filter(table=>scope.tables.includes(table)&&day.complete[table]===false).map(table=>({date:day.date,table,expected:day.expected,opponents:day.opponents})));
-    const queue=allPairs.filter(pair=>!teamAllFreeze||pair.table!=="nst_team_all");
+    const unknownKeys=new Set<string>();
+    const markUnknown=(date:string,table:TeamRepairTable)=>{
+      const key=date+"/"+table;if(unknownKeys.has(key))return;unknownKeys.add(key);
+      fetchIssues.push("stored_cohort_unknown: "+table+" "+date);
+      openPairs.push({date,table,remainingTeams:null,reason:"stored_cohort_unknown"});
+    };
+    for(const day of coverage.days)for(const table of TEAM_REPAIR_TABLES)if(day.unknown?.[table])markUnknown(day.date,table);
+    const queue=allPairs.filter(pair=>(!teamAllFreeze||pair.table!=="nst_team_all")&&!unknownKeys.has(pair.date+"/"+pair.table));
     const pending=new Map(allPairs.map(pair=>[pair.date+"/"+pair.table,activeDays.find(d=>d.date===pair.date)!.physicalMissing[pair.table]!.length]));
     const dailyLimit=scope.manual?Math.ceil(MAX_DURATION_MS/NST_TEAM_STATS_SAFE_INTERVAL_MS):MAX_NIGHTLY_DAILY_REQUESTS;
     const seasonConfigsForRun=scope.manual?[]:seasonBasedConfigs.filter(([key])=>key==="seasonStats"||queue.length<=dailyLimit&&!teamAllFreeze);
@@ -552,20 +559,22 @@ const workHandler=withNhlOffSeasonSkip(async(req:any,res:NextApiResponse)=>{
     };
 
     const currentSeasonConfig=seasonConfigsForRun.find(([key])=>key==="seasonStats");
-    if(currentSeasonConfig){await refreshSeasonTable(currentSeasonConfig,0);seasonFailure=fetchIssues.length>0;}
+    if(currentSeasonConfig){const failuresBefore=fetchIssues.length;await refreshSeasonTable(currentSeasonConfig,0);seasonFailure=fetchIssues.length>failuresBefore;}
     const touched=new Set<string>();let dailyStarted=0;
     const special=(table:TeamRepairTable)=>table==="nst_team_pp"||table==="nst_team_pk";
     const syncSpecial=(day:TeamRepairDay)=>{
+      for(const table of TEAM_REPAIR_TABLES)if(day.unknown?.[table])markUnknown(day.date,table);
       for(const table of ["nst_team_pp","nst_team_pk"] as const){
         if(!scope.tables.includes(table))continue;
         const k=day.date+"/"+table;
+        if(unknownKeys.has(k)){pending.set(k,day.physicalMissing[table]!.length);continue;}
         if(day.complete[table]){if(pending.delete(k)&&!processedTables.includes(table+":"+day.date))processedTables.push(table+":"+day.date);}
         else pending.set(k,day.physicalMissing[table]!.length);
       }
     };
     for(let index=0;index<queue.length;index++){
       const pair=queue[index],pairKey=pair.date+"/"+pair.table;
-      if(!pending.has(pairKey))continue;
+      if(!pending.has(pairKey)||unknownKeys.has(pairKey))continue;
       if(fatalNstConfigurationFailure||unknownWrite||coverageUnknown||dailyStarted>=dailyLimit||!hasBudgetForRequests(scriptStartTime,1))break;
       touched.add(pair.date);
       const cfg=Object.values(dateBasedResponseKeys).find(c=>c.table===pair.table)!;
@@ -578,7 +587,7 @@ const workHandler=withNhlOffSeasonSkip(async(req:any,res:NextApiResponse)=>{
         if(special(pair.table)){
           const check=await readTeamRepairSpecialDay(supabase,pair.date,pair.expected,pair.opponents,deadline);
           syncSpecial(check);reading=false;
-          if(check.complete[pair.table])continue;
+          if(unknownKeys.has(pairKey)||check.complete[pair.table])continue;
           if(!check.complete.nst_team_5v5){openPairs.push({date:pair.date,table:pair.table,remainingTeams:pending.get(pairKey)??0,reason:"waiting_5v5"});continue;}
           beforeRequest=check.physicalMissing[pair.table]!;
           if(!beforeRequest.length){openPairs.push({date:pair.date,table:pair.table,remainingTeams:0,reason:"opponent_counterpart_open"});continue;}
@@ -601,7 +610,7 @@ const workHandler=withNhlOffSeasonSkip(async(req:any,res:NextApiResponse)=>{
         if(special(pair.table)){
           const check=await readTeamRepairSpecialDay(supabase,pair.date,pair.expected,pair.opponents,deadline);
           syncSpecial(check);reading=false;
-          if(check.complete[pair.table])continue;
+          if(unknownKeys.has(pairKey)||check.complete[pair.table])continue;
           if(!check.complete.nst_team_5v5){openPairs.push({date:pair.date,table:pair.table,remainingTeams:pending.get(pairKey)??0,reason:"waiting_5v5"});continue;}
           before=check.physicalMissing[pair.table]!;
         }else{
@@ -619,7 +628,7 @@ const workHandler=withNhlOffSeasonSkip(async(req:any,res:NextApiResponse)=>{
         if(special(pair.table)){
           const after=await readTeamRepairSpecialDay(supabase,pair.date,pair.expected,pair.opponents,deadline);
           syncSpecial(after);reading=false;
-          if(!after.complete[pair.table])openPairs.push({date:pair.date,table:pair.table,remainingTeams:after.physicalMissing[pair.table]!.length,reason:!parsed.length?"empty_source":"partial_source"});
+          if(!unknownKeys.has(pairKey)&&!after.complete[pair.table])openPairs.push({date:pair.date,table:pair.table,remainingTeams:after.physicalMissing[pair.table]!.length,reason:!parsed.length?"empty_source":"partial_source"});
         }else{
           const after=rows.length?await readTeamRepairMissing(supabase,pair.table,pair.date,pair.expected,deadline):before;
           reading=false;
@@ -630,6 +639,7 @@ const workHandler=withNhlOffSeasonSkip(async(req:any,res:NextApiResponse)=>{
           }
         }
       }catch(error){
+        if(error instanceof StoredTeamCohortUnknown){markUnknown(error.date,error.table);continue;}
         if(startedWrite){unknownWrite=true;fetchIssues.push("write_unknown: "+pair.table+" "+pair.date);openPairs.push({date:pair.date,table:pair.table,remainingTeams:pending.get(pairKey)!,reason:"write_unknown"});break;}
         const reason=error instanceof Error?error.message:"Unknown team repair request";
         fetchIssues.push("Failed for "+pair.table+" on "+pair.date+": "+reason);

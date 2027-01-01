@@ -185,7 +185,7 @@ describe("/api/v1/db/cron-report", () => {
     const days = [...recent, "2026-03-06", "2026-03-05", "2026-02-18", "2026-02-17"];
     return { days: days.map((date, i) => classifyTeamRepairDay(date, ["AAA", "BBB"], { AAA: "BBB", BBB: "AAA" }, {
       nst_team_all: i < allMissing ? ["BBB"] : [], nst_team_5v5: i < 2 ? ["BBB"] : [],
-      // Day 4: penalty-free, both PP/PK absent with complete 5v5 => complete. Day 3 and old holes have one extra PK miss.
+      // Day 4: both PP/PK absent with complete 5v5 => still open. Day 3 and old holes have one extra PK miss.
       nst_team_pp: i === 3 && specialHoles ? ["AAA", "BBB"] : [],
       nst_team_pk: i === 3 && specialHoles ? ["AAA", "BBB"] : specialHoles && [2, 11, 12, 13, 14].includes(i) ? ["BBB"] : [],
     })), newestStoredDate: { nst_team_all: "2026-03-19", nst_team_5v5: "2026-03-19", nst_team_pp: "2026-03-19", nst_team_pk: "2026-03-19" } };
@@ -205,13 +205,27 @@ describe("/api/v1/db/cron-report", () => {
     expect(text.includes("nst_team_all frozen")).toBe(allMissing === 11);
     if (allMissing === 11) expect(text).toContain("newest stored day 2026-03-19");
     expect(text).toContain("nst_team_5v5: newest complete played day 2026-03-17; 2 played days behind.");
-    expect(text).toContain("nst_team_pk: newest complete played day 2026-03-16; 3 played days behind.");
+    expect(text).toContain("nst_team_pk: newest complete played day 2026-03-15; 4 played days behind.");
     expect(text).toContain("nst_team_pp: manual fill needed for 2026-03-05, 2026-02-18.");
-    expect(text).toContain("nst_team_pp: newest complete played day 2026-03-16; 3 played days behind.");
+    expect(text).toContain("nst_team_pp: newest complete played day 2026-03-15; 4 played days behind.");
     expect(text).not.toContain("2026-03-06, 2026-03-05");
     expect(text).not.toContain("2026-02-17");
     expect(res.statusCode).toBe(200);
     expect(res.body.counts.auditFailures).toBe(0);
+  });
+  it("names a contradictory stored ALL day unknown and counts it toward freeze, other coverage remains visible", async () => {
+    loadNhlSeasonWindowMock.mockResolvedValueOnce(teamSeason);
+    const fixture=teamCoverageFixture(10,false);
+    const d=fixture.days[10]!;
+    d.complete.nst_team_all=false;
+    Object.assign(d,{unknown:{nst_team_all:true}});
+    readTeamRepairCoverageMock.mockResolvedValueOnce(fixture);
+    const res=createMockRes();await handler({method:"GET"} as any,res);
+    const result=cronAuditEmailMock.mock.calls.at(-1)?.[0].teamStatsWarning;
+    expect(result.warning).toBe(true);
+    expect(result.lines.join("\n")).toContain("nst_team_all: unknown stored coverage for 2026-03-09.");
+    expect(result.lines.join("\n")).toContain("nst_team_all frozen; 11 missing played days");
+    expect(result.lines.join("\n")).toContain("nst_team_5v5: newest complete played day 2026-03-17");
   });
   it("says coverage unknown rather than no games if the independent team read fails", async () => {
     loadNhlSeasonWindowMock.mockResolvedValueOnce(teamSeason);
