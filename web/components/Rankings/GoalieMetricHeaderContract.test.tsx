@@ -25,7 +25,7 @@ it("CW1604 R2 Start Share distinguishes projected season branch from verified la
   const payload={success:true,request:{season:20252026,window:"season",strength:"all",minStarts:2,minShots:100},meta:{strength:"all",metricColumns:[{metricKey:"start_share",label:"Start Share",source:"projection or verified starts"}],sourceWarnings:[]}} as unknown as GoalieMatrixResponse;
   const season=goalieMetricMethodology(undefined,payload,"start_share");
   expect(season.denominator).toBeUndefined();
-  expect(season.metricNote).toBe("Projected share of this season’s starts; if there’s no projection, starts so far divided by team starts.");
+  expect(season.metricNote).toBe("This season’s starts so far, divided by the team’s games so far.");
   const last=goalieMetricMethodology(undefined,{...payload,request:{...payload.request,window:"last10"}},"start_share");
   expect(last.metricNote).toContain("Verified starts divided by latest-team starts in the selected window.");
   expect(last.metricNote).not.toContain("projection");
@@ -35,10 +35,16 @@ it("CW1604 R3 short Start Share distinguishes season projection from last-N fact
   const payload={success:true,request:{season:20252026,window:"season",strength:"all",minStarts:2,minShots:100},meta:{strength:"all",metricColumns:[{metricKey:"start_share",label:"Start Share",source:"projection or verified starts"}],sourceWarnings:[]}} as unknown as GoalieMatrixResponse;
   const season=goalieMetricMethodology(undefined,payload,"start_share");
   expect(season.denominator).toBeUndefined();
-  expect(season.metricNote).toBe("Projected share of this season’s starts; if there’s no projection, starts so far divided by team starts.");
+  expect(season.metricNote).toBe("This season’s starts so far, divided by the team’s games so far.");
   const last=goalieMetricMethodology(undefined,{...payload,request:{...payload.request,window:"last10"}},"start_share");
   expect(last.metricNote).toBe("Verified starts divided by latest-team starts in the selected window.");
   expect(last.metricNote).not.toContain("projection");
   const stale=goalieMetricMethodology({season:"20252026",window:"last10",goalieMetric:"start_share",goalieStrength:"all",goalieMinStarts:"2",goalieMinShots:"100"},payload,"start_share");
   expect(stale.metricNote).toBeUndefined();
+});
+
+it("CW1604 R4 season share is observed starts divided by team games, not a forecast",()=>{
+  const payload={success:true,request:{season:20252026,window:"season",strength:"all",minStarts:2,minShots:100},meta:{strength:"all",metricColumns:[{metricKey:"start_share",label:"Start Share",source:"stored start share"}],sourceWarnings:[]}} as unknown as GoalieMatrixResponse;
+  expect(goalieMetricMethodology(undefined,payload,"start_share").metricNote).toBe("This season’s starts so far, divided by the team’s games so far.");
+  expect(goalieMetricMethodology(undefined,{...payload,request:{...payload.request,window:"last10"}},"start_share").metricNote).toBe("Verified starts divided by latest-team starts in the selected window.");
 });

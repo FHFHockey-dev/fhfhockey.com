@@ -5,6 +5,7 @@ export type TeamMethodologyFilters=Pick<RankingsFilterState,"season"|"teamMetric
 // team power ratings retain their source strength context. GP floor is for style/game-context.
 const rawStyle=new Set<TeamMatrixMetricKey>(["xgf_percentage","shot_quality","event_rate","finishing_luck","save_luck","net_luck"]);
 const gameContext=new Set<TeamMatrixMetricKey>(["one_goal_game_rate","home_road_point_pct_gap","pp_opportunity_rate","penalties_taken_per_60"]);
+const allSituations=new Set<TeamMatrixMetricKey>(["off_rating","def_rating","pace_rating","xgf60","xga60","one_goal_game_rate","home_road_point_pct_gap","penalties_taken_per_60"]);
 const unitContext=new Set<TeamMatrixMetricKey>(["forward_top_load_index","defense_pair_top_load_index","pp1_pp2_usage_share"]);
 export function teamMetricMethodology(filters:TeamMethodologyFilters|undefined,payload:TeamMatrixResponse|undefined,metric:TeamMatrixMetricKey){
   const column=payload?.meta.metricColumns.find(entry=>entry.metricKey===metric);
@@ -12,7 +13,7 @@ export function teamMetricMethodology(filters:TeamMethodologyFilters|undefined,p
   const floor=sameRequest ? payload?.meta.sampleFloor:undefined;
   const selectedGp=filters?.teamMinGp ?? payload?.request.minGp;
   const sample= floor ? floor.label : selectedGp != null && selectedGp !== "" ? `Selected: Min ${selectedGp} GP` : undefined;
-  const strength=rawStyle.has(metric) ? "5v5" : metric === "pp1_pp2_usage_share" || metric === "pp_opportunity_rate" ? "Power play" : metric === "special_rating" ? "Special teams" : undefined;
+  const strength=rawStyle.has(metric) ? "5v5" : allSituations.has(metric) ? "All situations" : metric === "pp1_pp2_usage_share" || metric === "pp_opportunity_rate" ? "Power play" : metric === "special_rating" ? "Special teams" : undefined;
   const denominator=metric === "xgf60" || metric === "xga60" || metric === "penalties_taken_per_60" ? "Team minutes (per 60)" : metric === "xgf_percentage" ? "Expected goals for + expected goals against" : metric === "shot_quality" ? "Unblocked shot attempts for" : metric === "event_rate" || metric === "pp_opportunity_rate" ? "Team games" : metric === "one_goal_game_rate" ? "Team games" : unitContext.has(metric) ? "Observed team unit pooled player-seconds" : undefined;
   return {label:column?.label ?? metric,denominator,methodologyVersion:payload?.meta.methodologyVersion,sample:(rawStyle.has(metric)||gameContext.has(metric)) && sample ? `${sample} (style and game-context)` : undefined,applicableStrengths:strength,source:column?.source ?? payload?.meta.sourceTables?.join(", ") ?? "team ranking snapshots",sourceQualityFlags:payload?.meta.sourceQualityFlags ?? [],sourceWarnings:payload?.meta.sourceWarnings ?? []};
 }

@@ -1156,7 +1156,9 @@ describe("skater matrix metric header help categories", () => {
       expect(buttons.map(button => button.getAttribute("title")?.split("\n")[0])).toEqual(expected.map(text => text.replace(" novel score value", ". Shows the metric's value instead of its percentile or rank.")));
       buttons.forEach((button,index) => {
         const title = button.getAttribute("title") ?? "";
-        const denominator = columns[index].definition?.denominatorDescription;
+        const key = columns[index].metricKey;
+        const rawDenominator = columns[index].definition?.denominatorDescription;
+        const denominator = ["goals_above_expected", "unrealized_xg", "results_luck_index", "offense_rating", "defense_rating", "mcm_score", "beast_tier"].includes(key) ? undefined : key === "on_ice_gf_percentage" ? "On-ice goals for plus against" : key === "on_ice_xgf_percentage" ? "On-ice expected goals for plus against" : rawDenominator === "Total TOI seconds in the selected player-production window." ? "60 minutes of ice time at the selected strength" : ["expected_shooting_percentage", "sax_percentage"].includes(key) ? rawDenominator?.replace(" (iFF)", "").replace(" (decision 17)", "") : rawDenominator;
         if (denominator) expect(title).toContain(`\nPer: ${denominator}`);
         else expect(title).not.toContain("\nPer:");
         expect(title).toContain("\nMinimum:");

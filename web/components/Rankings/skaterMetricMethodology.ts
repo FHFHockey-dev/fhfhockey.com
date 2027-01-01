@@ -68,20 +68,22 @@ export function skaterMetricMethodology({filters,matrixData,explorerData,metricO
   const selectedDefinition = getContextualRankingMetricDefinition(metricOverride ?? (filters.tab === "metric_explorer" ? filters.metric : filters.matrixSortMetric));
   const activeMinToi = servedRequest?.minToiSeconds ?? requestedToi ??
     (servedRequest ? definition : selectedDefinition)?.sampleRequirements?.minimumToiSeconds ?? 0;
+  const composite = ["offense_rating", "defense_rating", "mcm_score", "beast_tier"].includes(metricKey);
+  const noDenominator = composite || ["goals_above_expected", "unrealized_xg", "results_luck_index"].includes(metricKey);
+  const denominator = noDenominator ? undefined : metricKey === "on_ice_gf_percentage" ? "On-ice goals for plus against" : metricKey === "on_ice_xgf_percentage" ? "On-ice expected goals for plus against" : definition?.denominatorDescription === "Total TOI seconds in the selected player-production window." ? "60 minutes of ice time at the selected strength" : ["expected_shooting_percentage", "sax_percentage"].includes(metricKey) ? definition?.denominatorDescription?.replace(" (iFF)", "").replace(" (decision 17)", "") : definition?.denominatorDescription;
   const originalSample = definition?.sampleRequirements
-    ? `Min ${definition.sampleRequirements.minimumGp} GP · Min ${Math.round(definition.sampleRequirements.minimumToiSeconds / 60)}:00 TOI · ${definition.sampleRequirements.windowSource}`
+    ? `Min ${definition.sampleRequirements.minimumGp} GP · Min ${Math.round(definition.sampleRequirements.minimumToiSeconds / 60)}:00 TOI`
     : `Min ${filters.minGp} GP · Min ${Math.round((Number(filters.minToi) || 0) / 60)}:00 TOI`;
 
   return {
     label: definition?.displayName ?? metricKey,
-    strengthContext: (servedRequest?.strength ?? filters.strength) === "all" ? "All" : (servedRequest?.strength ?? filters.strength).toUpperCase(),
-    denominator:
-      definition?.denominatorDescription ?? undefined,
+    strengthContext: composite ? undefined : (servedRequest?.strength ?? filters.strength) === "all" ? "All" : (servedRequest?.strength ?? filters.strength).toUpperCase(),
+    denominator,
     methodologyVersion: definition?.methodologyVersion ?? undefined,
     sample: scopedMethodology
-      ? `${servedRequest ? "" : "Selected: "}Min ${activeMinGp} GP · Min ${formatToiClock(activeMinToi)} TOI${servedRequest ? (definition?.sampleRequirements?.windowSource ? " · " + definition.sampleRequirements.windowSource : "") : " · Strength " + (filters.strength === "all" ? "All" : filters.strength.toUpperCase())}`
+      ? `${servedRequest ? "" : "Selected: "}Min ${activeMinGp} GP · Min ${formatToiClock(activeMinToi)} TOI${servedRequest ? "" : " · Strength " + (filters.strength === "all" ? "All" : filters.strength.toUpperCase())}`
       : originalSample,
-    ...(scopedMethodology && servedRequest ? { applicableStrengths: definition?.applicableStrengthStates?.map(strength => strength === "all" ? "All" : strength.toUpperCase()).join(", ") || undefined } : {}),
+    ...(scopedMethodology && (servedRequest || composite) ? { applicableStrengths: composite ? "5V5" : definition?.applicableStrengthStates?.map(strength => strength === "all" ? "All" : strength.toUpperCase()).join(", ") || undefined } : {}),
     source:
       filters.tab === "rankings"
         ? matrixSource
