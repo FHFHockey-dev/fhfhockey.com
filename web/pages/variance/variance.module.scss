@@ -1,4 +1,5 @@
 @use "styles/vars" as v;
+@use "sass:list";
 
 .page {
   display: flex;
@@ -315,23 +316,29 @@
   background: rgba(255, 255, 255, 0.04);
 }
 
+@each $bucket, $hue in v.$skater-variance-bucket-hues {
+  .bucketTintRow[data-bucket-palette="#{$bucket}"] {
+    --bucket-hue: #{$hue};
+  }
+}
+
 .bucketTintRow:nth-child(odd) td {
-  background: hsl(var(--bucket-hue), 20%, 12%);
+  background: hsl(var(--bucket-hue), list.nth(v.$skater-variance-row-odd, 1), list.nth(v.$skater-variance-row-odd, 2));
 }
 
 .bucketTintRow:nth-child(even) td {
-  background: hsl(var(--bucket-hue), 22%, 14%);
+  background: hsl(var(--bucket-hue), list.nth(v.$skater-variance-row-even, 1), list.nth(v.$skater-variance-row-even, 2));
 }
 
 .bucketTintRow:hover td {
-  background: hsl(var(--bucket-hue), 25%, 18%);
+  background: hsl(var(--bucket-hue), list.nth(v.$skater-variance-row-hover, 1), list.nth(v.$skater-variance-row-hover, 2));
 }
 
 .bucketAverageRow td {
   border-top: 1px solid v.$border-primary;
   color: v.$color-white;
   font-weight: 700;
-  background: hsl(var(--bucket-hue), 24%, 17%);
+  background: hsl(var(--bucket-hue), list.nth(v.$skater-variance-row-average, 1), list.nth(v.$skater-variance-row-average, 2));
 }
 
 .virtualSpacerRow td {
@@ -342,7 +349,7 @@
 }
 
 .pinnedBucketAverageRow td {
-  background: hsl(var(--bucket-hue), 24%, 17%);
+  background: hsl(var(--bucket-hue), list.nth(v.$skater-variance-row-average, 1), list.nth(v.$skater-variance-row-average, 2));
 }
 
 .noPickRow td {

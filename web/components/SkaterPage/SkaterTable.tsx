@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties, UIEvent } from "react";
+import type { UIEvent } from "react";
 
 import type {
   SkaterBucket,
@@ -252,24 +252,12 @@ export const resolveTableRows = (
   };
 };
 
-const getBucketHue = (bucket: SkaterBucket) => {
-  if (bucket.kind === "ownership") {
-    return 150 + Math.min(bucket.sortOrder, 90) * 1.6;
-  }
-
-  if (bucket.kind === "adp-round") {
-    return 20 + (bucket.sortOrder % 12) * 24;
-  }
-
-  if (bucket.kind === "low-percent-drafted") {
-    return 45;
-  }
-
-  if (bucket.kind === "undrafted" || bucket.kind === "unknown-cost") {
-    return 205;
-  }
-
-  return 0;
+const getBucketPalette = (bucket: SkaterBucket) => {
+  if (bucket.kind === "ownership") return `ownership-${Math.min(bucket.sortOrder, 90)}`;
+  if (bucket.kind === "adp-round") return `adp-${bucket.sortOrder % 12}`;
+  if (bucket.kind === "low-percent-drafted") return "low-percent-drafted";
+  if (bucket.kind === "undrafted" || bucket.kind === "unknown-cost") return "no-pick";
+  return "unknown";
 };
 
 const getRowClassName = (row: SkaterTableRow) => {
@@ -419,11 +407,7 @@ export default function SkaterTable({
             <tr
               key={`${row.rowType}-${row.playerId ?? row.bucket.key}-${rowIndex}`}
               className={getRowClassName(row)}
-              style={
-                {
-                  "--bucket-hue": getBucketHue(row.bucket)
-                } as CSSProperties
-              }
+              data-bucket-palette={getBucketPalette(row.bucket)}
             >
               <td>{row.rowType === "bucket-average" ? "Avg" : rowIndex + 1}</td>
               {columns.map((column, columnIndex) => {

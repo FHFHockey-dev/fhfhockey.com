@@ -118,6 +118,39 @@ $mobile-easing-smooth: cubic-bezier(
 // =============================================
 // Colors (Condensed canonical definitions + aliases)
 // =============================================
+// Skater Variance fixed bucket palette; preserves the previously rendered hue values.
+$skater-variance-bucket-hues: (
+  "ownership-0": 150,
+  "ownership-10": 166,
+  "ownership-20": 182,
+  "ownership-30": 198,
+  "ownership-40": 214,
+  "ownership-50": 230,
+  "ownership-60": 246,
+  "ownership-70": 262,
+  "ownership-80": 278,
+  "ownership-90": 294,
+  "adp-0": 20,
+  "adp-1": 44,
+  "adp-2": 68,
+  "adp-3": 92,
+  "adp-4": 116,
+  "adp-5": 140,
+  "adp-6": 164,
+  "adp-7": 188,
+  "adp-8": 212,
+  "adp-9": 236,
+  "adp-10": 260,
+  "adp-11": 284,
+  "low-percent-drafted": 45,
+  "no-pick": 205,
+  "unknown": 0
+ );
+$skater-variance-row-odd: (20%, 12%);
+$skater-variance-row-even: (22%, 14%);
+$skater-variance-row-hover: (25%, 18%);
+$skater-variance-row-average: (24%, 17%);
+
 
 // Core brand colors
 $color-brand-primary: #07AAE2;      // vivid cyan-blue; primary brand color
