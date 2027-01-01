@@ -100,7 +100,7 @@ describe("opponent team schedule", () => {
     });
     const { container } = mount(games);
     await screen.findByRole("table");
-    const rows = [...container.querySelectorAll("tbody tr")];
+    const rows = [...container.querySelectorAll<HTMLTableRowElement>("tbody tr")];
     expect(rows).toHaveLength(10);
     expect(rows.map(row => row.cells[1].textContent)).toEqual(
       ["vs. F2","vs. F3","vs. F4","vs. F5","vs. F6","vs. F7","vs. F8","vs. F9","vs. F10","vs. F11"]);
@@ -116,7 +116,7 @@ describe("opponent team schedule", () => {
     });
     const { container } = mount(games);
     await screen.findByRole("table");
-    const rows = [...container.querySelectorAll("tbody tr")];
+    const rows = [...container.querySelectorAll<HTMLTableRowElement>("tbody tr")];
     expect(rows).toHaveLength(6);
     expect(rows.map(row => row.cells[1].textContent)).toEqual(["vs. F7","vs. F8","vs. F9","vs. F10","vs. F11","vs. F12"]);
     expect(container.querySelector("[aria-current]")).toBeNull();
