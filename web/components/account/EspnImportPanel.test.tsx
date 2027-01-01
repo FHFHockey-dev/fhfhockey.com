@@ -127,6 +127,39 @@ describe("EspnImportPanel", () => {
     vi.restoreAllMocks();
   });
 
+  it("T44 folds earlier ESPN leagues and teams, but not the default or uncertain season",async()=>{
+    const base=connectionState.accounts[0].leagues[0];
+    const league=(id:string,name:string,seasonKey:string,isDefault=false)=>({...base,id,name,seasonKey,settings:{...base.settings,seasonKey},isDefault,teams:[{...base.teams[0],id:id+"-team",name:name+" Team"}]});
+    const data={...connectionState,accounts:[{...connectionState.accounts[0],leagues:[league("old","Old ESPN","2020"),league("default","Default ESPN","2020",true),league("unknown","Unknown ESPN",""),{...league("conflict","Conflict ESPN","2020"),settings:{...base.settings,seasonKey:"2026"}}]}],defaultExternalLeagueId:"default",defaultExternalTeamId:"default-team"};
+    const fetchMock=installFetch(async path=>path.endsWith("/connections")?json(data):null);
+    render(<EspnImportPanel accountId="owner"/>);
+    const old=await screen.findByText("Old ESPN",{exact:true});const details=old.closest("details")!;
+    expect(details).not.toBeNull();expect(details.open).toBe(false);
+    expect(screen.getByText("Default ESPN",{exact:true}).closest("details")).toBeNull();
+    expect(screen.getByText("Unknown ESPN",{exact:true}).closest("details")).toBeNull();
+    expect(screen.getByText("Conflict ESPN",{exact:true}).closest("details")).toBeNull();
+    fireEvent.click(details.querySelector("summary")!);expect(details.open).toBe(true);
+    expect(screen.getByRole("option",{name:"Old ESPN Team (owned)"})).toBeTruthy();
+    expect(fetchMock.mock.calls.every(([,init])=>!init||init.method!=="POST")).toBe(true);
+  });
+
+  it("T44R3 keeps an unsaved team selection in its open past league and retains focus",async()=>{
+    const base=connectionState.accounts[0].leagues[0];
+    const past={...base,id:"past",name:"Past ESPN choices",seasonKey:"2020",settings:{...base.settings,seasonKey:"2020"},isDefault:false,teams:[{...base.teams[0],id:"first",name:"First choice"},{...base.teams[1],id:"second",name:"Second choice"}]};
+    const data={...connectionState,accounts:[{...connectionState.accounts[0],leagues:[base,past]}]};
+    const fetchMock=installFetch(async path=>path.endsWith("/connections")?json(data):null);
+    render(<EspnImportPanel accountId="owner"/>);
+    const label=await screen.findByText("Past ESPN choices",{exact:true});
+    const details=label.closest("details")!;
+    expect(details).not.toBeNull();fireEvent.click(details.querySelector("summary")!);
+    const select=details.querySelector("select")!;select.focus();expect(document.activeElement).toBe(select);
+    fireEvent.change(select,{target:{value:"second"}});
+    const after=screen.getByText("Past ESPN choices",{exact:true});
+    expect(after.closest("details")).toBe(details);
+    expect(details.querySelector("select")).toBe(select);expect(select.value).toBe("second");expect(document.activeElement).toBe(select);
+    expect(details.open).toBe(true);
+    expect(fetchMock.mock.calls.every(([,init])=>!init||init.method!=="POST")).toBe(true);
+  });
   it("shows sanitized linked state, mappings, and masked credential controls", async () => {
     const fetchMock = installFetch();
 

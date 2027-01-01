@@ -1,3 +1,4 @@
+import PastSeasons, {isPastSeason} from "./PastSeasons";
 import { useProviderSyncAccess } from "hooks/useProviderSyncAccess";
 import ProviderSyncNotice from "components/account/ProviderSyncNotice";
 import FantraxSettingsAge from "components/common/FantraxSettingsAge";
@@ -151,6 +152,11 @@ function ManualImportPanel({
       : null;
   const activeTeamId =
     typeof activeTeamValue === "string" ? activeTeamValue : null;
+  const activeLeagueValue = activeContext && !Array.isArray(activeContext)
+    ? (activeContext as Record<string, unknown>).external_league_id
+    : null;
+  const activeLeagueId = typeof activeLeagueValue === "string" ? activeLeagueValue : null;
+  const activeTeamLeagueId = state.teams.find(team=>team.id===activeTeamId)?.external_league_id;
   const isCoolingDown = Boolean(
     state.latestRun?.cooldown_until &&
     new Date(state.latestRun.cooldown_until).getTime() > Date.now(),
@@ -397,7 +403,7 @@ function ManualImportPanel({
 
       {state.leagues.length > 0 ? (
         <div className={styles.leagueGrid}>
-          {state.leagues.map((league) => {
+          {<PastSeasons items={state.leagues} detailsClassName={styles.advanced} groupClassName={styles.leagueGrid} isPast={league=>league.id!==state.preferences?.default_external_league_id&&league.id!==defaultTeam?.external_league_id&&league.id!==activeLeagueId&&league.id!==activeTeamLeagueId&&isPastSeason("fantrax",[league.season_key])} render={(league) => {
             const teams = state.teams.filter(
               (team) => team.external_league_id === league.id,
             );
@@ -443,7 +449,7 @@ function ManualImportPanel({
                 </div>
               </article>
             );
-          })}
+          }}/>}
         </div>
       ) : (
         <div className={styles.empty}>
@@ -1065,7 +1071,7 @@ function FantraxSettingsPanel({
                   onClick={() => void handleDisconnect(account)} disabled={busyAction != null}>Disconnect</button> : null}
               </div>
             </div>
-            {account.leagues.map((league) => (
+            {<PastSeasons items={account.leagues} detailsClassName={styles.advanced} groupClassName={styles.leagueGrid} isPast={league=>!league.isDefault&&league.id!==data.defaultExternalLeagueId&&!league.teams.some(team=>team.id===data.defaultExternalTeamId)&&isPastSeason("fantrax",[league.seasonKey,league.settings.seasonKey])} render={(league) => (
               <div key={league.id} className={styles.linkedLeague}>
                 <div className={styles.cardHeader}>
                   <div>
@@ -1105,7 +1111,7 @@ function FantraxSettingsPanel({
                   </button>
                 </div>
               </div>
-            ))}
+            )}/>}
           </article>
         ))}
       </div>

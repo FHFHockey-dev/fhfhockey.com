@@ -32,6 +32,7 @@ import {
 } from "lib/integrations/yahoo/config";
 
 import FantraxImportPanel from "./FantraxImportPanel";
+import PastSeasons, {isPastSavedTeam,isPastYahooLeague} from "./PastSeasons";
 import EspnImportPanel from "./EspnImportPanel";
 import PatreonConnectionPanel from "./PatreonConnectionPanel";
 import DraftProPanel from "./DraftProPanel";
@@ -3373,7 +3374,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
                       </div>
                     ) : (
                       <div className={styles.savedTeamsStack}>
-                        {savedTeams.map((team) => (
+                        {<PastSeasons items={savedTeams} isPast={team=>isPastSavedTeam(team,yahooLeagues)} detailsClassName={styles.detailsDisclosure} groupClassName={styles.savedTeamsStack} render={(team) => (
                           <div key={team.id} className={styles.savedTeamCard}>
                             <div className={styles.savedTeamHeader}>
                               <div>
@@ -3438,7 +3439,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
                               </button>
                             </div>
                           </div>
-                        ))}
+                        )}/>}
                       </div>
                     )}
                   </div>
@@ -3603,7 +3604,8 @@ function AccountSettings({ accountId }: { accountId: string }) {
 
                       <div className={styles.providerControlRows}>
                         {yahooLeagues.length > 0 ? (
-                          yahooLeagues.map((league) => (
+                          <PastSeasons items={yahooLeagues} detailsClassName={styles.detailsDisclosure} groupClassName={styles.providerControlRows}
+                            isPast={league=>league.id!==yahooDefaultLeague?.id&&league.id!==yahooDefaultTeam?.external_league_id&&!(leagueForm.activeContext.provider===YAHOO_PROVIDER&&(league.id===leagueForm.activeContext.external_league_id||league.id===yahooTeams.find(team=>team.id===leagueForm.activeContext.external_team_id)?.external_league_id))&&isPastYahooLeague(league)} render={(league) => (
                             <div
                               key={league.id}
                               className={styles.providerControlRow}
@@ -3613,7 +3615,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
                                 ? " (default league)"
                                 : ""}
                             </div>
-                          ))
+                          )}/>
                         ) : (
                           <div className={styles.providerControlRow}>
                             No Yahoo NHL leagues were discovered for this
@@ -3630,7 +3632,10 @@ function AccountSettings({ accountId }: { accountId: string }) {
 
                       <div className={styles.providerControlRows}>
                         {yahooTeams.length > 0 ? (
-                          yahooTeams.map((team) => {
+                          <PastSeasons items={yahooTeams} detailsClassName={styles.detailsDisclosure} groupClassName={styles.providerControlRows} isPast={team=>{
+                            const league=yahooLeagues.find(item=>item.id===team.external_league_id);
+                            return Boolean(league&&team.id!==yahooDefaultTeam?.id&&!(leagueForm.activeContext.provider===YAHOO_PROVIDER&&team.id===leagueForm.activeContext.external_team_id)&&isPastYahooLeague(league));
+                          }} render={(team) => {
                             const league =
                               yahooLeagues.find(
                                 (leagueItem) =>
@@ -3752,7 +3757,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
                                 ) : null}
                               </div>
                             );
-                          })
+                          }}/>
                         ) : (
                           <div className={styles.providerControlRow}>
                             No Yahoo teams have been imported yet.

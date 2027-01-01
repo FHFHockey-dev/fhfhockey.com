@@ -1,3 +1,4 @@
+import PastSeasons, {isPastSeason} from "./PastSeasons";
 import { type FormEvent, useState } from "react";
 
 import {
@@ -538,7 +539,7 @@ export default function EspnImportPanel({
                 credentials to resume sync and live draft polling.
               </div>
             ) : null}
-            {account.leagues.map((league) => {
+            {<PastSeasons items={account.leagues} detailsClassName={styles.advanced} groupClassName={styles.leagueGrid} isPast={league=>!league.isDefault&&league.id!==data.defaultExternalLeagueId&&!league.teams.some(team=>team.id===data.defaultExternalTeamId)&&isPastSeason("espn",[league.seasonKey,league.settings.seasonKey])} render={(league) => {
               const selectedTeam =
                 selectedTeamByLeague[league.id] ||
                 league.teams.find((team) => team.isOwned)?.id ||
@@ -627,7 +628,7 @@ export default function EspnImportPanel({
                   </div>
                 </div>
               );
-            })}
+            }}/>}
           </article>
         ))}
       </div>

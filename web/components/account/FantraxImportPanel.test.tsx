@@ -134,6 +134,47 @@ describe("FantraxImportPanel", () => {
     vi.useRealTimers();
   });
 
+  it("T44 folds definitely earlier Fantrax leagues with their teams, preserving unknown/default",async()=>{
+    const base=connectionState.accounts[0].leagues[0];
+    const league=(id:string,name:string,seasonKey:string|null,isDefault=false)=>({...base,id,name,seasonKey,settings:{...base.settings,seasonKey},isDefault,teams:[{...base.teams[0],id:id+"-team",name:name+" Team"}]});
+    const data={...connectionState,accounts:[{...connectionState.accounts[0],leagues:[league("old","Old Fantrax","2020"),league("default","Default Fantrax","2020",true),league("unknown","Unknown Fantrax",null),{...league("conflict","Conflict Fantrax","2020"),settings:{...base.settings,seasonKey:"2026"}}]}],defaultExternalLeagueId:"default",defaultExternalTeamId:"default-team"};
+    const fetchMock=vi.fn((input:RequestInfo|URL,_init?:RequestInit)=>String(input).endsWith("/connections")?response(data):response(manualState));
+    vi.stubGlobal("fetch",fetchMock);render(<FantraxImportPanel accountId="owner"/>);
+    const old=await screen.findByText("Old Fantrax",{exact:true});const details=old.closest("details")!;
+    expect(details).not.toBeNull();expect(details.open).toBe(false);
+    expect(screen.getByText("Default Fantrax",{exact:true}).closest("details")).toBeNull();
+    expect(screen.getByText("Unknown Fantrax",{exact:true}).closest("details")).toBeNull();
+    expect(screen.getByText("Conflict Fantrax",{exact:true}).closest("details")).toBeNull();
+    fireEvent.click(details.querySelector("summary")!);expect(details.open).toBe(true);
+    expect(screen.getByText("Old Fantrax Team",{exact:true})).toBeTruthy();
+    expect(fetchMock.mock.calls.every(([,init])=>!init||init.method!=="POST")).toBe(true);
+  });
+
+  it.each(["Fantrax","ESPN"])("T44R2 protects explicit older manual %s active league and separately resolved team parent",async(provider)=>{
+    const mk=(id:string,name:string)=>({id,external_league_key:id,league_name:name,season_key:"2020"});
+    const manual={...manualState,leagues:[mk("stored","Stored active league"),mk("resolved","Resolved team parent"),mk("other","Other old league")],teams:[{id:"active-team",external_league_id:"resolved",external_team_key:"team",team_name:"Active team"}],preferences:{default_external_team_id:null,active_context:{provider:provider.toLowerCase(),external_league_id:"stored",external_team_id:"active-team"}}};
+    const fetchMock=vi.fn((input:RequestInfo|URL)=>String(input).endsWith("/connections")?response({...connectionState,accounts:[]}):response(manual));
+    vi.stubGlobal("fetch",fetchMock);
+    render(<FantraxImportPanel accountId="owner" {...(provider==="ESPN"?{config:{providerName:"ESPN",endpoint:"/api/v1/account/espn/import",panelId:"fixture",accountLabelExample:"Fixture",description:"Fixture"}}:{})}/>);
+    if(provider==="Fantrax")fireEvent.click(await screen.findByText("Advanced: CSV/JSON import"));
+    const stored=await screen.findByText("Stored active league",{exact:true});
+    const parent=screen.getByText("Resolved team parent",{exact:true});
+    const other=screen.getByText("Other old league",{exact:true});
+    const nearestPast=(node:HTMLElement)=>node.closest("details")?.querySelector("summary")?.textContent?.startsWith("Past seasons")??false;
+    expect(nearestPast(stored)).toBe(false);expect(nearestPast(parent)).toBe(false);expect(nearestPast(other)).toBe(true);
+  });
+  it("T44R3 does not fold ambiguous hand-entered ESPN current year",async()=>{
+    vi.useFakeTimers({now:new Date("2027-01-01T12:00:00Z"),toFake:["Date"]});
+    const mk=(id:string,name:string,season_key:string|null)=>({id,external_league_key:id,league_name:name,season_key});
+    const manual={...manualState,leagues:[mk("default","Manual ESPN default","2026"),mk("current","Manual ESPN current","2026"),mk("past","Manual ESPN past","2025"),mk("unknown","Manual ESPN unknown",null)],teams:[],preferences:{default_external_league_id:"default",default_external_team_id:null,active_context:{}}};
+    vi.stubGlobal("fetch",vi.fn(()=>response(manual)));
+    render(<FantraxImportPanel accountId="owner" config={{providerName:"ESPN",endpoint:"/api/v1/account/espn/import",panelId:"fixture",accountLabelExample:"Fixture",description:"Fixture"}}/>);
+    const current=await screen.findByText("Manual ESPN current",{exact:true});
+    expect(current.closest("details")).toBeNull();
+    expect(screen.getByText("Manual ESPN default",{exact:true}).closest("details")).toBeNull();
+    expect(screen.getByText("Manual ESPN unknown",{exact:true}).closest("details")).toBeNull();
+    expect(screen.getByText("Manual ESPN past",{exact:true}).closest("details")?.querySelector("summary")?.textContent).toMatch(/Past seasons/);
+  });
   it("shows linked identities, owned teams, settings, freshness, and defaults", async () => {
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const path = String(input);

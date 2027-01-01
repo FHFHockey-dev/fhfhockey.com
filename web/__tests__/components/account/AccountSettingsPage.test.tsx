@@ -336,6 +336,56 @@ describe("AccountSettingsPage profile section", () => {
     vi.unstubAllGlobals();
   });
 
+  function pastSeasonFixture() {
+    accountState.profileMaybeSingle.mockResolvedValue({data:{display_name:"Fixture Manager",avatar_url:null,timezone:"America/New_York"},error:null});
+    accountState.connectedAccountMaybeSingle.mockResolvedValue({data:{id:"account",user_id:"user-1",provider:"yahoo",status:"connected",account_label:"Fixture Yahoo",last_synced_at:"2026-12-26"},error:null});
+    const league=(id:string,name:string,season:string|null)=>({id,provider:"yahoo",connected_account_id:"account",external_league_key:id,league_name:name,season_key:season,league_metadata:{},scoring_settings:{},roster_settings:{}});
+    accountState.externalLeaguesOrder.mockResolvedValue({data:[league("old","Old Yahoo League","2020"),league("default","Default Yahoo League","2020"),league("unknown","Unknown Yahoo League",null)],error:null});
+    const team=(id:string,leagueId:string,name:string)=>({id,provider:"yahoo",external_league_id:leagueId,external_team_key:id,team_name:name,team_metadata:{is_owned:true},roster_snapshot:{players:[]}});
+    accountState.externalTeamsOrder.mockResolvedValue({data:[team("oldt","old","Old Yahoo Team"),team("defaultt","default","Default Yahoo Team"),team("unknownt","unknown","Unknown Yahoo Team")],error:null});
+    accountState.providerPreferencesMaybeSingle.mockResolvedValue({data:{default_external_league_id:"default",default_external_team_id:"defaultt",active_context:{}},error:null});
+    const saved=(id:string,name:string,year:string|null,isDefault=false,provider:string|null="yahoo")=>({id,user_id:"user-1",name,source_type:provider?"external-provider":"manual",provider,external_league_key:null,external_team_key:null,roster_json:{},settings_snapshot:year?{league_metadata:{season:year}}:{},is_default:isDefault,created_at:"2020-01-01",updated_at:"2020-01-01"});
+    accountState.savedTeamsRows=[saved("s-old","Old Saved Team","2020"),saved("s-default","Default Saved Team","2020",true),saved("s-unknown","Unknown Saved Team",null),saved("s-manual","Manual Team",null,false,null)];
+  }
+
+  it("T44 collapses earlier saved teams but never the default or unknown season", async()=>{
+    pastSeasonFixture();accountState.routerQuery={section:"saved-teams"};
+    render(<AccountSettingsPage/>);
+    const old=await screen.findByText("Old Saved Team",{exact:true});
+    const details=old.closest("details")!;
+    expect(details).not.toBeNull();expect(details.open).toBe(false);
+    expect(screen.getByText("Default Saved Team",{exact:true}).closest("details")).toBeNull();
+    expect(screen.getByText("Unknown Saved Team",{exact:true}).closest("details")).toBeNull();
+    expect(screen.getByText("Manual Team",{exact:true}).closest("details")).toBeNull();
+    const summary=details.querySelector("summary")!;expect(summary.textContent).toMatch(/Past seasons/);fireEvent.click(summary);expect(details.open).toBe(true);
+    expect(within(details).getByRole("button",{name:"Edit"})).toBeTruthy();
+    expect(accountState.savedTeamsDelete).not.toHaveBeenCalled();
+  });
+
+  it("T44 keeps default and unknown Yahoo identities visible and collapses earlier rows",async()=>{
+    pastSeasonFixture();accountState.routerQuery={section:"connected-accounts"};
+    render(<AccountSettingsPage/>);
+    const oldTeam=await screen.findByText("Old Yahoo Team",{exact:true});
+    const teamDetails=oldTeam.closest("details")!;expect(teamDetails).not.toBeNull();expect(teamDetails.open).toBe(false);
+    const oldLeague=screen.getAllByText("Old Yahoo League",{exact:true}).find(x=>x.closest("details"));
+    expect(oldLeague).toBeTruthy();
+    expect(screen.getAllByText("Default Yahoo Team",{exact:true}).some(x=>!x.closest("details"))).toBe(true);
+    expect(screen.getAllByText("Unknown Yahoo Team",{exact:true}).some(x=>!x.closest("details"))).toBe(true);
+    fireEvent.click(teamDetails.querySelector("summary")!);
+    expect(within(teamDetails).getByRole("button",{name:"Save Imported Team"})).toBeTruthy();
+    expect(accountState.savedTeamsInsert).not.toHaveBeenCalled();
+  });
+
+  it("T44R2 protects the Yahoo active team parent even if stored active league differs",async()=>{
+    pastSeasonFixture();accountState.routerQuery={section:"connected-accounts"};
+    accountState.settingsMaybeSingle.mockResolvedValue({data:{league_type:"points",scoring_categories:{},goalie_scoring_categories:{},category_weights:{},roster_config:{},ui_preferences:{},active_context:{source_type:"external-provider",provider:"yahoo",external_league_id:"default",external_team_id:"oldt"}},error:null});
+    render(<AccountSettingsPage/>);
+    const leagueHeading=await screen.findByRole("heading",{name:/^Leagues$/});
+    const card=leagueHeading.parentElement!.parentElement!;
+    const old=within(card).getByText("Old Yahoo League",{exact:true});
+    expect(old.closest("details")).toBeNull();
+    const oldTeam=screen.getByText("Old Yahoo Team",{exact:true});expect(oldTeam.closest("details")).toBeNull();
+  });
   it("retains saved Yahoo data and disconnect access while blocking free sync", async () => {
     accountState.routerQuery = { section: "connected-accounts" };
     accountState.draftProEligible = false;
