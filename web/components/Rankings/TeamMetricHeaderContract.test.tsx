@@ -10,3 +10,11 @@ it("CW1604 team headers distinguish verified 5v5 style, source contextual rating
   const xg=screen.getByRole("button",{name:/xGF%/}).getAttribute("title"); expect(xg).toContain("Min 6 GP");expect(xg).toContain("Applicable strengths: 5v5");expect(xg).toContain("Raw 5v5 context, not adjusted");
   const off=screen.getByRole("button",{name:/Off Rating/}).getAttribute("title"); expect(off).toContain("Source strength context; exact strength not specified");expect(off).toContain("The GP floor applies to style and game-context columns");expect(off).not.toContain("Applicable strengths: 5v5");
 });
+
+import {teamMetricMethodology} from "./teamMetricMethodology";
+it("CW1604 R2 uses the actual returned team methodology version and does not invent an absent one",()=>{
+  const payload={success:true,request:{season:20252026,minGp:6},meta:{methodologyVersion:"team_rankings_v3_nst_5v5_ledger",metricColumns:[],sourceWarnings:[]}} as unknown as TeamMatrixResponse;
+  expect(teamMetricMethodology(undefined,payload,"off_rating").methodologyVersion).toBe("team_rankings_v3_nst_5v5_ledger");
+  expect(teamMetricMethodology(undefined,{...payload,meta:{...payload.meta,methodologyVersion:undefined}},"off_rating").methodologyVersion).toBe("Unknown");
+  expect(teamMetricMethodology(undefined,undefined,"off_rating").methodologyVersion).toBe("Unknown");
+});
