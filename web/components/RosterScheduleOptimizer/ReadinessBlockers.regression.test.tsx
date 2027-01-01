@@ -35,7 +35,7 @@ const player = (id: string, name: string, rostered: boolean): PlanningPlayer => 
 });
 const next = () => within(screen.getByRole("group", { name: "Next step" }));
 
-function mount({ remaining, noGames = false, choose = false, otherPeriod = false, cost = 1, unlimited = false, noPeriod = false, yahoo = false, settingsAge = 0, checkAdds = false, firstUnlimited = false, otherRemaining = 1 }: { remaining: number | null; noGames?: boolean; choose?: boolean; otherPeriod?: boolean; cost?: number | null; unlimited?: boolean; noPeriod?: boolean; yahoo?: boolean; settingsAge?: number; checkAdds?: boolean; firstUnlimited?: boolean; otherRemaining?: number | null }) {
+function mount({ remaining, noGames = false, choose = false, otherPeriod = false, cost = 1, unlimited = false, noPeriod = false, yahoo = false, settingsAge = 0, checkAdds = false, firstUnlimited = false, otherRemaining = 1, weekly = false, weeklyWindows = false, irlt = false }: { remaining: number | null; noGames?: boolean; choose?: boolean; otherPeriod?: boolean; cost?: number | null; unlimited?: boolean; noPeriod?: boolean; yahoo?: boolean; settingsAge?: number; checkAdds?: boolean; firstUnlimited?: boolean; otherRemaining?: number | null; weekly?: boolean; weeklyWindows?: boolean; irlt?: boolean }) {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(now)); vi.stubGlobal("Worker", undefined);
   const players = [player("1", "Invented holder", true), player("2", "Invented pickup", false)];
   const games = noGames ? [] : players.map((p, i) => ({
@@ -53,7 +53,8 @@ function mount({ remaining, noGames = false, choose = false, otherPeriod = false
   workspace.context = { provider: yahoo ? "yahoo" : "manual", seasonId: 20262027, leagueId: "l", teamId: "t", startDate: "2026-10-19", endDate: "2026-10-25", timeZone: "America/New_York", asOf: now };
   workspace.roster = [{ playerId: "1", position: "active" }]; workspace.manualPlayers = [players[0]];
   workspace.intent = { ...workspace.intent, objective: "agp", steps };
-  workspace.rules = { ...workspace.rules, lineupMode: "daily", rosterSlots: { C: 2, BN: 0 }, acquisitionTiming: "same_day", acquisitionCost: cost,
+  workspace.rules = { ...workspace.rules, lineupMode: weekly ? "weekly" : "daily", rosterSlots: { C: 2, BN: 0, ...(irlt ? { "IR-LT": 2 } : {}) },
+    ...(weeklyWindows ? { lineupPeriods: [{ id: "invented-week", start: "2026-10-19T04:00:00Z", end: "2026-10-26T04:00:00Z", lockAt: "2026-10-20T23:00:00Z" }] } : {}), acquisitionTiming: "same_day", acquisitionCost: cost,
     periods: noPeriod ? [] : [...(otherPeriod ? [{ id: "past-known", start: "2026-10-19T07:00:00Z", end: "2026-10-20T07:00:00Z", remaining: firstUnlimited ? null : otherRemaining, source: "manager" as const, ...(firstUnlimited ? { unlimited: true as const } : {}) }] : []),
       { id: yahoo ? "yahoo-week-1" : "chosen-period", start: otherPeriod ? "2026-10-20T07:00:00Z" : "2026-10-19T07:00:00Z", end: "2026-10-26T07:00:00Z", remaining, source: yahoo ? "provider" : "manager", ...(unlimited ? { unlimited: true as const } : {}) }],
     scoring: { mode: "points", weights: { GOALS: 1 }, categories: [] } };
@@ -434,5 +435,39 @@ describe("same snapshot time and authorized cache bounds", () => {
     expect(chosenAddAllowanceDisplay(undefined, 1, false, receipt(6 * 3600000, 0), context, new Date(now))).toBe("unknown");
     expect(chosenAddAllowanceDisplay(undefined, 1, false, receipt(0, 32 * 60000), context, new Date(now))).toBe("unknown");
     expect(chosenAddAllowanceDisplay(undefined, 1, false, receipt(-1, 0), context, new Date(now))).toBe("unknown");
+  });
+});
+
+
+describe("T58 R1 visitor qualification labels",()=>{
+  it("distinguishes unqualified weekly locks from the lineup-frequency setting",async()=>{
+    mount({remaining:2,weekly:true});
+    await waitFor(()=>expect(screen.getByRole("button",{name:/^Settings/})).toBeTruthy());
+    const body=openSetting("Lineup changes");
+    expect(document.querySelector('[data-setting="lineup"]')?.textContent).toContain("Once a week · Not supported yet");
+    expect(within(body).getByText("Weekly-lock recommendations are not supported for these inputs yet. Verified weekly windows and locks are required.")).toBeTruthy();
+    expect(within(body).getByLabelText("Lineup mode")).toHaveProperty("value","weekly");
+  });
+  it("labels a qualified current weekly plan without claiming universal provider support",async()=>{
+    mount({remaining:2,weekly:true,weeklyWindows:true});
+    await waitFor(()=>expect(screen.getByRole("button",{name:/^Settings/})).toBeTruthy());
+    const body=openSetting("Lineup changes");
+    await waitFor(()=>expect(within(body).getByText("Current plan passed its weekly-lock and legal checks.")).toBeTruthy(),{timeout:5000});
+    expect(document.querySelector('[data-setting="lineup"]')?.textContent).toContain("Once a week · Current plan qualified");
+  });
+  it("names IR-LT without inventing reserve capacity; supported controls remain",async()=>{
+    mount({remaining:2,irlt:true});
+    await waitFor(()=>expect(screen.getByRole("button",{name:/^Settings/})).toBeTruthy());
+    const body=openSetting("Roster spots");
+    expect(within(body).getByText("IR-LT is not supported yet; no roster capacity is assumed for it.")).toBeTruthy();
+    expect(within(body).getByLabelText("IR-LT")).toHaveProperty("value","2");
+    expect(within(body).getByLabelText("C")).toHaveProperty("value","2");
+  });
+  it("does not apply weekly qualification labels to daily lineups",async()=>{
+    mount({remaining:2});
+    await waitFor(()=>expect(screen.getByRole("button",{name:/^Settings/})).toBeTruthy());
+    const body=openSetting("Lineup changes");
+    expect(document.querySelector('[data-setting="lineup"]')?.textContent).toContain("Every day");
+    expect(within(body).queryByText(/weekly-lock recommendations|passed its weekly-lock/i)).toBeNull();
   });
 });
