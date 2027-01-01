@@ -6,6 +6,8 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useState } from "react";
+import type { MatrixMetricColumnDefinition } from "lib/rankings/matrixMetricRegistry";
 
 import {
   DEFAULT_RANKINGS_FILTERS,
@@ -266,4 +268,152 @@ it("T28 skater metric options visibly indicate direction without changing select
   expect(within(field).getByRole("option", {name:/xGA\/60.*Lower raw value is better/i})).toBeTruthy();
   fireEvent.change(field,{target:{value:"xga_per_60"}});
   expect(onChange).toHaveBeenCalledWith({metric:"xga_per_60"});
+});
+
+describe("T32 column search and chosen count", () => {
+  const choices = [
+    ...columns,
+    { ...columns[0], metricKey: "goals_per_60", shortLabel: "G/60", fullLabel: "Goals/60" },
+    { ...columns[0], metricKey: "hits_per_60", shortLabel: "Hits/60", fullLabel: "Hits/60" },
+    { ...columns[0], metricKey: "blocks_per_60", shortLabel: "Blocks/60", fullLabel: "Blocks/60" },
+  ] as const;
+  const initial = "points_per_60,xga_per_60,goals_per_60";
+  function setup(selection = initial, available: readonly MatrixMetricColumnDefinition[] = choices) {
+    const onChange = vi.fn();
+    function Controller() {
+      const [value, setValue] = useState<RankingsFilterState>({
+        ...DEFAULT_RANKINGS_FILTERS, metricColumns: selection, metricGroups: "offense",
+      });
+      return <RankingsFilters value={value} onChange={(patch) => {
+        onChange(patch);
+        setValue((previous) => ({ ...previous, ...patch }));
+      }} showMetric={false} matrixMetricGroups={groups} matrixMetricColumns={available} />;
+    }
+    render(<Controller />);
+    const dialog = () => screen.getByRole("dialog", { name: "More ranking filters" });
+    const open = () => fireEvent.click(screen.getByRole("button", { name: "More Filters" }));
+    open();
+    const chooser = () => within(dialog()).getByRole("group", { name: "Columns" });
+    const checkboxes = () => within(chooser()).queryAllByRole("checkbox") as HTMLInputElement[];
+    const checkState = () => checkboxes().map((box) => [box.closest("label")?.textContent, box.checked]);
+    const search = () => within(chooser()).getByRole("searchbox", { name: "Search columns" });
+    const filter = (value: string) => fireEvent.change(search(), { target: { value } });
+    const clear = () => fireEvent.click(within(chooser()).getByRole("button", { name: "Clear column search" }));
+    const count = (value: string) => expect(within(chooser()).getByRole("status").textContent).toBe(value);
+    return { onChange, chooser, checkboxes, checkState, search, filter, clear, count, open };
+  }
+
+  it("searches labels, retains hidden choices/count and changes selection only on explicit checkbox", () => {
+    const x = setup();
+    const original = [["P/60", true], ["xGA/60", true], ["G/60", true], ["Hits/60", false], ["Blocks/60", false]];
+    expect(x.checkState()).toEqual(original);
+    x.count("3 of 5 chosen");
+    x.filter("  hItS  ");
+    expect(x.checkState()).toEqual([["Hits/60", false]]);
+    x.count("3 of 5 chosen");
+    x.filter("hits_per_60");
+    expect(x.checkboxes()).toHaveLength(0);
+    expect(within(x.chooser()).getByText("No columns match")).toBeTruthy();
+    x.count("3 of 5 chosen");
+    expect(x.onChange).not.toHaveBeenCalled();
+    x.clear();
+    expect(x.checkState()).toEqual(original);
+    expect(x.onChange).not.toHaveBeenCalled();
+    x.filter("Hits/60");
+    fireEvent.click(x.checkboxes()[0]);
+    expect(x.onChange.mock.calls).toEqual([[{ metricColumns: initial + ",hits_per_60" }]]);
+    x.count("4 of 5 chosen");
+    x.clear();
+    expect(x.checkState()).toEqual([...original.slice(0, 3), ["Hits/60", true], original[4]]);
+    x.filter("xGA");
+    fireEvent.click(x.checkboxes()[0]);
+    x.count("3 of 5 chosen");
+    expect(x.onChange.mock.calls[1]).toEqual([{ metricColumns: "points_per_60,goals_per_60,hits_per_60" }]);
+    x.clear();
+    expect(x.checkState()).toEqual([original[0], ["xGA/60", false], original[2], ["Hits/60", true], original[4]]);
+  });
+
+  it("preserves the existing empty CSV all-columns sentinel through search and toggles", () => {
+    const x = setup("");
+    expect(x.checkboxes().filter((box) => box.checked)).toHaveLength(5);
+    x.count("All columns shown (5)");
+    x.filter("nothing");
+    x.count("All columns shown (5)");
+    expect(x.onChange).not.toHaveBeenCalled();
+    x.filter("Blocks/60");
+    fireEvent.click(x.checkboxes()[0]);
+    x.count("4 of 5 chosen");
+    expect(x.onChange.mock.calls[0]).toEqual([{ metricColumns: initial + ",hits_per_60" }]);
+    fireEvent.click(x.checkboxes()[0]);
+    x.count("All columns shown (5)");
+    expect(x.onChange.mock.calls[1]).toEqual([{ metricColumns: "" }]);
+  });
+
+  it("counts only actual known choices and resets local search on Escape or reopening", () => {
+    const x = setup("points_per_60,points_per_60,unknown");
+    expect(x.checkboxes().filter((box) => box.checked)).toHaveLength(1);
+    x.count("1 of 5 chosen");
+    x.filter("hits");
+    fireEvent.keyDown(x.search(), { key: "Enter" });
+    expect(x.search()).toBeTruthy();
+    fireEvent.keyDown(x.search(), { key: "Escape" });
+    expect((x.search() as HTMLInputElement).value).toBe("");
+    expect(x.checkboxes()).toHaveLength(5);
+    x.filter("hits");
+    x.open();
+    x.open();
+    expect((x.search() as HTMLInputElement).value).toBe("");
+    expect(x.checkboxes()).toHaveLength(5);
+    x.count("1 of 5 chosen");
+    expect(x.onChange).not.toHaveBeenCalled();
+  });
+
+  const namedChoices: readonly MatrixMetricColumnDefinition[] = [
+    ...choices,
+    { ...columns[0], metricKey: "penalties_taken_per_60", shortLabel: "Pen/60", fullLabel: "Penalties Taken/60", lowerIsBetter: true },
+    { ...columns[0], metricKey: "expected_shooting_percentage", shortLabel: "xS%", fullLabel: "Expected Shooting %" },
+    { ...columns[0], metricKey: "sog_per_60", shortLabel: "SOG/60", fullLabel: "Shots/60" },
+  ];
+
+  it.each([
+    ["goals", "G/60 · Goals/60", true],
+    ["GOALS", "G/60 · Goals/60", true],
+    ["penalt", "Pen/60 · Penalties Taken/60", false],
+    ["expected", "xS% · Expected Shooting %", false],
+    ["sog", "SOG/60", false],
+    [" g/60 ", "G/60", true],
+  ])("R2 searches short and full labels for %s while keeping selection and count", (term, label, selected) => {
+    const x = setup(initial, namedChoices);
+    const original = x.checkState();
+    expect(x.checkboxes()).toHaveLength(8);
+    x.count("3 of 8 chosen");
+    x.filter(term);
+    expect(x.checkState()).toEqual(term === " g/60 " ? [[label, selected], ["SOG/60", false]] : [[label, selected]]);
+    x.count("3 of 8 chosen");
+    expect(x.onChange).not.toHaveBeenCalled();
+    x.filter("   ");
+    expect(x.checkState()).toEqual(original);
+    expect(x.onChange).not.toHaveBeenCalled();
+    x.count("3 of 8 chosen");
+  });
+
+  it("R2 a full-name-only hit toggles exactly that choice without dropping hidden selections", () => {
+    const x = setup(initial, namedChoices);
+    x.filter("penalt");
+    expect(x.checkState()).toEqual([["Pen/60 · Penalties Taken/60", false]]);
+    fireEvent.click(x.checkboxes()[0]);
+    expect(x.onChange.mock.calls).toEqual([[{ metricColumns: initial + ",penalties_taken_per_60" }]]);
+    x.count("4 of 8 chosen");
+    x.clear();
+    expect(x.checkboxes().filter((box) => box.checked)).toHaveLength(4);
+    expect(x.checkState().map(([name]) => name)).toEqual(namedChoices.map((column) => column.shortLabel));
+  });
+
+  it("does not claim a chosen count when column metadata is absent", () => {
+    const x = setup(initial, []);
+    expect(x.checkboxes()).toHaveLength(0);
+    expect(within(x.chooser()).queryByRole("searchbox")).toBeNull();
+    expect(within(x.chooser()).queryByRole("status")).toBeNull();
+    expect(x.onChange).not.toHaveBeenCalled();
+  });
 });

@@ -324,6 +324,7 @@ export default function RankingsFilters({
   methodologyControl,
 }: RankingsFiltersProps) {
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
+  const [columnSearch, setColumnSearch] = useState("");
   const metrics = CONTEXTUAL_RANKING_METRIC_DEFINITIONS.filter(
     (metric) => metric.entityType === "skater",
   );
@@ -338,6 +339,13 @@ export default function RankingsFilters({
   );
   const selectedGroups = selectedSet(value.metricGroups, groupKeys);
   const selectedColumns = selectedSet(value.metricColumns, columnKeys);
+  const availableColumnKeys = new Set(columnKeys);
+  const chosenColumnCount = Array.from(availableColumnKeys).filter((key) => selectedColumns.has(key)).length;
+  const columnSearchTerm = columnSearch.trim().toLowerCase();
+  const matchingColumns = matrixMetricColumns.filter((column) =>
+    column.shortLabel.toLowerCase().includes(columnSearchTerm) ||
+    column.fullLabel.toLowerCase().includes(columnSearchTerm),
+  );
   const roleOptions =
     value.entity === "goalies"
       ? GOALIE_ROLE_FILTER_OPTIONS
@@ -714,7 +722,10 @@ export default function RankingsFilters({
                 aria-label="More Filters"
                 aria-expanded={moreFiltersOpen}
                 aria-controls="rankings-more-filters"
-                onClick={() => setMoreFiltersOpen((open) => !open)}
+                onClick={() => {
+                  setMoreFiltersOpen((open) => !open);
+                  setColumnSearch("");
+                }}
               >
                 <ToolbarIcon name="sliders" />
                 More Filters
@@ -875,8 +886,44 @@ export default function RankingsFilters({
 
                   <fieldset className={styles.moreFiltersFieldset}>
                     <legend>Columns</legend>
+                    {availableColumnKeys.size > 0 ? (
+                      <div className={styles.columnChooserTools}>
+                        <label>
+                          <span>Search columns</span>
+                          <input
+                            type="search"
+                            value={columnSearch}
+                            onChange={(event) => setColumnSearch(event.target.value)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter") event.preventDefault();
+                              if (event.key === "Escape" && columnSearch) {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                setColumnSearch("");
+                              }
+                            }}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          aria-label="Clear column search"
+                          disabled={!columnSearch}
+                          onClick={() => setColumnSearch("")}
+                        >
+                          Clear
+                        </button>
+                        <p role="status" className={styles.columnChooserCount}>
+                          {value.metricColumns === ""
+                            ? `All columns shown (${availableColumnKeys.size})`
+                            : `${chosenColumnCount} of ${availableColumnKeys.size} chosen`}
+                        </p>
+                      </div>
+                    ) : null}
+                    {availableColumnKeys.size > 0 && matchingColumns.length === 0 ? (
+                      <p className={styles.columnChooserCount}>No columns match</p>
+                    ) : null}
                     <div className={styles.moreFiltersChecks}>
-                      {matrixMetricColumns.map((column) => (
+                      {matchingColumns.map((column) => (
                         <label key={column.metricKey}>
                           <input
                             type="checkbox"
@@ -892,7 +939,12 @@ export default function RankingsFilters({
                               })
                             }
                           />
-                          <span>{column.shortLabel}</span>
+                          <span>
+                            {column.shortLabel}
+                            {!column.shortLabel.toLowerCase().includes(columnSearchTerm)
+                              ? ` · ${column.fullLabel}`
+                              : ""}
+                          </span>
                         </label>
                       ))}
                     </div>

@@ -292,6 +292,49 @@ $border-strong: rgba(v.$primary-color, 0.36);
   }
 }
 
+.columnChooserTools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 6px;
+  margin-bottom: 6px;
+
+  label {
+    display: grid;
+    min-width: 0;
+    gap: 4px;
+    color: $text-strong;
+    font-size: 12px;
+  }
+
+  input {
+    min-width: 0;
+    padding: 0 8px;
+    border: 1px solid $border-muted;
+    border-radius: v.$radius-sm;
+    background: $surface-inset;
+  }
+
+  input:focus-visible,
+  button:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+
+  button {
+    width: auto;
+    min-height: 36px;
+    justify-content: center;
+  }
+}
+
+.columnChooserCount {
+  grid-column: 1 / -1;
+  margin: 0 0 4px;
+  color: $text-strong;
+  font-size: 12px;
+}
+
 .moreFiltersChecks {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

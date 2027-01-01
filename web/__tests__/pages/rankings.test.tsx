@@ -2012,6 +2012,71 @@ describe("RankingsPage interactions", () => {
     expect(screen.getByRole("combobox", { name: "Window" })).toHaveProperty("value", "last5");
   });
 
+  it("T32 chooser search is local to the filter and leaves table, address and requests unchanged until explicit selection", async () => {
+    swrMode.actual = true;
+    const initial = "points_per_60,goals_per_60,assists_per_60";
+    routerState.query = { season: "20252026", strength: "all", sort_metric: "points_per_60",
+      columns: initial, selected_player: "1", display: "metric_value" };
+    const labels = [
+      ["points_per_60", "P/60"], ["goals_per_60", "G/60"], ["assists_per_60", "A/60"],
+      ["hits_per_60", "Hits/60"], ["blocks_per_60", "Blocks/60"],
+    ] as const;
+    const meta = matrixPayload.meta.metricColumns[0];
+    const cell = matrixPayload.rows[0].metrics.points_per_60;
+    const response = { ...matrixPayload,
+      rows: matrixPayload.rows.map((row) => ({ ...row,
+        metrics: Object.fromEntries(labels.map(([metricKey, shortLabel], i) => [metricKey, {
+          ...cell, metricKey, shortLabel, formattedValue: String(i + 1), rawValue: i + 1,
+        }])) })),
+      meta: { ...matrixPayload.meta, metricColumns: labels.map(([metricKey, shortLabel]) => ({
+        ...meta, metricKey, shortLabel, fullLabel: shortLabel,
+      })) },
+    };
+    const standard = swrMock.getMockImplementation()!;
+    swrMock.mockImplementation((key: string | null) => key?.startsWith("/api/v1/contextual-rankings/matrix")
+      ? { data: response, error: null, isLoading: false } : standard(key));
+    const fetchMock = vi.fn((url: string) => Promise.resolve({ ok: true, json: async () => swrMock(url).data }));
+    vi.stubGlobal("fetch", fetchMock);
+    const cache = new Map();
+    const view = () => <SWRConfig value={{ provider: () => cache, shouldRetryOnError: false }}>
+      <RankingsPage />
+    </SWRConfig>;
+    const { rerender } = render(view());
+    const table = () => within(screen.getByRole("region", { name: "Skater rankings matrix" })).getByRole("table");
+    await waitFor(() => expect(within(table()).getByText("A/60 Val", { exact: true })).toBeTruthy());
+    expect(within(table()).queryByText("Hits/60 Val", { exact: true })).toBeNull();
+    const before = table().innerHTML;
+    const originalQuery = { ...routerState.query };
+    fireEvent.click(screen.getByRole("button", { name: "More Filters" }));
+    const chooser = within(within(screen.getByRole("dialog", { name: "More ranking filters" })).getByRole("group", { name: "Columns" }));
+    expect(chooser.getByRole("status").textContent).toBe("3 of 5 chosen");
+    const requestsBefore = fetchMock.mock.calls.length;
+    const search = chooser.getByRole("searchbox", { name: "Search columns" });
+    fireEvent.change(search, { target: { value: "hits" } });
+    expect((chooser.getByRole("checkbox") as HTMLInputElement).checked).toBe(false);
+    fireEvent.change(search, { target: { value: "no matching column" } });
+    expect(chooser.queryAllByRole("checkbox")).toHaveLength(0);
+    fireEvent.click(chooser.getByRole("button", { name: "Clear column search" }));
+    expect(chooser.getAllByRole("checkbox")).toHaveLength(5);
+    await act(async () => {});
+    expect(table().innerHTML).toBe(before);
+    expect(routerState.query).toEqual(originalQuery);
+    expect(replaceMock).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.length).toBe(requestsBefore);
+    fireEvent.change(search, { target: { value: "hits" } });
+    fireEvent.click(chooser.getByRole("checkbox"));
+    expect(replaceMock).toHaveBeenCalledTimes(1);
+    const changedQuery = replaceMock.mock.calls[0][0].query;
+    expect(changedQuery.columns).toBe(initial + ",hits_per_60");
+    expect(changedQuery).not.toHaveProperty("columnSearch");
+    routerState.query = changedQuery;
+    rerender(view());
+    await waitFor(() => expect(within(table()).getByText("Hits/60 Val", { exact: true })).toBeTruthy());
+    expect(chooser.getByRole("status").textContent).toBe("4 of 5 chosen");
+    fireEvent.click(chooser.getByRole("button", { name: "Clear column search" }));
+    expect(chooser.getAllByRole("checkbox").filter((input) => (input as HTMLInputElement).checked)).toHaveLength(4);
+  });
+
   it("persists and restores the fantasy preset with its selected season and sample limits", () => {
     routerState.query = { season: "20262027", tab: "explorer", team: "BOS", page: "3" };
     render(<RankingsPage />);
