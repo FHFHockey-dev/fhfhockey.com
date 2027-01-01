@@ -333,6 +333,73 @@ async function boundedGoalieQuery<T>(query: PromiseLike<T>, deadlineAt: number, 
   } finally { clearTimeout(timer); }
 }
 
+// Use the already persisted complete 32-club calendar receipt. A missing games
+// row alone is never evidence of a day off. The latest receipt must be fresh,
+// structurally complete and consistent with stored regular-season games.
+// Unknown/failed evidence keeps the original NST request plan.
+async function readProvenNoRegularSeasonGameDates(
+  dates: readonly string[], seasonId: number, deadlineAt: number,
+): Promise<Set<string>> {
+  const none = new Set<string>();
+  const now = Date.now();
+  const freshnessMs = 36 * 60 * 60 * 1000;
+  try {
+    const receipt = await boundedGoalieQuery(supabase.from("cron_job_audit")
+      .select("run_time,status,calendar:details->responseOutcome->rankingsCalendar")
+      .eq("job_name", "/api/v1/db/update-games")
+      .gte("run_time", new Date(now - freshnessMs).toISOString())
+      .order("run_time", { ascending: false }).limit(2), deadlineAt);
+    if (receipt.error || !Array.isArray(receipt.data) || !receipt.data.length) return none;
+    const [row, previous] = receipt.data;
+    const calendar = row?.calendar;
+    if (!calendar || typeof calendar !== "object" || Array.isArray(calendar)) return none;
+    const observedAt = typeof calendar.observedAt === "string" ? Date.parse(calendar.observedAt) : NaN;
+    const runTime = typeof row?.run_time === "string" ? Date.parse(row.run_time) : NaN;
+    if (row?.status !== "success" || calendar?.version !== 1 || calendar.status !== "complete" ||
+        calendar.seasonId !== seasonId || !Number.isFinite(observedAt) || !Number.isFinite(runTime) ||
+        observedAt < now - freshnessMs || observedAt > runTime || runTime > now ||
+        (previous && !(Date.parse(previous.run_time) < runTime))) return none;
+
+    // The version-1 producer emits precisely 15 consecutive Eastern dates and
+    // regular-season NHL IDs, after both clubs agree and all 32 are present.
+    const eastern = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York",
+      year: "numeric", month: "2-digit", day: "2-digit" }).format(observedAt);
+    const latestDay = Date.parse(eastern + "T00:00:00Z");
+    const days = calendar.days;
+    if (!days || typeof days !== "object" || Array.isArray(days) || Object.keys(days).length !== 15) return none;
+    const seen = new Set<number>();
+    const seasonPrefix = String(Math.floor(seasonId / 10000)) + "02";
+    for (let offset = 0; offset < 15; offset++) {
+      const date = new Date(latestDay - offset * 86_400_000).toISOString().slice(0, 10);
+      const ids = Object.hasOwn(days, date) ? days[date] : null;
+      if (!Array.isArray(ids) || ids.length > 16) return none;
+      for (const id of ids) {
+        if (typeof id !== "number" || !Number.isSafeInteger(id) || String(id).length !== 10 ||
+            !String(id).startsWith(seasonPrefix) || seen.has(id)) return none;
+        seen.add(id);
+      }
+    }
+    const candidates = dates.filter(date => {
+      const ids = Object.hasOwn(days, date) ? days[date] : null;
+      // A schedule observed during the candidate day cannot prove that no game
+      // was added later that day. A later Eastern civil date is mandatory.
+      return date < eastern && Array.isArray(ids) && ids.length === 0;
+    });
+    if (!candidates.length) return none;
+    // A successful, exact count protects against a truncated read. A known
+    // regular game on a candidate date contradicts the no-game receipt.
+    const stored = await boundedGoalieQuery(supabase.from("games")
+      .select("id,date", { count: "exact" }).eq("seasonId", seasonId).eq("type", 2)
+      .in("date", candidates).limit(241), deadlineAt);
+    if (stored.error || !Array.isArray(stored.data) || stored.count !== stored.data.length ||
+        stored.data.some(game => !Number.isSafeInteger(game.id) || !candidates.includes(game.date))) return none;
+    const contradicted = new Set(stored.data.map(game => game.date));
+    return new Set(candidates.filter(date => !contradicted.has(date)));
+  } catch {
+    return none;
+  }
+}
+
 // Resolves an NST goalie name to one players.id. Two goalies can share a name (two
 // Matt Murrays), so several candidates are narrowed by who has a WGO row that date,
 // then by current team; anything still ambiguous returns null and nothing is written.
@@ -792,13 +859,15 @@ async function main(
       };
     }
 
+    const noGameDates = await readProvenNoRegularSeasonGameDates(datesToScrape, Number(seasonId), deadlineAt);
+    const queuedDates = datesToScrape.filter(date => !noGameDates.has(date));
     const urlsQueue: {
       datasetType: string;
       url: string;
       date: string;
       seasonId: string;
     }[] = [];
-    datesToScrape.forEach((date) => {
+    queuedDates.forEach((date) => {
       const urls = constructGoalieUrlsForDate(date, seasonId);
       for (const [datasetType, url] of Object.entries(urls)) {
         if (options.datasetType && datasetType !== options.datasetType) {
@@ -835,7 +904,7 @@ async function main(
       options.maxPendingUrls ??
       (runMode === "forward" ? undefined : DEFAULT_MAX_PENDING_URLS_PER_RUN);
     const preliminaryNstRequestPlan = resolveGoalieNstRequestPlan({
-      queuedDates: datesToScrape.length,
+      queuedDates: queuedDates.length,
       totalQueuedUrls: urlsQueue.length,
       plannedRequestCount: plannedUrls,
       maxPendingUrls: requestedMaxPendingUrls ?? urlsQueue.length,
@@ -848,7 +917,7 @@ async function main(
           NST_STRICT_MAX_URLS_PER_RUN
         );
     const nstRequestPlan = resolveGoalieNstRequestPlan({
-      queuedDates: datesToScrape.length,
+      queuedDates: queuedDates.length,
       totalQueuedUrls: urlsQueue.length,
       plannedRequestCount: plannedUrls,
       maxPendingUrls: maxPendingUrls ?? urlsQueue.length,
@@ -905,6 +974,7 @@ async function main(
       pendingUrlsAtStart,
       stoppedEarly: result.stoppedEarly,
       datesQueued: datesToScrape.length,
+      noRegularSeasonGameDates: [...noGameDates],
       requestIntervalMs,
       maxPendingUrls: maxPendingUrls ?? null,
       runMode,
