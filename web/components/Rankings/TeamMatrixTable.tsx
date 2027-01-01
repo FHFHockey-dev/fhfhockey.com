@@ -1,4 +1,5 @@
 import type React from "react";
+import { formatQualifiedPercentile, qualifiedPeerCaution } from "lib/rankings/rankingFormatters";
 import type {
   TeamMatrixMetricKey,
   TeamMatrixResponse,
@@ -7,7 +8,6 @@ import type { ContextualRankingsSortDirection } from "lib/rankings/rankingTypes"
 import type { RankingsFilterState } from "lib/rankings/rankingUrlState";
 
 import {
-  formatPercentileScore,
   getScoreTileTone,
 } from "./matrixScoreFormatting";
 
@@ -191,12 +191,15 @@ function TeamMetricCell({
     row.record.styleSnapshotDate !== row.record.latestPowerDate;
   const staleSource = !unavailable && (staleMatrixSnapshot || staleStyleSource);
   const state = teamMetricState(cell, row, column.metricKey, staleSource);
+  const percentileLabel = formatQualifiedPercentile(cell.percentile, cell.qualifiedPeerCount);
+  const peerCaution = cell.percentile != null ? qualifiedPeerCaution(cell.qualifiedPeerCount) : null;
   const unitCoverage = teamUnitMetricCoverage(row, column.metricKey);
   const title = [
     column.label,
     cell.formattedValue ? `Value ${cell.formattedValue}` : null,
     cell.rank == null ? null : `Rank ${cell.rank}`,
-    cell.percentile == null ? null : `Percentile ${cell.percentile.toFixed(1)}%`,
+    cell.percentile == null ? null : `Percentile ${percentileLabel}`,
+    peerCaution,
     column.lowerIsBetter ? "Lower raw values are better" : null,
     unitCoverage
       ? `Line usage ${
@@ -220,7 +223,6 @@ function TeamMetricCell({
     row.warnings.length ? `Caveats: ${formatCaveats(row.warnings)}` : null,
     column.source,
   ].filter(Boolean).join(" | ");
-  const percentileLabel = formatPercentileScore(cell.percentile);
   const rankLabel = cell.rank == null ? "–" : `#${cell.rank}`;
   const primaryLabel =
     displayMode === "raw_rank"
@@ -236,7 +238,7 @@ function TeamMetricCell({
     <td>
       <div
         className={`${styles.matrixMetricCell} ${
-          unavailable ? styles.scoreToneMuted : getScoreTileTone(cell.percentile)
+          unavailable || percentileLabel === "N/A" ? styles.scoreToneMuted : getScoreTileTone(cell.percentile)
         }`}
         title={title}
         aria-label={title}
@@ -252,6 +254,7 @@ function TeamMetricCell({
               {unavailable ? "N/A" : rankLabel}
             </span>
           ) : null}
+          {peerCaution ? <small title={peerCaution}>{typeof cell.qualifiedPeerCount === "number" && Number.isSafeInteger(cell.qualifiedPeerCount) && cell.qualifiedPeerCount >= 0 ? `${cell.qualifiedPeerCount < 5 ? "Very small" : "Small"}: ${cell.qualifiedPeerCount} peers` : peerCaution}</small> : null}
           <span className={styles.metricValueLine}>
             {unavailable ? "N/A" : cell.formattedValue ?? "-"}
           </span>

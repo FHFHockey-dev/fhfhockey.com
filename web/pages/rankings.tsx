@@ -66,7 +66,6 @@ import {
 import type { ContextualRankingsMetadataResponse } from "lib/rankings/rankingMetadata";
 import type { ContextualRankingSnapshotResponse } from "lib/rankings/snapshot";
 import {
-  formatPercentile,
   formatQualifiedPercentile,
   hasVisibleQualifiedPercentile,
   qualifiedPeerCaution,
@@ -837,10 +836,6 @@ function formatCoveredUnitMetric(
   return `${formattedValue} (${formatUnitCoverage(coverage)})`;
 }
 
-function compactPercent(value: number | null | undefined) {
-  return value == null ? "N/A" : formatPercentile(value ?? null);
-}
-
 function pctValue(value: number | null | undefined) {
   return value == null ? "Source pending" : `${(value * 100).toFixed(1)}%`;
 }
@@ -1036,12 +1031,12 @@ function TeamSnapshotPanel({
       text:
         cell?.rank == null
           ? "Source pending"
-          : `${compactPercent(cell.percentile)} · #${cell.rank}`,
+          : `${formatQualifiedPercentile(cell.percentile, cell.qualifiedPeerCount)} · #${cell.rank}${qualifiedPeerCaution(cell.qualifiedPeerCount) ? " · " + qualifiedPeerCaution(cell.qualifiedPeerCount) : ""}`,
     };
   });
   const bestMetric = payload.meta.metricColumns
     .map((column) => ({ column, cell: row.metrics[column.metricKey] }))
-    .filter((entry) => entry.cell?.percentile != null)
+    .filter((entry) => hasVisibleQualifiedPercentile(entry.cell?.percentile, entry.cell?.qualifiedPeerCount))
     .sort((a, b) => (b.cell.percentile ?? 0) - (a.cell.percentile ?? 0))[0];
   const oneGoalGameRate =
     row.context.oneGoalGameRate == null
@@ -1089,7 +1084,7 @@ function TeamSnapshotPanel({
         <h3>Why This Team Stands Out</h3>
         <p>
           {bestMetric
-            ? `${bestMetric.column.label} is the top visible signal at ${compactPercent(bestMetric.cell.percentile)} with a raw value of ${bestMetric.cell.formattedValue ?? "N/A"}.`
+            ? `${bestMetric.column.label} is the top visible signal at ${formatQualifiedPercentile(bestMetric.cell.percentile, bestMetric.cell.qualifiedPeerCount)} with a raw value of ${bestMetric.cell.formattedValue ?? "N/A"}.${qualifiedPeerCaution(bestMetric.cell.qualifiedPeerCount) ? " " + qualifiedPeerCaution(bestMetric.cell.qualifiedPeerCount) + "." : ""}`
             : "No live team percentile signal is available in this context."}
         </p>
       </section>

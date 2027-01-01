@@ -2642,4 +2642,22 @@ describe("RankingsPage interactions", () => {
     } finally {goaliePayload.rows[0].metrics=original;}
   });
 
+  it("C8 team snapshot and Compare hide ineligible percentiles without changing the source row",()=>{
+    const original=teamPayload.rows[0].metrics;
+    const fixture=structuredClone(original);
+    for(const cell of Object.values(fixture)) Object.assign(cell,{qualifiedPeerCount:4,percentile:99.6});
+    teamPayload.rows[0].metrics=fixture;
+    const frozen=JSON.stringify(teamPayload);
+    try {
+      routerState.query={entity:"teams",tab:"rankings",selected_team:teamPayload.rows[0].team.abbreviation};
+      render(<RankingsPage/>);
+      const snapshot=within(screen.getByLabelText("Team snapshot"));
+      expect(snapshot.getByText("No live team percentile signal is available in this context.")).toBeTruthy();
+      expect(snapshot.getAllByText(/N\/A.*#.*Very small peer group/).length).toBeGreaterThan(0);
+      const compare=within(screen.getByRole("complementary",{name:"Comparison context"}));
+      expect(compare.getAllByText(/N\/A percentile.*Very small peer group/).length).toBeGreaterThan(0);
+      expect(JSON.stringify(teamPayload)).toBe(frozen);
+    } finally {teamPayload.rows[0].metrics=original;}
+  });
+
 });

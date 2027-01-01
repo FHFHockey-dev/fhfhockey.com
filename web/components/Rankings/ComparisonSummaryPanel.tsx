@@ -80,7 +80,7 @@ function caveatLabel(subject: ComparisonSubject, row: ComparisonRow | null) {
 
 function metricLabel(cell: ComparisonMetricCell | undefined, entity: ContextualRankingComparisonResponse["request"]["entity"]) {
   const isSkater = entity === "skaters";
-  const strictPeers = entity === "goalies";
+  const strictPeers = entity === "goalies" || entity === "teams";
   if (!cell) return "Metric unavailable";
   const value = cell.formattedValue ?? "N/A";
   const percentile =
