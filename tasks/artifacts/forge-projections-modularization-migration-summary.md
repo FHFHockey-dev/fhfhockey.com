@@ -6,7 +6,7 @@ Structural refactor and runner rename from `runProjectionV2.ts` to `run-forge-pr
 ## Files Moved/Created
 - Renamed orchestrator entry:
   - `web/lib/projections/run-forge-projections.ts`
-  - compatibility shim retained at `web/lib/projections/runProjectionV2.ts`
+  - The former compatibility shim at `web/lib/projections/runProjectionV2.ts` was removed; surviving execution imports use `web/lib/projections/run-forge-projections.ts`.
 - New extracted modules:
   - `web/lib/projections/types/run-forge-projections.types.ts`
   - `web/lib/projections/constants/projection-weights.ts`
