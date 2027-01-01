@@ -78,7 +78,7 @@ export function skaterMetricMethodology({filters,matrixData,explorerData,metricO
   return {
     label: definition?.displayName ?? metricKey,
     strengthContext: composite ? undefined : (servedRequest?.strength ?? filters.strength) === "all" ? "All" : (servedRequest?.strength ?? filters.strength).toUpperCase(),
-    denominator,
+    denominator: denominator ?? undefined,
     methodologyVersion: definition?.methodologyVersion ?? undefined,
     sample: scopedMethodology
       ? `${servedRequest ? "" : "Selected: "}Min ${activeMinGp} GP · Min ${formatToiClock(activeMinToi)} TOI${servedRequest ? "" : " · Strength " + (filters.strength === "all" ? "All" : filters.strength.toUpperCase())}`
