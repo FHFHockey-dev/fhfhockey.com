@@ -4,6 +4,7 @@
 import os
 import logging
 from datetime import datetime
+from collections import Counter
 from dotenv import load_dotenv
 from supabase import create_client, Client
 import json
@@ -12,14 +13,20 @@ from pathlib import Path
 try:
     from .player_name_matcher import (
         NORM_SPEC,
+        MIN_LAST_NAME_SCORE,
+        MIN_FIRST_NAME_SCORE,
         best_qualified_player_match,
         normalize_name,
+        score_name_parts,
     )
 except ImportError:
     from player_name_matcher import (
         NORM_SPEC,
+        MIN_LAST_NAME_SCORE,
+        MIN_FIRST_NAME_SCORE,
         best_qualified_player_match,
         normalize_name,
+        score_name_parts,
     )
 
 # -----------------------------------------------------------------------------
@@ -55,7 +62,8 @@ def load_name_overrides():
         "notes": "..."
       }
 
-    We build two lookup maps (normalized keys):
+    We build two lookup maps (normalized keys); None means conflicting
+    name-only corrections require review, not fallback:
       - forward_overrides: NHL -> Yahoo (key=normalized unmatchedName, val=correctedName)
       - reverse_overrides: Yahoo -> NHL (key=normalized unmatchedName, val=correctedName)
     """
@@ -64,6 +72,14 @@ def load_name_overrides():
     todo_path = base / 'name_mapping_todo.json'
     forward_overrides = {}
     reverse_overrides = {}
+
+    def remember_override(overrides, key, corrected):
+        # A conflict stays blocked even when a later file repeats one correction.
+        if key in overrides and (overrides[key] is None or
+                normalize_name(overrides[key]) != normalize_name(corrected)):
+            overrides[key] = None
+        else:
+            overrides[key] = corrected
 
     def merge_entries(entries):
         nonlocal forward_overrides, reverse_overrides
@@ -78,14 +94,14 @@ def load_name_overrides():
             if not unmatched or not corrected:
                 continue
             if 'yahoo' in target:
-                forward_overrides[unmatched] = corrected
+                remember_override(forward_overrides, unmatched, corrected)
             elif ('nhl' in target) or ('projection' in target):
-                reverse_overrides[unmatched] = corrected
+                remember_override(reverse_overrides, unmatched, corrected)
             else:
-                forward_overrides[unmatched] = corrected
-                reverse_overrides[unmatched] = corrected
+                remember_override(forward_overrides, unmatched, corrected)
+                remember_override(reverse_overrides, unmatched, corrected)
 
-    # Prefer explicit overrides file if present
+    # Neither file may silently replace a conflicting name-only correction.
     try:
         if overrides_path.exists():
             with open(overrides_path, 'r', encoding='utf-8') as fh:
@@ -210,227 +226,206 @@ def get_yahoo_players():
     logging.info(f"Found {len(all_yahoo_players)} Yahoo players")
     return all_yahoo_players
 
+def _name_groups(players):
+    """Group distinct record IDs by current comparison key, never last-wins."""
+    groups = {}
+    for pid, player in players.items():
+        key = normalize_name(player["name"])
+        groups.setdefault(key, []).append(pid)
+    return groups
+
+
+def _ambiguous_key(groups, key):
+    return not key or len(groups.get(key, [])) > 1
+
+
+def _unmatched_player(player_id, player, direction):
+    return {
+        f"{direction}_player_id": str(player_id) if direction == "nhl" else player_id,
+        f"{direction}_player_name": player["name"],
+        f"{direction}_normalized": normalize_name(player["name"]),
+        "team": player.get("team"),
+        "position": player.get("position"),
+    }
+
+
 def analyze_yahoo_to_nhl(nhl_players, yahoo_players, forward_mappings, reverse_overrides=None):
-    """Analyze matches in the reverse direction (Yahoo -> NHL).
-
-    Returns a tuple: (reverse_unmatched, reverse_only_matches)
-      - reverse_unmatched: list of Yahoo players we cannot match to NHL
-      - reverse_only_matches: list of matches found only in reverse pass
-    """
+    """Analyze Yahoo -> NHL without proposing ambiguous or competing pairs."""
     logging.info("Analyzing reverse direction (Yahoo -> NHL)...")
-
-    nhl_name_to_id = {p['clean_name']: pid for pid, p in nhl_players.items()}
-    forward_pairs = set((m['nhl_player_id'], m['yahoo_player_id']) for m in forward_mappings)
-
-    reverse_unmatched = []
-    reverse_only_matches = []
+    nhl_groups = _name_groups(nhl_players)
+    yahoo_groups = _name_groups(yahoo_players)
+    forward_pairs = {(str(m["nhl_player_id"]), str(m["yahoo_player_id"])) for m in forward_mappings}
+    forward_nhl = {n for n, _ in forward_pairs}
+    forward_yahoo = {y for _, y in forward_pairs}
+    unmatched = []
+    proposals = []
+    overrides = reverse_overrides or {}
 
     for yahoo_id, y in yahoo_players.items():
-        raw_name = y['name']
-        norm = y['clean_name']
+        norm = normalize_name(y["name"])
+        miss = _unmatched_player(yahoo_id, y, "yahoo")
+        if (_ambiguous_key(yahoo_groups, norm) or _ambiguous_key(nhl_groups, norm)
+                or (norm in overrides and overrides[norm] is None)):
+            unmatched.append(miss)
+            continue
 
-        # Manual override first
         nhl_id = None
         matched_conf = None
-        if reverse_overrides:
-            corrected = reverse_overrides.get(norm)
-            if corrected:
-                corr_norm = normalize_name(corrected)
-                nhl_id = nhl_name_to_id.get(corr_norm)
-                matched_conf = 100.0 if nhl_id else None
-
-        # Deterministic exact normalized match
-        if not nhl_id:
-            nhl_id = nhl_name_to_id.get(norm)
-            matched_conf = 100.0 if nhl_id else None
-
-        # Alias deterministic
-        if not nhl_id:
-            alias_map = NORM_SPEC.get('alias_map', {})
-            alias_norm = alias_map.get(norm)
-            if alias_norm and alias_norm in nhl_name_to_id:
-                nhl_id = nhl_name_to_id[alias_norm]
-                matched_conf = 100.0
-
-        # Thresholded fuzzy fallback (Yahoo -> NHL). Both independent name
-        # thresholds must pass; nickname equivalents are canonicalized first.
-        if not nhl_id:
-            cand_id, ln_score, fn_score, _ = best_qualified_player_match(
-                y,
-                nhl_players,
-            )
+        corrected = overrides.get(norm)
+        if corrected:
+            corr_norm = normalize_name(corrected)
+            if _ambiguous_key(nhl_groups, corr_norm):
+                unmatched.append(miss)
+                continue
+            nhl_id = next(iter(nhl_groups.get(corr_norm, [])), None)
+            matched_conf = 100.0 if nhl_id is not None else None
+        if nhl_id is None:
+            nhl_id = next(iter(nhl_groups.get(norm, [])), None)
+            matched_conf = 100.0 if nhl_id is not None else None
+        if nhl_id is None:
+            alias_norm = NORM_SPEC.get("alias_map", {}).get(norm)
+            if alias_norm:
+                if _ambiguous_key(nhl_groups, alias_norm):
+                    unmatched.append(miss)
+                    continue
+                nhl_id = next(iter(nhl_groups.get(alias_norm, [])), None)
+                matched_conf = 100.0 if nhl_id is not None else None
+        if nhl_id is None:
+            cand_id, ln_score, fn_score, _ = best_qualified_player_match(y, nhl_players)
             if cand_id is not None:
                 nhl_id = cand_id
                 matched_conf = float((ln_score * 0.7) + (fn_score * 0.3))
 
-        if nhl_id:
-            pair = (str(nhl_id), yahoo_id)
-            if pair not in forward_pairs:
-                reverse_only_matches.append({
-                    'nhl_player_id': str(nhl_id),
-                    'nhl_player_name': nhl_players[nhl_id]['name'],
-                    'yahoo_player_id': yahoo_id,
-                    'yahoo_player_name': raw_name,
-                    'match_confidence': matched_conf,
-                })
-        else:
-            reverse_unmatched.append({
-                'yahoo_player_id': yahoo_id,
-                'yahoo_player_name': raw_name,
-                'yahoo_normalized': norm,
-                'team': y.get('team'),
-                'position': y.get('position'),
-            })
+        if nhl_id is None or _ambiguous_key(nhl_groups, normalize_name(nhl_players[nhl_id]["name"])):
+            unmatched.append(miss)
+            continue
+        pair = (str(nhl_id), str(yahoo_id))
+        if pair in forward_pairs:
+            continue
+        if pair[0] in forward_nhl or pair[1] in forward_yahoo:
+            unmatched.append(miss)
+            continue
+        proposals.append(({
+            "nhl_player_id": str(nhl_id),
+            "nhl_player_name": nhl_players[nhl_id]["name"],
+            "yahoo_player_id": yahoo_id,
+            "yahoo_player_name": y["name"],
+            "match_confidence": matched_conf,
+        }, miss))
 
-    logging.info(
-        f"Reverse analysis complete: {len(reverse_unmatched)} unmatched Yahoo, {len(reverse_only_matches)} reverse-only matches"
-    )
-    return reverse_unmatched, reverse_only_matches
+    claims = Counter(m["nhl_player_id"] for m, _ in proposals)
+    reverse_only_matches = []
+    for m, miss in proposals:
+        if claims[m["nhl_player_id"]] == 1:
+            reverse_only_matches.append(m)
+        else:
+            unmatched.append(miss)
+
+    logging.info(f"Reverse analysis complete: {len(unmatched)} unmatched Yahoo, {len(reverse_only_matches)} reverse-only matches")
+    return unmatched, reverse_only_matches
+
 
 def match_players(nhl_players, yahoo_players, forward_overrides=None):
-    """Match NHL players to Yahoo players using fuzzy name matching.
-
-    Returns a tuple: (mappings, unmatched)
-      - mappings: list of matched mapping dicts ready for upsert
-      - unmatched: list of dicts describing NHL players we failed to match
-    """
+    """Match NHL players to Yahoo candidates, leaving collisions for review."""
     logging.info("Matching NHL players to Yahoo players...")
-    
-    mappings = []
+    nhl_groups = _name_groups(nhl_players)
+    yahoo_groups = _name_groups(yahoo_players)
     unmatched = []
-    yahoo_name_to_ids = {}
-    for player_id, player in yahoo_players.items():
-        yahoo_name_to_ids.setdefault(player["clean_name"], []).append(player_id)
-    
-    matched_count = 0
-    unmatched_count = 0
-    
+    proposals = []
+    overrides = forward_overrides or {}
+
     for nhl_id, nhl_player in nhl_players.items():
-        raw_nhl_name = nhl_player['name']
-        nhl_name = normalize_name(raw_nhl_name)
-
-        # Manual override (NHL -> Yahoo)
-        if forward_overrides:
-            corrected = forward_overrides.get(nhl_name)
-            if corrected:
-                corrected_norm = normalize_name(corrected)
-                exact_candidates = {
-                    candidate_id: yahoo_players[candidate_id]
-                    for candidate_id in yahoo_name_to_ids.get(corrected_norm, [])
-                }
-                yahoo_id, _, _, match_evidence = best_qualified_player_match(
-                    {**nhl_player, "name": corrected},
-                    exact_candidates or yahoo_players,
-                )
-                if yahoo_id:
-                    yahoo_player = yahoo_players[yahoo_id]
-                    mappings.append({
-                        'nhl_player_id': str(nhl_id),
-                        'yahoo_player_id': yahoo_id,
-                        'nhl_player_name': nhl_player['name'],
-                        'yahoo_player_name': yahoo_player['name'],
-                        'nhl_team_abbreviation': nhl_player.get('team'),
-                        'mapped_position': nhl_player.get('position'),
-                        'match_confidence': 100.0,
-                        'match_method': 'manual_override',
-                        'match_evidence': match_evidence,
-                    })
-                    matched_count += 1
-                    continue
-
-        # Deterministic exact (normalized) match
-        exact_candidates = {
-            candidate_id: yahoo_players[candidate_id]
-            for candidate_id in yahoo_name_to_ids.get(nhl_name, [])
-        }
-        yahoo_id, _, _, match_evidence = best_qualified_player_match(
-            nhl_player,
-            exact_candidates,
-        )
-        if yahoo_id is not None:
-            yahoo_player = yahoo_players[yahoo_id]
-            mappings.append({
-                'nhl_player_id': str(nhl_id),
-                'yahoo_player_id': yahoo_id,
-                'nhl_player_name': nhl_player['name'],
-                'yahoo_player_name': yahoo_player['name'],
-                'nhl_team_abbreviation': nhl_player.get('team'),
-                'yahoo_team': yahoo_player.get('team'),
-                'mapped_position': nhl_player.get('position'),
-                'match_confidence': 100.0,
-                'match_method': 'exact_normalized',
-                'match_evidence': match_evidence,
-            })
-            matched_count += 1
+        name = normalize_name(nhl_player["name"])
+        miss = _unmatched_player(nhl_id, nhl_player, "nhl")
+        if (_ambiguous_key(nhl_groups, name) or _ambiguous_key(yahoo_groups, name)
+                or (name in overrides and overrides[name] is None)):
+            unmatched.append(miss)
             continue
 
-        # Try alias map deterministic
-        alias_map = NORM_SPEC.get('alias_map', {})
-        if nhl_name in alias_map:
-            alias_norm = alias_map[nhl_name]
-            alias_candidates = {
-                candidate_id: yahoo_players[candidate_id]
-                for candidate_id in yahoo_name_to_ids.get(alias_norm, [])
-            }
-            yahoo_id, _, _, match_evidence = best_qualified_player_match(
-                nhl_player,
-                alias_candidates,
+        yahoo_id = None
+        method = None
+        evidence = {}
+        corrected = overrides.get(name)
+        if corrected:
+            corrected_norm = normalize_name(corrected)
+            if _ambiguous_key(yahoo_groups, corrected_norm):
+                unmatched.append(miss)
+                continue
+            exact_candidates = {pid: yahoo_players[pid] for pid in yahoo_groups.get(corrected_norm, [])}
+            manual_candidates = exact_candidates
+            if not manual_candidates:
+                # A name-only correction may not use context to pick between
+                # multiple qualified IDs when the corrected exact key is absent.
+                manual_candidates = {}
+                for pid, player in yahoo_players.items():
+                    last, first = score_name_parts(corrected, player["name"])
+                    if last >= MIN_LAST_NAME_SCORE and first >= MIN_FIRST_NAME_SCORE:
+                        manual_candidates[pid] = player
+                if len(manual_candidates) > 1:
+                    unmatched.append(miss)
+                    continue
+            yahoo_id, _, _, evidence = best_qualified_player_match(
+                {**nhl_player, "name": corrected}, manual_candidates,
             )
             if yahoo_id is not None:
-                yahoo_player = yahoo_players[yahoo_id]
-                mappings.append({
-                    'nhl_player_id': str(nhl_id),
-                    'yahoo_player_id': yahoo_id,
-                    'nhl_player_name': nhl_player['name'],
-                    'yahoo_player_name': yahoo_player['name'],
-                    'nhl_team_abbreviation': nhl_player.get('team'),
-                    'yahoo_team': yahoo_player.get('team'),
-                    'mapped_position': nhl_player.get('position'),
-                    'match_confidence': 100.0,
-                    'match_method': 'alias',
-                    'match_evidence': match_evidence,
-                })
-                matched_count += 1
-                continue
+                method = "manual_override"
 
-        # Thresholded fuzzy fallback. Last name must score at least 90 and
-        # first name at least 50 after nickname canonicalization.
-        cand_id, ln_score, fn_score, match_evidence = best_qualified_player_match(
-            nhl_player,
-            yahoo_players,
-        )
-        if cand_id is not None:
-            yahoo_player = yahoo_players[cand_id]
-            mappings.append({
-                'nhl_player_id': str(nhl_id),
-                'yahoo_player_id': cand_id,
-                'nhl_player_name': nhl_player['name'],
-                'yahoo_player_name': yahoo_player['name'],
-                'nhl_team_abbreviation': nhl_player.get('team'),
-                'yahoo_team': yahoo_player.get('team'),
-                'mapped_position': nhl_player.get('position'),
-                'match_confidence': float((ln_score * 0.7) + (fn_score * 0.3)),
-                'last_name_confidence': float(ln_score),
-                'first_name_confidence': float(fn_score),
-                'match_method': 'fuzzy_qualified',
-                'match_evidence': match_evidence,
-            })
-            matched_count += 1
+        if yahoo_id is None:
+            exact_candidates = {pid: yahoo_players[pid] for pid in yahoo_groups.get(name, [])}
+            yahoo_id, _, _, evidence = best_qualified_player_match(nhl_player, exact_candidates)
+            if yahoo_id is not None:
+                method = "exact_normalized"
+
+        if yahoo_id is None:
+            alias_norm = NORM_SPEC.get("alias_map", {}).get(name)
+            if alias_norm:
+                if _ambiguous_key(yahoo_groups, alias_norm):
+                    unmatched.append(miss)
+                    continue
+                alias_candidates = {pid: yahoo_players[pid] for pid in yahoo_groups.get(alias_norm, [])}
+                yahoo_id, _, _, evidence = best_qualified_player_match(nhl_player, alias_candidates)
+                if yahoo_id is not None:
+                    method = "alias"
+
+        if yahoo_id is None:
+            yahoo_id, ln_score, fn_score, evidence = best_qualified_player_match(nhl_player, yahoo_players)
+            if yahoo_id is not None:
+                method = "fuzzy_qualified"
+
+        if yahoo_id is None or _ambiguous_key(yahoo_groups, normalize_name(yahoo_players[yahoo_id]["name"])):
+            unmatched.append(miss)
             continue
+        yahoo_player = yahoo_players[yahoo_id]
+        mapping = {
+            "nhl_player_id": str(nhl_id),
+            "yahoo_player_id": yahoo_id,
+            "nhl_player_name": nhl_player["name"],
+            "yahoo_player_name": yahoo_player["name"],
+            "nhl_team_abbreviation": nhl_player.get("team"),
+            "mapped_position": nhl_player.get("position"),
+            "match_confidence": 100.0,
+            "match_method": method,
+            "match_evidence": evidence,
+        }
+        if method != "manual_override":
+            mapping["yahoo_team"] = yahoo_player.get("team")
+        if method == "fuzzy_qualified":
+            mapping.update(
+                match_confidence=float((ln_score * 0.7) + (fn_score * 0.3)),
+                last_name_confidence=float(ln_score), first_name_confidence=float(fn_score),
+            )
+        proposals.append((mapping, miss))
 
-        # No match found — queue unmatched
-        logging.debug(f"No match found for NHL player: {nhl_player['name']}")
-        unmatched_count += 1
-        unmatched.append({
-            'nhl_player_id': str(nhl_id),
-            'nhl_player_name': nhl_player['name'],
-            'nhl_normalized': nhl_name,
-            'team': nhl_player.get('team'),
-            'position': nhl_player.get('position'),
-        })
-    
-    logging.info(f"Matched {matched_count} players, {unmatched_count} unmatched")
+    claims = Counter(str(m["yahoo_player_id"]) for m, _ in proposals)
+    mappings = []
+    for m, miss in proposals:
+        if claims[str(m["yahoo_player_id"])] == 1:
+            mappings.append(m)
+        else:
+            unmatched.append(miss)
+    logging.info(f"Matched {len(mappings)} players, {len(unmatched)} unmatched")
     return mappings, unmatched
+
 
 def upsert_mappings(mappings):
     """Insert mappings into base table yahoo_nhl_player_map.

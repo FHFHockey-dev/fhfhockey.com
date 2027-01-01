@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any, Hashable, Mapping
 
@@ -27,8 +28,11 @@ def _normalize_text(value: str) -> str:
     normalized = (value or "").lower().strip()
     punctuation = NORM_SPEC.get("punctuation_regex", "[.'`-]")
     normalized = re.sub(punctuation, "", normalized)
-    for source, replacement in NORM_SPEC.get("replace_chars", {}).items():
-        normalized = normalized.replace(source, replacement)
+    # Canonical decomposition only; non-decomposing letters are not transliterated.
+    normalized = "".join(
+        char for char in unicodedata.normalize("NFD", normalized)
+        if not unicodedata.category(char).startswith("M")
+    )
     return " ".join(normalized.split())
 
 
