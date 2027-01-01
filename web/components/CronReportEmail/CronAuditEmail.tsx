@@ -46,6 +46,7 @@ interface AuditEntry {
 }
 
 interface CronAuditEmailProps {
+  skaterAlarms?: { gaps: string; totals: string; gapsRecentAlarm: boolean };
   goalieFreshness?: GoalieFreshness;
   pollerHealth?: PollerHealth;
   tweetBacklog?: TweetBacklog;
@@ -118,7 +119,7 @@ const LABEL_ORDER = ["MISSING", "PARTIAL", "NEAR LIMIT", "NEAR BUDGET", "CONTINU
 
 type FailureGroup = { jobName: string; rows: AuditEntry[]; latest: AuditEntry; lastSuccess: string | null; recovered: boolean };
 
-export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDate, untilDate, totalsComplete = true, fetchErrors = [], successHistory, summary, configuredVercelSchedules = [], edgeFunctionDispatches = [], goalieFreshness, pollerHealth, tweetBacklog, forgeServing, rollingCatchup = [] }) => {
+export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDate, untilDate, totalsComplete = true, fetchErrors = [], successHistory, summary, configuredVercelSchedules = [], edgeFunctionDispatches = [], goalieFreshness, pollerHealth, tweetBacklog, forgeServing, rollingCatchup = [], skaterAlarms }) => {
   const globalWarnings = Array.from(new Set([
     ...fetchErrors,
     ...audits.flatMap((row) => row.missingObservationWarnings ?? []).filter((warning) => warning.includes("Telemetry source unavailable")),
@@ -285,6 +286,11 @@ export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDat
     </div> : null}
 
     {rollingCatchup.map((entry) => <div key={entry.day} style={{ margin: "16px 0", fontSize: 13, color: entry.result === "alarm" ? red : undefined }}>{entry.text}</div>)}
+
+    {skaterAlarms ? <>
+      <div data-skater-alarm="gaps" style={{ margin: "16px 0", fontSize: 13, color: skaterAlarms.gapsRecentAlarm ? red : undefined }}>{skaterAlarms.gaps}</div>
+      <div data-skater-alarm="totals" style={{ margin: "16px 0", fontSize: 13 }}>{skaterAlarms.totals}</div>
+    </> : null}
 
     {pollerHealth ? <PollerHealthSection health={pollerHealth} /> : null}
     {tweetBacklog ? <TweetBacklogSection backlog={tweetBacklog} /> : null}

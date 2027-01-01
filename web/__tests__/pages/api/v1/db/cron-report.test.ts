@@ -67,6 +67,11 @@ vi.mock("lib/cron/xPollerHealth.server", () => ({ readPollerHealth: readPollerHe
 vi.mock("lib/cron/tweetReviewBacklog.server", () => ({ readTweetBacklog: readTweetBacklogMock }));
 const { readForgeServingHealthMock } = vi.hoisted(() => ({ readForgeServingHealthMock: vi.fn() }));
 vi.mock("lib/cron/forgeServingHealth.server", () => ({ readForgeServingHealth: readForgeServingHealthMock }));
+const { readSkaterReportAlarmsMock } = vi.hoisted(() => ({
+  readSkaterReportAlarmsMock: vi.fn(async () => ({ gaps: "NST skater source gaps: couldn't be checked.",
+    totals: "NHL skater season totals: couldn't be checked.", gapsRecentAlarm: false }))
+}));
+vi.mock("lib/cron/skaterReportAlarms.server", () => ({ readSkaterReportAlarms: readSkaterReportAlarmsMock }));
 
 // The two sections as their readers return them before migration 20261106201221 is applied.
 const POLLER_NOT_INSTALLED = { status: "unknown", windowStart: "2026-03-19T12:10:00.000Z", windowEnd: "2026-03-20T12:10:00.000Z", runs: null,
@@ -169,6 +174,21 @@ function createMockRes() {
 }
 
 describe("/api/v1/db/cron-report", () => {
+  it.each([true, false])("reports two independent skater alarm lines while retaining existing report outcome (recent=%s)", async recent => {
+    loadNhlSeasonWindowMock.mockResolvedValueOnce({ state: "in_season", seasonId: 20252026,
+      today: "2026-03-20", activeFrom: "2025-09-01", activeUntil: "2026-06-30" });
+    const alarms = { gaps: recent ? "NST skater source gaps: 2026-03-19 missing." : "NST skater source gaps: couldn't be checked.",
+      totals: "NHL skater season totals: couldn't be checked.", gapsRecentAlarm: recent };
+    readSkaterReportAlarmsMock.mockResolvedValueOnce(alarms);
+    const res = createMockRes();
+    await handler({ method: "GET" } as any, res);
+    expect(readSkaterReportAlarmsMock).toHaveBeenCalledWith(expect.objectContaining({
+      seasonId: 20252026, today: "2026-03-20", firstDate: "2025-09-01"
+    }), expect.any(Number));
+    expect(res.body.skaterAlarms).toEqual(alarms);
+    expect(cronAuditEmailMock.mock.calls.at(-1)?.[0].skaterAlarms).toEqual(alarms);
+    expect(res.statusCode).toBe(200);
+  });
   it("carries a truncated no-model skip from writer through report and rendered email", async () => {
     const route = "/api/v1/game-predictions/forecast";
     readFileMock.mockResolvedValue(`SELECT cron.schedule('forecast','0 12 * * *',$$select net.http_post(url:='https://fhfhockey.com${route}');$$);`);

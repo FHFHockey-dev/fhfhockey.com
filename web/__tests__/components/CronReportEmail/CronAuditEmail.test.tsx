@@ -6,6 +6,35 @@ import { describe, expect, it } from "vitest";
 import { CronAuditEmail } from "components/CronReportEmail/CronAuditEmail";
 
 describe("CronAuditEmail", () => {
+  it("adds only the two skater alarm lines to existing report HTML", () => {
+    const props = { audits: [], sinceDate: "2026-11-01T13:00:00Z",
+      summary: { auditRuns: 0, auditSuccesses: 0, auditFailures: 0, auditUnknown: 0,
+        totalRowsUpserted: 0, totalFailedRows: 0 } };
+    const existing = renderToStaticMarkup(<CronAuditEmail {...props} />);
+    const withAlarms = renderToStaticMarkup(<CronAuditEmail {...props} skaterAlarms={{
+      gaps: "NST skater source gaps: 2026-10-04, 2026-10-05, 2026-10-06: 5v5 counts.",
+      totals: "NHL skater season totals: couldn't be checked.", gapsRecentAlarm: false
+    }} />);
+    const additions = withAlarms.match(/<div data-skater-alarm="(?:gaps|totals)"[^>]*>[^<]*<\/div>/g);
+    expect(additions).toHaveLength(2);
+    expect(additions?.[0]).toContain("2026-10-04");
+    expect(additions?.[1]).toContain("couldn&#x27;t be checked");
+    expect(withAlarms.replace(/<div data-skater-alarm="(?:gaps|totals)"[^>]*>[^<]*<\/div>/g, "")).toBe(existing);
+  });
+  it.each([true, false])("colors only the gap line, preserving the rest of the email (recent=%s)", recent => {
+    const props = { audits: [], sinceDate: "2026-11-01T13:00:00Z",
+      summary: { auditRuns: 0, auditSuccesses: 0, auditFailures: 0, auditUnknown: 0,
+        totalRowsUpserted: 0, totalFailedRows: 0 } };
+    const old = renderToStaticMarkup(<CronAuditEmail {...props} />);
+    const html = renderToStaticMarkup(<CronAuditEmail {...props} skaterAlarms={{
+      gaps: "NST gap", totals: "NHL totals", gapsRecentAlarm: recent
+    }} />);
+    const lines = html.match(/<div data-skater-alarm="(?:gaps|totals)"[^>]*>[^<]*<\/div>/g);
+    expect(lines).toHaveLength(2);
+    expect(lines?.[0].includes("color:#991B1B")).toBe(recent);
+    expect(lines?.[1].includes("color:")).toBe(false);
+    expect(html.replace(/<div data-skater-alarm="(?:gaps|totals)"[^>]*>[^<]*<\/div>/g, "")).toBe(old);
+  });
   it("labels intentional skips separately without treating a later skip as recovery", () => {
     const base = { key: "", label: "forecast", jobName: "forecast", runTimeDisplay: "2026-11-13T12:00:00Z",
       method: "POST", route: "/forecast", routePath: "/forecast", targetTable: null,

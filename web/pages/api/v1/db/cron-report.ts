@@ -34,6 +34,8 @@ import { readReportMetrics, repositoryExecutionLimitMs, isNearRepositoryLimit, r
 import { buildSqlCronTimingObservation } from "lib/cron/sqlTiming";
 import { readCronScheduleMarkdown } from "lib/cron/cronInventory";
 import { loadNhlSeasonWindow, NHL_SEASONAL_GAME_DATA, type NhlSeasonWindow } from "lib/cron/nhlOffSeason";
+import { readSkaterReportAlarms } from "lib/cron/skaterReportAlarms.server";
+import { unavailableSkaterAlarms } from "lib/cron/skaterReportAlarms";
 import adminOnly from "utils/adminOnlyMiddleware";
 import {
   assessYahooLifecycleHealth,
@@ -2029,6 +2031,37 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     return { ...auditRow, expectedWorkWarning: expectedWorkWarning(auditRow, seasonWindow, gameDataRoutes) };
   };
   const auditRows = audits.map(toAuditRow);
+  // Existing receipt feed only; no extra query to establish the two current
+  // regular-season writers. A later failed/unknown/custom run removes proof.
+  const currentSkaterReceipt = (path: string, exactRoute: string): AuditRow | null => {
+    if (!auditSource.complete) return null;
+    const latest = auditRows.filter(row => row.parsed.routePath === path)
+      .sort((a, b) => Date.parse(b.time) - Date.parse(a.time))[0];
+    if (!latest || classifyAuditStatus(latest) !== "success" ||
+      (latest.parsed.rowsUpserted ?? latest.rowsAffected ?? 0) <= 0 ||
+      latest.parsed.responseIncomplete || !Number.isFinite(Date.parse(latest.time)) ||
+      Date.parse(latest.time) > now.getTime() || latest.parsed.route !== exactRoute) return null;
+    return latest;
+  };
+  const skaterAlarmsPromise = seasonWindow.state === "in_season"
+    ? (() => {
+        const daily = currentSkaterReceipt("/api/v1/db/update-wgo-skaters", "/api/v1/db/update-wgo-skaters?action=all");
+        const totals = currentSkaterReceipt("/api/v1/db/update-wgo-totals", "/api/v1/db/update-wgo-totals?season=current");
+        const dailyResponse = daily?.parsed.response as { datesProcessed?: unknown; failedDatesCount?: unknown } | null;
+        const totalResponse = totals?.parsed.response as { season?: unknown; totalErrors?: unknown } | null;
+        const processed = dailyResponse?.datesProcessed;
+        const dailyCutoff = dailyResponse?.failedDatesCount === 0 && Array.isArray(processed) &&
+          processed.length > 0 && processed.every(date => typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date))
+          ? [...processed].sort().at(-1) ?? null : null;
+        return readSkaterReportAlarms({
+          seasonId: seasonWindow.seasonId, firstDate: seasonWindow.activeFrom,
+          today: seasonWindow.today, nowIso: now.toISOString(), dailyCutoff,
+          dailyReceipt: daily?.time ?? null,
+          totalsReceipt: totalResponse?.totalErrors === 0 &&
+            String(totalResponse.season) === String(seasonWindow.seasonId) ? totals?.time ?? null : null,
+        }, sourceDeadlineAt);
+      })()
+    : Promise.resolve(unavailableSkaterAlarms());
   const catchupDays = assessCatchupDays(auditRows.filter(isCatchupRow).map((row) => {
     const status = classifyAuditStatus(row);
     return { time: row.time, outcome: row.continued ? "continued" as const : status === "disabled" ? "unknown" as const : status, telemetry: catchupTelemetry(row) };
@@ -2134,6 +2167,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   const goalieFreshness = await goalieFreshnessPromise;
   const [pollerHealth, tweetBacklog] = await Promise.all([pollerHealthPromise, tweetBacklogPromise]);
   const forgeServing = await forgeServingPromise;
+  const skaterAlarms = await skaterAlarmsPromise;
   const sourceElapsedMs = Date.now() - now.getTime();
   const auditGapGraceStartedAt =
     auditRows
@@ -2862,6 +2896,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                     : `✅ Daily Cron Report — ${counts.jobsOkLast}/${counts.scheduledJobs} jobs ok`,
           forgeServing),
         react: CronAuditEmail({
+          skaterAlarms,
           forgeServing,
           goalieFreshness,
           pollerHealth,
@@ -2990,6 +3025,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     pollerHealth,
     tweetBacklog,
     rollingCatchup: catchupDays,
+    skaterAlarms,
     forgeServing,
     countScope: "observed",
     scheduleInventory: { denominatorScope: "pg_cron entries enabled in repository inventory and due in this window; hosted activation separately reconciled",
