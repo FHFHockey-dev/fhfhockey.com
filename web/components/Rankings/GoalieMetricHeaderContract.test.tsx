@@ -53,3 +53,10 @@ it("CW1604 R4 goalie 5v5 labels actual all-situation minimum and hides internal 
   render(<GoalieMatrixTable payload={payload} isLoading={false} selectedGoalieId={null} onSortMetric={noop} onPageChange={noop} onPageSizeChange={noop} onSelectGoalie={noop}/>);
   const title=screen.getByRole("button",{name:/GSAA\/60/}).getAttribute("title");expect(title).toContain("Min 100 shots (all situations)");expect(title).not.toContain("decision 10");expect(title).toContain("Per: 60 5v5 NST minutes");
 });
+
+it.each(["all","5v5"] as const)("CW1604 T50 GSAx explicitly says no denominator in %s",strength=>{
+  const payload={success:true,request:{season:20252026,window:"season",strength,metric:"gsax",sortDirection:"desc",minStarts:2,minShots:100},rows:[],meta:{sourcePendingMetricContracts:[],sourceTables:[],strength,sampleFloor:{minStarts:2,minShots:100,label:"Min 2 starts · Min 100 shots"},sourceQualityFlags:[],sourceWarnings:[],metricColumns:[{metricKey:"gsax",label:"GSAx",description:"Goals saved above expected.",source:"NST",lowerIsBetter:false}],rowCount:0,totalRankedRows:0,page:1,pageCount:1,pageSize:10}} as unknown as GoalieMatrixResponse;
+  expect(goalieMetricMethodology(undefined,payload,"gsax").denominator).toBe("none, this is a difference");
+  render(<GoalieMatrixTable payload={payload} isLoading={false} selectedGoalieId={null} onSortMetric={noop} onPageChange={noop} onPageSizeChange={noop} onSelectGoalie={noop}/>);
+  expect(screen.getByRole("button",{name:/GSAx/}).getAttribute("title")).toContain("Per: none, this is a difference");
+});

@@ -1659,6 +1659,28 @@ describe("RankingsPage interactions", () => {
     expect(screen.getByText(/Roles use this season’s starts so far, divided by the team’s games so far/)).toBeTruthy();
   });
 
+  it.each([
+    [{entity:"teams",tab:"rankings",team_metric:"off_rating"},"none, this is a rating","none for this column"],
+    [{entity:"teams",tab:"rankings",team_metric:"forward_top_load_index"},"Observed team unit pooled player-seconds","none for this column"],
+    [{entity:"goalies",tab:"rankings",goalie_metric:"gsax"},"none, this is a difference",null],
+    [{entity:"skaters",tab:"rankings",sort_metric:"offense_rating",strength:"5v5"},"none, this is a rating",null],
+  ] as const)("CW1604 T50 shares the exact completed help with the active methodology panel", (query, denominator, sample)=>{
+    routerState.query={...query};
+    if("sort_metric" in query && query.sort_metric==="offense_rating"){
+      routerState.query={...query,season:"20252026",window:"season",min_gp:"1",min_toi:"300"};
+      const defaultResponse=swrMock.getMockImplementation()!;
+      swrMock.mockImplementation((key:string|null)=>key?.startsWith("/api/v1/contextual-rankings/matrix")
+        ? {data:{...matrixPayload,request:{...matrixPayload.request,sortMetric:"offense_rating"},meta:{...matrixPayload.meta,sortMetric:"offense_rating",sortMetricAvailableRowCount:1}},error:null,isLoading:false}
+        : defaultResponse(key));
+    }
+    render(<RankingsPage/>);
+    fireEvent.click(screen.getByText("Legend & Methodology"));
+    const section=within(screen.getByRole("heading",{name:"Active Metric Contract"}).parentElement!);
+    expect(section.getByText(denominator,{exact:true})).toBeTruthy();
+    if(sample)expect(section.getByText(sample,{exact:true})).toBeTruthy();
+    if("team_metric" in query && query.team_metric==="forward_top_load_index")expect(section.getByText("5v5",{exact:true})).toBeTruthy();
+  });
+
   it("CW1604 R3 withholds builder metadata outside development but retains it for developer inspection",()=>{
     vi.stubEnv("NODE_ENV","production");
     try {

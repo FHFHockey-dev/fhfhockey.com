@@ -27,7 +27,9 @@ it("CW1604 R4 exact skater denominator, strength and minimum wording is supporte
   expect(contract("goals_per_60").sample).toBe("Min 1 GP · Min 5:00 TOI");
   expect(contract("on_ice_gf_percentage").denominator).toBe("On-ice goals for plus against");
   expect(contract("on_ice_xgf_percentage").denominator).toBe("On-ice expected goals for plus against");
-  for(const k of ["goals_above_expected","unrealized_xg","results_luck_index","offense_rating","defense_rating","mcm_score","beast_tier"] as const) expect(contract(k).denominator).toBeUndefined();
+  for(const k of ["goals_above_expected","unrealized_xg"] as const) expect(contract(k).denominator).toBe("none, this is a difference");
+  for(const k of ["offense_rating","defense_rating","mcm_score","beast_tier"] as const) expect(contract(k).denominator).toBe("none, this is a rating");
+  expect(contract("results_luck_index").denominator).toBeUndefined();
   for(const k of ["offense_rating","defense_rating","mcm_score","beast_tier"] as const){const m=contract(k);expect(m.applicableStrengths).toBe("5V5");expect(m.strengthContext).toBeUndefined();expect(m.sample).not.toContain("last_n_games");}
   for(const k of ["expected_shooting_percentage","sax_percentage"] as const){expect(contract(k).denominator).not.toMatch(/\(iFF\)|decision 17/);expect(contract(k).denominator).toContain("Individual unblocked shot attempts");}
 });
