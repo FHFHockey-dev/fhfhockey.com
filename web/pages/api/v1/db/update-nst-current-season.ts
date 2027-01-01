@@ -12,6 +12,7 @@ import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import dotenv from "dotenv";
 import {
   fetchNstTextByUrl,
+  getNstKey,
   isNstAuthError,
   isNstRateLimitError
 } from "lib/nst/client";
@@ -777,5 +778,41 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 }
 
-export default adminOnly(withNstJobLifecycle(withCronJobAudit(withNhlOffSeasonSkip(handler as any)), "update-nst-current-season", req => req.method !== "GET",
-  { auditUnadmitted: respond => withCronJobAudit(respond) }));
+// Both lifecycle admission and the audited guard use the same request-local
+// decision. Cache only a boolean, never the key or an exception.
+const requestConfiguration = new WeakMap<NextApiRequest, boolean>();
+
+function keyConfigured(req: NextApiRequest): boolean {
+  const prior = requestConfiguration.get(req);
+  if (prior !== undefined) return prior;
+  let configured = false;
+  try {
+    getNstKey();
+    configured = true;
+  } catch { /* Known missing configuration; the audited guard answers safely. */ }
+  requestConfiguration.set(req, configured);
+  return configured;
+}
+
+function failWithoutKey(next: (req: NextApiRequest, res: NextApiResponse) => Promise<unknown>) {
+  return async (req: NextApiRequest, res: NextApiResponse) => {
+    if (req.method === "GET") {
+      const configured = keyConfigured(req);
+      requestConfiguration.delete(req);
+      if (!configured) return res.status(500).json({
+        message: "NST configuration missing.",
+        success: false, outcome: "failed", reason: "configuration",
+        failedStage: "configuration", rowsUpserted: 0,
+        reportsWritten: 0, emptyOrUnresolvedReports: 0, sourceCoverage: "not_verified",
+      });
+    }
+    return next(req, res);
+  };
+}
+
+export default adminOnly(withNstJobLifecycle(
+  withCronJobAudit(failWithoutKey(withNhlOffSeasonSkip(handler as any))),
+  "update-nst-current-season",
+  req => req.method !== "GET" || !keyConfigured(req),
+  { auditUnadmitted: respond => withCronJobAudit(respond) },
+));

@@ -11,6 +11,7 @@ import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import dotenv from "dotenv";
 import {
   fetchNstTextByUrl,
+  getNstKey,
   isNstAuthError,
   isNstRateLimitError
 } from "lib/nst/client";
@@ -979,7 +980,22 @@ async function handler(
   }
 }
 
+const configuredHandler = withNstJobLifecycle(handler, "update-nst-last-ten", req => req.method !== "POST");
+
 export default withOperationalRouteAuth(
-  withNstJobLifecycle(handler, "update-nst-last-ten", req => req.method !== "POST"),
+  async (req, res) => {
+    // Auth, method and audit remain outside this preflight. Known missing
+    // configuration must not acquire a lifecycle lease or request a source.
+    try {
+      getNstKey();
+    } catch {
+      return res.status(500).json({
+        message: "NST configuration missing.",
+        success: false, outcome: "failed", reason: "configuration",
+        failedStage: "configuration", rowsUpserted: 0,
+      });
+    }
+    return configuredHandler(req, res);
+  },
   operationalRouteContracts.updateNstLastTen,
 );
