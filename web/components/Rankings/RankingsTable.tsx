@@ -103,7 +103,7 @@ function StateRow({ children }: { children: ReactNode }) {
   return (
     <tbody>
       <tr>
-        <td colSpan={13} className={styles.tableStateCell}>
+        <td colSpan={12} className={styles.tableStateCell}>
           {children}
         </td>
       </tr>
@@ -156,7 +156,6 @@ export default function RankingsTable({
                   onSort={onSort}
                 />
               ))}
-              <th scope="col">Trend</th>
               <th scope="col">Tags</th>
               <th scope="col">Details</th>
             </tr>
@@ -201,9 +200,6 @@ export default function RankingsTable({
                     <td>{row.metric.formattedValue ?? "-"}</td>
                     <td>{formatRank(row.metric.rawRank)}</td>
                     <td>{formatSkaterPercentile(row.metric.percentile, row.metric.qualifiedPeerCount)}</td>
-                    <td>
-                      <span className={styles.muted}>Soon</span>
-                    </td>
                     <td>
                       <div className={styles.tags}>
                         <Badge

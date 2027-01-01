@@ -92,7 +92,19 @@ describe("RankingsTable", () => {
     expect(screen.getByText("L3 / PP2")).toBeTruthy();
     expect(screen.getByText("Meets selected minimums")).toBeTruthy();
     expect(screen.queryByText(/Small peer group:/)).toBeNull(); // 22 qualified peers is not a small group.
-    expect(screen.getByText("Soon")).toBeTruthy();
+    expect(screen.queryByText("Soon")).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: "Trend" })).toBeNull();
+    const headers = screen.getAllByRole("columnheader");
+    const cells = screen.getAllByRole("cell");
+    expect(headers).toHaveLength(12);
+    expect(cells).toHaveLength(headers.length);
+    expect(cells.slice(2, 10).map((cell) => cell.textContent)).toEqual([
+      "BUF", "C", "L3 / PP2", "9", "10:00", "1.44", "3", "89%",
+    ]);
+    expect(headers[10].textContent).toBe("Tags");
+    expect(headers[11].textContent).toBe("Details");
+    expect(cells[10].textContent).toContain("Meets selected minimums");
+    expect(cells[11].textContent).toContain("Explain");
 
     fireEvent.click(screen.getByRole("button", { name: /Sort by GP/i }));
     expect(onSort).toHaveBeenCalledWith("gp");
@@ -118,6 +130,7 @@ describe("RankingsTable", () => {
     );
 
     expect(screen.getByText("Loading rankings...")).toBeTruthy();
+    expect(screen.getByRole("cell")).toHaveProperty("colSpan", 12);
 
     rerender(
       <RankingsTable
@@ -131,6 +144,7 @@ describe("RankingsTable", () => {
       />,
     );
     expect(screen.getByText("Requested metric is not available.")).toBeTruthy();
+    expect(screen.getByRole("cell")).toHaveProperty("colSpan", 12);
 
     rerender(
       <RankingsTable
@@ -145,6 +159,14 @@ describe("RankingsTable", () => {
     expect(
       within(screen.getByRole("table")).getByText("No skaters matched these filters."),
     ).toBeTruthy();
+    expect(screen.getByRole("cell")).toHaveProperty("colSpan", 12);
+
+    rerender(
+      <RankingsTable rows={[]} request={request} sort="percentile" direction="desc"
+        isLoading={false} errorMessage="Invented fetch error." onSort={onSort} />,
+    );
+    expect(screen.getByText("Invented fetch error.")).toBeTruthy();
+    expect(screen.getByRole("cell")).toHaveProperty("colSpan", 12);
   });
 
   it("shows low-sample warnings without hiding the row", () => {
