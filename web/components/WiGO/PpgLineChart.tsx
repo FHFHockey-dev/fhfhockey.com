@@ -1,5 +1,5 @@
 // components/WiGO/PpgLineChart.tsx
-import React, { useRef } from "react";
+import React, { useMemo, useRef } from "react";
 import useWigoPlayerTotals from "hooks/useWigoPlayerTotals";
 import { Chart } from "react-chartjs-2"; // Use mixed type Chart component
 import {
@@ -63,16 +63,31 @@ const PpgLineChart: React.FC<PpgLineChartProps> = ({ playerId, seasonId }) => {
     ? totals.data.points / totals.data.games_played!
     : null;
 
+  // Fresh chart inputs belong to a player/season/loading lifecycle. Keeping
+  // this context stable prevents an ordinary repaint from replacing options.
+  const chartContext = useMemo(() => ({ playerId, seasonId, isLoading }),
+    [playerId, seasonId, isLoading]);
+
+  // Other panels share these game-log rows. A new array or an update to an
+  // unplotted stat must not replace this chart's data/options and reset zoom.
+  // Use only the plotted fields; number strings round-trip without losing
+  // non-finite values or signed zero (null/undefined both render as missing).
+  const plottedRowsKey = JSON.stringify(gameLogData.map(({ date, points }) => [
+    date, points == null ? null : Object.is(points, -0) ? "-0" : String(points)
+  ]));
+
   // --- Prepare Chart Data ---
-  const getChartData = (): ChartData<
+  const chartData = useMemo<ChartData<
     "bar" | "line",
     (number | null)[],
     string
-  > => {
-    const useDummyData = isLoading || gameLogData.length === 0;
+  >>(() => {
+    const plottedRows = (JSON.parse(plottedRowsKey) as [string, string | null][])
+      .map(([date, points]) => ({ date, points: points === null ? null : Number(points) }));
+    const useDummyData = chartContext.isLoading || plottedRows.length === 0;
     const labels = useDummyData
       ? dummyLabels
-      : gameLogData.map((log) => formatDateToMMDD(log.date));
+      : plottedRows.map((log) => formatDateToMMDD(log.date));
 
     // Helper to generate null data for dummy state
     const getNullData = () => dummyLabels.map(() => null);
@@ -80,16 +95,16 @@ const PpgLineChart: React.FC<PpgLineChartProps> = ({ playerId, seasonId }) => {
     // Calculate rolling averages ONLY if not using dummy data
     const rollingAvg5 = useDummyData
       ? getNullData()
-      : calculateRollingAverage(gameLogData, 5, (item) => item.points);
+      : calculateRollingAverage(plottedRows, 5, (item) => item.points);
     const rollingAvg10 = useDummyData
       ? getNullData()
-      : calculateRollingAverage(gameLogData, 10, (item) => item.points);
+      : calculateRollingAverage(plottedRows, 10, (item) => item.points);
     const pointsData = useDummyData
       ? getNullData()
-      : gameLogData.map((log) => log.points ?? null);
+      : plottedRows.map((log) => log.points ?? null);
     const avgPpgData = useDummyData
       ? getNullData()
-      : gameLogData.map(() => averagePpg);
+      : plottedRows.map(() => averagePpg);
 
     return {
       labels: labels,
@@ -161,16 +176,16 @@ const PpgLineChart: React.FC<PpgLineChartProps> = ({ playerId, seasonId }) => {
           : [])
       ]
     };
-  };
+  }, [plottedRowsKey, averagePpg, chartContext]);
 
   // --- Prepare Chart Options ---
-  const getChartOptions = (): ChartOptions<"bar" | "line"> => {
+  const chartOptions = useMemo<ChartOptions<"bar" | "line">>(() => {
     // Options remain largely the same
     const baseOptions: ChartOptions<"bar" | "line"> = {
       responsive: true,
       maintainAspectRatio: false,
       animation: {
-        duration: isLoading ? 0 : 400 // Disable animation during loading
+        duration: chartContext.isLoading ? 0 : 400 // Disable animation during loading
       },
       scales: {
         y: {
@@ -267,10 +282,7 @@ const PpgLineChart: React.FC<PpgLineChartProps> = ({ playerId, seasonId }) => {
       interaction: { mode: "index", intersect: false }
     };
     return baseOptions;
-  };
-
-  const chartData = getChartData();
-  const chartOptions = getChartOptions();
+  }, [chartContext]);
   return (
     <WigoSectionCard title="Points / game" toolbar={<><span className="wigo-trend-legend"><span style={{ color: WIGO_CHART_ROLES.BAR }}>▮</span>Pts · <span style={{ color: WIGO_CHART_ROLES.PRIMARY }}>━</span>5-GM · <span style={{ color: WIGO_CHART_ROLES.SECONDARY }}>━</span>10-GM · <span style={{ color: WIGO_CHART_ROLES.AVERAGE }}>┄</span>Avg</span><button type="button" aria-label="Reset" title="Drag to zoom; Shift+drag to pan; Reset restores all games" onClick={() => chartRef.current?.resetZoom()}>↺</button></>}>
       {/* Render the chart structure if NO error */}
