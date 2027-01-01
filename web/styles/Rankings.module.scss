@@ -780,8 +780,10 @@ $border-strong: rgba(v.$primary-color, 0.36);
 }
 
 .methodologyPopover {
+  $top: v.$site-header-offset + v.$space-sm;
+  $vertical-inset: $top + 16px;
   position: fixed;
-  top: 16px;
+  top: $top;
   left: 0;
   right: 0;
   margin-inline: auto;
@@ -791,8 +793,8 @@ $border-strong: rgba(v.$primary-color, 0.36);
   gap: 14px;
   min-width: 0;
   width: min(620px, calc(100vw - 48px));
-  max-height: calc(100vh - 32px);
-  max-height: calc(100dvh - 32px);
+  max-height: calc(100vh - $vertical-inset);
+  max-height: calc(100dvh - $vertical-inset);
   overflow: auto;
   border: 1px solid $border-strong;
   border-radius: v.$radius-md;
