@@ -672,7 +672,7 @@ describe("GoalieMatrixTable and TeamMatrixTable", () => {
     expect(screen.getByText("91.5%")).toBeTruthy();
     expect(screen.getByText(/Not published yet:/)).toBeTruthy();
     expect(screen.getAllByLabelText("Source pending").length).toBeGreaterThan(0);
-    expect(screen.getAllByLabelText("Raw context").length).toBeGreaterThan(0);
+    expect(screen.getAllByLabelText("Team style is not adjusted for score or venue.").length).toBeGreaterThan(0);
     expect(screen.getByLabelText("Team source state legend")).toBeTruthy();
     expect(screen.getByLabelText(/xGA\/60.*Value 2\.20.*Rank 5.*Lower raw values are better/)).toBeTruthy();
     const selectTeam = screen.getByRole("button", {
@@ -828,6 +828,7 @@ it("T68 goalie row explanation shows only already-loaded value, rank, sample and
   const onSelectGoalie=vi.fn();
   render(<GoalieMatrixTable payload={goaliePayload} isLoading={false} selectedGoalieId={31} onSelectGoalie={onSelectGoalie} onSortMetric={vi.fn()} onPageChange={vi.fn()} onPageSizeChange={vi.fn()}/>);
   const button=screen.getByRole("button",{name:"Explain Test Goalie"});
+  expect(button.closest('[class*="playerIdentity"]')?.querySelector("strong")?.textContent).toBe("Test Goalie");
   fireEvent.click(button);
   const detail=screen.getByRole("region",{name:"Explanation for Test Goalie"});
   expect(detail.textContent).toContain(".925");
@@ -844,7 +845,9 @@ it("T68 team row explanation withholds small-group percentile while retaining th
   cell.qualifiedPeerCount=4;
   const onSelectTeam=vi.fn();
   render(<TeamMatrixTable payload={fixture} isLoading={false} selectedTeam="TST" onSelectTeam={onSelectTeam} onSortMetric={vi.fn()} onPageChange={vi.fn()} onPageSizeChange={vi.fn()}/>);
-  fireEvent.click(screen.getByRole("button",{name:"Explain Test Team"}));
+  const button=screen.getByRole("button",{name:"Explain Test Team"});
+  expect(button.closest('[class*="playerIdentity"]')?.querySelector("strong")?.textContent).toBe("TST");
+  fireEvent.click(button);
   const detail=screen.getByRole("region",{name:"Explanation for Test Team"});
   expect(detail.textContent).toContain("N/A");
   expect(detail.textContent).not.toContain("84%");

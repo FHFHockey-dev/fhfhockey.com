@@ -82,7 +82,7 @@ function goalieMetricState(
     return { label: "Low sample", marker: "L", className: styles.metricStateLowSample };
   }
   if (row.warnings.length > 0) {
-    return { label: "Source caveat", marker: "!", className: styles.metricStateCaveat };
+    return { label: "Some supporting data is limited or uncertain.", marker: "!", className: styles.metricStateCaveat };
   }
   if (cell.rawValue === 0) {
     return { label: "True zero", marker: "0", className: styles.metricStateZero };
@@ -316,7 +316,7 @@ export default function GoalieMatrixTable({
                   </td>
                   <td className={styles.stickyPlayerCell}>
                     <div className={styles.playerCell}>
-                      <span className={styles.playerIdentity}>
+                      <div className={styles.playerIdentity}>
                         <strong>{row.entity.name ?? `Goalie ${row.entity.id}`}</strong>
                         <span>
                           {row.sample.minimumSampleMet
@@ -326,9 +326,9 @@ export default function GoalieMatrixTable({
                           Role {row.role.roleConfidence}
                           {row.role.confirmedStatus ? " · confirmed starter" : ""}
                         </span>
-                      </span>
+                        <GoalieRowDetails row={row} payload={payload} staleMatrixSnapshot={Boolean(staleMatrixSnapshot)}/>
+                      </div>
                     </div>
-                    <GoalieRowDetails row={row} payload={payload} staleMatrixSnapshot={Boolean(staleMatrixSnapshot)}/>
                   </td>
                   <td>{row.team.abbreviation ?? "-"}</td>
                   <td
@@ -385,7 +385,7 @@ export default function GoalieMatrixTable({
             </span>
             <span className={styles.legendPill}>? Source pending/no sample</span>
             <span className={styles.legendPill}>~ Stale source</span>
-            <span className={styles.legendPill}>! Source caveat</span>
+            <span className={styles.legendPill}>! Some supporting data is limited or uncertain.</span>
             <span className={styles.legendPill}>L Low or insufficient sample</span>
             <span className={styles.legendPill}>0 True zero</span>
           </div>

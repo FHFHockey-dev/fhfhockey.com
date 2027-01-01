@@ -1271,6 +1271,7 @@ it("T68 row explanation toggles the actual selected metric and leaves row select
   const onSelectPlayer=vi.fn();
   render(<PlayerMatrixTable payload={payload} isLoading={false} selectedPlayerId={1} onSelectPlayer={onSelectPlayer} onSortMetric={vi.fn()} onPageChange={vi.fn()} onPageSizeChange={vi.fn()}/>);
   const button=screen.getByRole("button",{name:"Explain Matt Savoie"});
+  expect(button.closest('[class*="playerIdentity"]')?.querySelector("strong")?.textContent).toBe("Matt Savoie");
   expect(button.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(button);
   expect(button.getAttribute("aria-expanded")).toBe("true");

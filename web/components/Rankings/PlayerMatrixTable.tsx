@@ -481,7 +481,7 @@ function Row({
               }}
             />
           </span>
-          <span className={styles.playerIdentity}>
+          <div className={styles.playerIdentity}>
             <strong>{playerName}</strong>
             <span>
               {row.entity.position ?? "-"} ·{" "}
@@ -498,12 +498,12 @@ function Row({
               </span>
             </span>
             <SkaterRoleObservation row={row} />
-          </span>
+            <RowMetricDetails name={playerName} lines={details} />
+          </div>
           <span className={styles.rowBadges}>
             <DeploymentBadges deployment={row.deployment} />
           </span>
         </div>
-        <RowMetricDetails name={playerName} lines={details} />
       </td>
       <td className={styles.sampleCell}>{row.sample.gamesPlayed ?? "-"}</td>
       <ToiCell sample={row.sample} strength={payload.request.strength} />

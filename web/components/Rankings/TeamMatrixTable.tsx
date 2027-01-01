@@ -130,7 +130,7 @@ function teamMetricState(
     return { label: "Stale source", marker: "~", className: styles.metricStateStale };
   }
   if (row.warnings.length > 0) {
-    return { label: "Raw context", marker: "!", className: styles.metricStateCaveat };
+    return { label: "Team style is not adjusted for score or venue.", marker: "!", className: styles.metricStateCaveat };
   }
   if (cell.rawValue === 0) {
     return { label: "True zero", marker: "0", className: styles.metricStateZero };
@@ -391,12 +391,12 @@ export default function TeamMatrixTable({
                   </td>
                   <td className={styles.stickyPlayerCell}>
                     <div className={styles.playerCell}>
-                      <span className={styles.playerIdentity}>
+                      <div className={styles.playerIdentity}>
                         <strong>{row.team.abbreviation}</strong>
                         <span>{row.team.name ?? "Team name unavailable"}</span>
-                      </span>
+                        <TeamRowDetails row={row} payload={payload} staleMatrixSnapshot={Boolean(staleMatrixSnapshot)}/>
+                      </div>
                     </div>
-                    <TeamRowDetails row={row} payload={payload} staleMatrixSnapshot={Boolean(staleMatrixSnapshot)}/>
                   </td>
                   <td className={styles.textCell}>
                     <TeamStyleCell row={row} />
@@ -451,7 +451,7 @@ export default function TeamMatrixTable({
             </span>
             <span className={styles.legendPill}>? Source pending/no sample</span>
             <span className={styles.legendPill}>~ Stale source</span>
-            <span className={styles.legendPill}>! Raw context/caveat</span>
+            <span className={styles.legendPill}>! Team style is not adjusted for score or venue.</span>
             <span className={styles.legendPill}>0 True zero</span>
           </div>
           <div className={styles.paginationControls}>
