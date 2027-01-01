@@ -84,3 +84,87 @@ describe("team driver source scope", () => {
     expect(await fetchTeamDriverSnapshots(20262027)).toEqual({ fiveOnFiveRows: [], specialTeamsRows: [] });
   });
 });
+
+describe("CW13202 actual team snapshot pagination, uniqueness and deterministic order", () => {
+  // Reset the previous suite's fake tables and install a realistic deterministic
+  // SQL-client fixture that returns the requested slice, not a hard-coded result.
+  beforeEach(() => {
+    calls.length = 0;
+    const teams = [[1,"NJD"],[2,"NYI"],[3,"NYR"],[4,"PHI"],[5,"PIT"],[6,"BOS"],[7,"BUF"],[8,"MTL"],
+      [9,"OTT"],[10,"TOR"],[12,"CAR"],[13,"FLA"],[14,"TBL"],[15,"WSH"],[16,"CHI"],[17,"DET"],
+      [18,"NSH"],[19,"STL"],[20,"CGY"],[21,"COL"],[22,"EDM"],[23,"VAN"],[24,"ANA"],[25,"DAL"]] as const;
+    const games: any[] = [], nst: any[] = [], wgo: any[] = [];
+    for (let d = 0; d < 43; d++) {
+      const date = new Date(Date.UTC(2026,0,d+1)).toISOString().slice(0,10);
+      for (let n = 0; n < teams.length; n += 2) {
+        const gameId = d*12 + n/2 + 1;
+        games.push({ id:gameId, date, homeTeamId:teams[n][0], awayTeamId:teams[n+1][0] });
+        for (const [id, abbreviation] of [teams[n],teams[n+1]]) {
+          nst.push({ team_abbreviation:abbreviation, date, gp:1, xgf:d === 0 ? 9 : 2, xga:1, gf:2 });
+          wgo.push({ team_id:id, game_id:gameId, date, pp_opportunities:2, power_play_goals_for:1,
+            times_shorthanded:4, pp_goals_against:1 });
+        }
+      }
+    }
+    rows.games = games;
+    rows.nst_team_5v5 = nst;
+    rows.wgo_team_stats = wgo;
+    from.mockImplementation((table: string) => {
+      const orders: Array<{ column: string; descending: boolean }> = [];
+      const q: any = {};
+      for (const method of ["select","eq","gte","lte","order"]) {
+        q[method] = (...args: unknown[]) => {
+          calls.push([table,method,...args]);
+          if (method === "order") orders.push({ column:String(args[0]), descending:(args[1] as any)?.ascending === false });
+          return q;
+        };
+      }
+      q.range = (start: number,end: number) => {
+        if (calls.some(call => call[0] === table && call[1] === "range" && call[2] === start && call[3] === end)) {
+          throw new Error("Repeated page for " + table);
+        }
+        calls.push([table,"range",start,end]);
+        const ordered = [...rows[table]].sort((a,b) => {
+          for (const { column, descending } of orders) {
+            const cmp = a[column] < b[column] ? -1 : a[column] > b[column] ? 1 : 0;
+            if (cmp) return descending ? -cmp : cmp;
+          }
+          return 0;
+        });
+        return Promise.resolve({ data:ordered.slice(start,end+1), error:null });
+      };
+      return q;
+    });
+  });
+
+  it("reads all 1,032 daily rows across both pages, exact order ties and complete covered-game totals", async () => {
+    expect(rows.nst_team_5v5).toHaveLength(1032);
+    expect(rows.wgo_team_stats).toHaveLength(1032);
+    const results = await fetchTeamDriverSnapshots(20252026);
+    for (const table of ["nst_team_5v5","wgo_team_stats"]) {
+      expect(calls.filter(call => call[0] === table && call[1] === "range")).toEqual([
+        [table,"range",0,999],[table,"range",1000,1999]
+      ]);
+    }
+    expect(calls.filter(call => call[0] === "nst_team_5v5" && call[1] === "order")).toEqual([
+      ["nst_team_5v5","order","date",{ ascending:false }],["nst_team_5v5","order","team_abbreviation"],
+      ["nst_team_5v5","order","date",{ ascending:false }],["nst_team_5v5","order","team_abbreviation"]
+    ]);
+    expect(results.fiveOnFiveRows).toHaveLength(24);
+    expect(results.specialTeamsRows).toHaveLength(24);
+    // The earliest day is on page 2: 9 plus 42*2 =93, not 86.
+    for (const row of results.fiveOnFiveRows) expect(row).toMatchObject({
+      gp:43, coveredGames:43, expectedGames:43, date:"2026-02-12", xgf:93, xga:43, gf:86
+    });
+    for (const row of results.specialTeamsRows) expect(row).toMatchObject({
+      coveredGames:43, expectedGames:43, date:"2026-02-12", power_play_pct:50, penalty_kill_pct:75
+    });
+    expect(new Set(results.fiveOnFiveRows.map(row=>row.team_abbreviation)).size).toBe(24);
+    expect(new Set(results.specialTeamsRows.map(row=>row.team_id)).size).toBe(24);
+  });
+
+  it("refuses a conflicting team/date observation in the actual reader and does not silently choose a row", async () => {
+    rows.nst_team_5v5.push({ ...rows.nst_team_5v5[0], xga:99 });
+    await expect(fetchTeamDriverSnapshots(20252026)).rejects.toThrow("Conflicting team five-on-five rows");
+  });
+});

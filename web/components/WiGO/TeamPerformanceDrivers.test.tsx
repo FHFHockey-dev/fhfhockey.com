@@ -1,6 +1,6 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import TeamPerformanceDrivers from "./TeamPerformanceDrivers";
 import type { TeamPerformanceDriverResult } from "./teamPerformanceDriverModel";
@@ -159,5 +159,57 @@ describe("CW13204 / CW13209 / CW13214 / CW13219 mounted actual team model", () =
     expect(screen.getAllByText("—", { selector: "article span" })).toHaveLength(4);
     expect(screen.queryByText("0.0% GF/xGF")).toBeNull();
     build.mockReset();
+  });
+});
+
+describe("V163 actual dual panel reader (CW13203, CW13213, CW13207, CW13208)", () => {
+  it("shares one fetched cohort between concurrent separate panels and preserves team, source clocks, units and honest insufficiency", async () => {
+    const actual = await vi.importActual<typeof import("./teamPerformanceDriverModel")>("./teamPerformanceDriverModel");
+    const snapshots = await import("./fetchTeamDriverSnapshots");
+    const fetchSnapshots = vi.mocked(snapshots.fetchTeamDriverSnapshots);
+    fetchSnapshots.mockClear();
+    const fiveOnFiveRows = Array.from({ length:24 }, (_,i) => ({
+      team_abbreviation:"Y"+i, date:i === 1 ? "2026-04-02" : "2026-04-04",
+      gp:i === 0 ? 8 : 10, xgf:i === 0 ? 16 : 20,
+      xga:i === 0 ? 12 : i === 1 ? 30 : 20, gf:i === 0 ? 16 : 20
+    }));
+    const specialTeamsRows = Array.from({ length:24 }, (_,i) => ({
+      team_id:i+1, date:i === 1 ? "2026-04-01" : "2026-04-03", power_play_pct:20, penalty_kill_pct:80
+    }));
+    fetchSnapshots.mockResolvedValue({ fiveOnFiveRows,specialTeamsRows });
+    build.mockImplementation(actual.buildTeamPerformanceDrivers);
+    const client = new QueryClient({ defaultOptions:{ queries:{ retry:false } } });
+    const view = (second: number) => <QueryClientProvider client={client}>
+      <div data-testid="first-team-panel"><TeamPerformanceDrivers teamId={1} teamAbbreviation="Y0" seasonId={20252026} /></div>
+      <div data-testid="second-team-panel"><TeamPerformanceDrivers teamId={second+1} teamAbbreviation={"Y"+second} seasonId={20252026} /></div>
+    </QueryClientProvider>;
+    try {
+      const mounted = render(view(1));
+      const first = within(screen.getByTestId("first-team-panel"));
+      const second = within(screen.getByTestId("second-team-panel"));
+      expect(await first.findByText("1.50 xGA/GP")).toBeTruthy(); // 12/8, rank 98, not total/percentile
+      expect(await second.findByText("3.00 xGA/GP")).toBeTruthy(); // 30/10, rank 2
+      expect(first.getByRole("heading",{ name:"Y0 performance drivers" })).toBeTruthy();
+      expect(second.getByRole("heading",{ name:"Y1 performance drivers" })).toBeTruthy();
+      expect(first.getByText(/Regular season · 5v5: Apr 4/)).toBeTruthy();
+      expect(second.getByText(/Regular season · 5v5: Apr 2/)).toBeTruthy();
+      expect(first.getByText(/Special teams through: Apr 3/)).toBeTruthy();
+      expect(second.getByText(/Special teams through: Apr 1/)).toBeTruthy();
+      expect(first.getByText(/Five-on-five rows 2026-04-02–2026-04-04; special teams rows 2026-04-01–2026-04-03/)).toBeTruthy();
+      expect(second.getByText(/Five-on-five rows 2026-04-02–2026-04-02; special teams rows 2026-04-01–2026-04-01/)).toBeTruthy();
+      expect(first.getByText(/Expected goals allowed per game at five-on-five; lower is better/)).toBeTruthy();
+      expect(second.getByText(/not a permanent talent claim/).textContent).toContain("Actual goals divided by expected goals");
+      expect(first.getByText("strength · 98th pct")).toBeTruthy();
+      expect(second.getByText("concern · 2nd pct")).toBeTruthy();
+      expect(fetchSnapshots).toHaveBeenCalledTimes(1);
+      expect(fetchSnapshots).toHaveBeenCalledWith(20252026);
+      mounted.rerender(view(99));
+      expect(await second.findByText("Incomplete regular-season coverage; ratings unavailable.")).toBeTruthy();
+      expect(first.getByText("1.50 xGA/GP")).toBeTruthy();
+      expect(fetchSnapshots).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSnapshots.mockResolvedValue({ fiveOnFiveRows:[], specialTeamsRows:[] });
+      build.mockReset();
+    }
   });
 });

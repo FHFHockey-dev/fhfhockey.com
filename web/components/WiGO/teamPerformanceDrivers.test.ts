@@ -383,3 +383,18 @@ describe("CW13204 / CW13209 / CW13214 / CW13219 independently counted team drive
     expect(oracleResult(4, oracleFive, [...oracleSpecial, { ...oracleSpecial[4], date: "2026-04-01", power_play_pct: 100 }])?.drivers[3].valueLabel).toBe("PP 0.2% · PK 80.0%");
   });
 });
+
+it("CW13217 excludes a missing PK from both sides of the aligned team composite, even with 24 complete peers", () => {
+  // The extra team has a valid PP value but no PK, so the *common* cohort
+  // must still be 24 (not 25). A PK-only denominator check would miss this.
+  const extraFive = { ...oracleFive[23], team_abbreviation:"X24" };
+  const missingPk = { ...oracleSpecial[23], team_id:25, power_play_pct:99, penalty_kill_pct:null };
+  const result = oracleResult(4,[...oracleFive,extraFive],[...oracleSpecial,missingPk]);
+  expect(result?.leagueSample).toBe(24);
+  // Group B has PP rank 4/24 and PK rank12/24. Equal average is 1/3.
+  // Groups B/C tie for lowest combined standing, second rank 4/24 ->17.
+  // Weighting PK twice gives group B a distinct 8/24 standing rank ->33.
+  expect(result?.drivers[3]).toMatchObject({ percentile:17, valueLabel:"PP 0.2% · PK 80.0%", status:"concern" });
+  expect(result?.drivers[3].percentile).not.toBe(33);
+  expect(oracleResult(24,[...oracleFive,extraFive],[...oracleSpecial,missingPk])).toBeNull();
+});
