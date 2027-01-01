@@ -15,6 +15,7 @@ import { hasMixedMedicalMoves, reportedClubRosterMoves, rosterMoveClub } from ".
 import { nativeWrapperParagraphStarts, isVerifiedRelayQuoteSummary, verifiedFxRelayQuoteClocks } from "./fxtwitterQueuePayload";
 import { BEAT_REPORTER_REVIEWS } from "lib/lines/beatReporters";
 import { inferTweetRosterNames, type TweetRosterNameMatch, type TweetRosterScopedName } from "./tweetNameInference";
+import { boundedDistance } from "./tweetNameLexicon";
 import { bulletinNamesOpponent, expectedLineupBulletin, expectedLineupEvent, expectedLineupFitsGame, reportedLineupEntries } from "./reportedLineupEntry";
 import type { TweetNewsRosterEvidence } from "./tweetNewsRosterEvidence";
 import { normalizeIdentityName, positionGroupSlotRole, resolvePlayerIdentity, type PlayerSlotRole } from "./playerIdentity";
@@ -2172,6 +2173,52 @@ function soleFullNameClub(text: string, teams: TeamDirectoryEntry[], dated: Map<
   return teams.find(team => team.id === teamId) ?? null;
 }
 
+// A deliberately narrow diagnostic, not another public transaction parser. Only a complete
+// explicit roster action with a printed full-name subject list can create a private occurrence.
+function unrecognisedRosterActionNames(args: {
+  text: string; team: TeamDirectoryEntry; teams: TeamDirectoryEntry[]; dated: Map<number, RosterNameEntry[]>;
+  ordinary: Map<number, RosterNameEntry[]>; existing: readonly {start:number;end:number}[];
+  otherAliases: readonly string[];
+}): TweetRosterNameMatch[] {
+  const {text,team,teams,dated,ordinary,existing,otherAliases}=args;
+  const members=dated.get(team.id);
+  if (!members?.length || /[\r\n]/u.test(text)) return [];
+  const name=String.raw`\p{Lu}[\p{Ll}\p{M}’'-]+[ \t]+\p{Lu}[\p{Ll}\p{M}’'-]+`;
+  const separator=String.raw`(?:[ \t]*,[ \t]*(?:and[ \t]+)?|[ \t]+and[ \t]+)`;
+  const grammar=new RegExp(String.raw`^(?:(?<club>[^:\r\n]+):[ \t]*)?(?<subjects>${name}(?:${separator}${name})*)[ \t]+(?:(?:has|have)[ \t]+been[ \t]+|(?:was|were)[ \t]+)?(?:recalled|called up|sent down|scratched|returned to the lineup)\.?$`,"u");
+  const match=grammar.exec(text);
+  if (!match?.groups) return [];
+  const {club,subjects}=match.groups;
+  if (!subjects) return [];
+  const allPlayers=[...dated.values(),...ordinary.values()].flat();
+  const key=normalizeIdentityName;
+  const keys=(player:RosterNameEntry)=>[player.fullName,...(player.aliases??[]),...(player.roleAliases??[]).map(alias=>alias.alias)].map(key);
+  const names=[...subjects.matchAll(new RegExp(name,"gu"))];
+  if (club) {
+    const found=teams.filter(candidate=>buildTeamTextLabels(candidate).some(label=>key(label)===key(club)));
+    if (found.length!==1 || found[0]?.id!==team.id) return [];
+  } else {
+    // Do not treat a beat hint or inferred roster density as independent proof of the unknown subject's club.
+    // A uniquely dated teammate printed in the same explicit subject list is sufficient.
+    if (!names.some(hit=>{
+      const owners=allPlayers.filter(player=>keys(player).includes(key(hit[0])));
+      return members.some(player=>keys(player).includes(key(hit[0]))) && owners.every(player=>player.teamId===team.id)
+        && new Set(owners.map(player=>player.playerId)).size===1;
+    })) return [];
+  }
+  const listStart=club ? text.indexOf(subjects,club.length+1) : 0;
+  return names.flatMap(hit=>{
+    const rawName=hit[0],start=listStart+hit.index!,end=start+rawName.length;
+    const normalized=key(rawName),surname=key(rawName.trim().split(/[ \t]+/u).at(-1)!);
+    if (existing.some(span=>span.start<end&&start<span.end)) return [];
+    if (otherAliases.some(alias=>key(alias)===normalized)) return [];
+    if (teams.some(candidate=>buildTeamTextLabels(candidate).some(label=>key(label)===normalized))) return [];
+    if (allPlayers.some(player=>keys(player).includes(normalized)
+      || boundedDistance(surname,key(player.lastName),1)!==null)) return [];
+    return [{rawName,start,end,teamId:team.id,reason:"no_dated_match" as const,candidatePlayerIds:[]}];
+  });
+}
+
 function interpretSourceRoster(args: TweetRosterContext & {
   text: string;
   snapshotDate: string;
@@ -2386,11 +2433,19 @@ function interpretSourceRoster(args: TweetRosterContext & {
       && unit.evidence.some((span, i) => span.start === hit.start && span.end === hit.end && span.text === hit.rawName
         && hit.candidatePlayerIds.includes(unit.players[i]!.playerId)));
   }) : queueReview;
+  // Append only after every authoritative team, scan, event and roster-evidence decision.
+  // These occurrences are consumed by the existing private review queue, never by scanText.
+  const operatorReview = team && dated && publishedAt && !args.nonNhl
+    ? unrecognisedRosterActionNames({text,team,teams,dated,ordinary:roster,
+      existing:[...possibleReviews,...slotSettled,...(interpreted?.unresolved??[])],
+      otherAliases:[...(args.groupedAliases??[]),...(args.prospectiveAliases??[])].map(alias=>alias.alias)})
+    : [];
+  const finalReview=[...remainingReview,...operatorReview];
   return { team, rosterEntries, matched, goalieIdentity, structuredContent,
     inferenceMetadata: { ...(intakeRosterEvidence ? { intakeRosterEvidence } : {}),
       ...(resolvedFragments.length ? { resolvedNameReviewFragments: resolvedFragments } : {}),
       ...(dfoHeading ? { resolvedDfoHeadingOccurrence: dfoHeading.witness } : {}),
-      ...(remainingReview.length ? { name_inference_review: remainingReview, name_inference_published_at: publishedAt } : {}) } };
+      ...(finalReview.length ? { name_inference_review: finalReview, name_inference_published_at: publishedAt } : {}) } };
 }
 
 function verifiedFirstOffReportDate(source: Parameters<typeof verifiedFxSnapshotUrl>[0], text: string,
