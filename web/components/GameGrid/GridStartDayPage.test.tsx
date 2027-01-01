@@ -64,6 +64,7 @@ describe.each([["America/New_York", 300], ["America/Los_Angeles", 480], ["Asia/T
     ["10 a.m. Wednesday, already Thursday in Tokyo", "2026-11-18T15:00:00Z", 5],
   ])("drops only the days that have turned in New York: %s", async (_label, now, games) => {
     expect(await gamesCounted("2026-11-16", new Date(now))).toBe(games);
+    expect(table.props.currentDayIndex).toBe(7 - games);
   });
   it.each([
     ["Sunday 11:59 p.m. keeps the ending week", "2026-11-23T04:59:00Z", "2026-11-16", 1],
@@ -86,6 +87,7 @@ describe.each([["America/New_York", 300], ["America/Los_Angeles", 480], ["Asia/T
     ["forward, 3:00 a.m.", "2027-03-08", "2027-03-14T07:00:00Z", 1],
   ])("turns at 3:00 a.m. when the clocks go %s", async (_label, monday, now, games) => {
     expect(await gamesCounted(monday, new Date(now))).toBe(games);
+    expect(table.props.currentDayIndex).toBe(7 - games);
   });
 });
 
@@ -103,8 +105,10 @@ describe("a page left open", () => {
     await act(async () => table.props.setExcludedDays(["TUE", "SAT"]));
     await backAt("2026-11-19T07:59:00Z");
     expect(table.props.excludedDays).toEqual(["TUE", "SAT"]);
+    expect(table.props.currentDayIndex).toBe(2);
     await backAt("2026-11-19T08:00:00Z");
     expect(table.props.excludedDays).toEqual(["TUE", "SAT", "WED"]);
+    expect(table.props.currentDayIndex).toBe(3);
     // Away until Friday afternoon: Thursday ended too.
     await backAt("2026-11-20T20:00:00Z");
     expect(table.props.excludedDays).toEqual(["TUE", "SAT", "WED", "THU"]);
@@ -116,6 +120,7 @@ describe("a page left open", () => {
       await act(async () => table.props.setExcludedDays(days));
       await backAt("2026-11-18T08:00:00Z");
       expect(table.props.excludedDays).toEqual(days);
+      expect(table.props.currentDayIndex).toBe(-1);
     });
   it("opens the new week on Monday at 3:00 a.m. when the address names no dates", async () => {
     expect(await gamesCounted(null, new Date("2026-11-23T04:00:00Z"))).toBe(1);

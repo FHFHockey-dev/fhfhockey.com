@@ -5,6 +5,7 @@ import styles from "./GameGrid.module.scss";
 import clsx from "clsx";
 
 type TotalGamesPerDayRowProps = {
+  currentDayIndex?: number;
   games: number[];
   excludedDays: EXTENDED_DAY_ABBREVIATION[];
   extended: boolean;
@@ -20,6 +21,7 @@ export const getGamesPerDayIntensity = (numGames: number): string => {
 };
 
 function TotalGamesPerDayRow({
+  currentDayIndex,
   games,
   excludedDays,
   extended,
@@ -58,7 +60,7 @@ function TotalGamesPerDayRow({
         const intensity = getGamesPerDayIntensity(numGames);
         const isExcluded = excludedDaysIdx.includes(i);
         return (
-          <td key={i} data-intensity={intensity}>
+          <td key={i} data-current-day={i === currentDayIndex || undefined} data-intensity={intensity}>
             {/* gray overlay for excluded days */}
             {isExcluded && <div className={styles.excludedOverlay} />}
             {numGames}

@@ -23,6 +23,7 @@ function useIsMobile() {
 }
 
 type HeaderProps = {
+  currentDayIndex?: number;
   start: string;
   end: string;
   extended: boolean;
@@ -78,6 +79,7 @@ const MOBILE_DAY_ABBR: Record<string, string> = {
 };
 
 function Header({
+  currentDayIndex,
   start,
   end,
   extended,
@@ -249,9 +251,11 @@ function Header({
             </button>
           </div>
         </th>
-        {dayColumns.map((col) => (
+        {dayColumns.map((col, index) => (
           <th
             key={col.id}
+            aria-current={index === currentDayIndex ? "date" : undefined}
+            data-current-day={index === currentDayIndex || undefined}
             data-intensity={col.intensity}
             scope="col"
             aria-label={`${col.id} games column`}

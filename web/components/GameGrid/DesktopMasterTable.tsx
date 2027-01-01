@@ -65,6 +65,7 @@ type DesktopMasterTableProps = {
   sharedOpportunityScale?: number;
   metricInfoTarget?: HTMLElement | null;
   warningTarget?: HTMLElement | null;
+  currentDayIndex?: number;
   start: string;
   extended: boolean;
   scheduleRows: TeamScheduleRow[];
@@ -303,6 +304,7 @@ export default function DesktopMasterTable({
   metricInfoTarget,
   warningTarget,
   start,
+  currentDayIndex,
   extended,
   scheduleRows,
   gamesPerDay,
@@ -786,6 +788,8 @@ export default function DesktopMasterTable({
           return (
             <th
               key={`${keyPrefix}${day}`}
+              aria-current={index === currentDayIndex ? "date" : undefined}
+              data-current-day={index === currentDayIndex || undefined}
               className={clsx(isExcluded && styles.masterDayHeaderExcluded)}
               data-intensity={scheduleReady ? getGamesPerDayIntensity(gamesPerDay[index] ?? 0) : undefined}
             >
@@ -1133,6 +1137,7 @@ export default function DesktopMasterTable({
               {dayKeys.map((day, index) => (
                 <td
                   key={`avg-${day}`}
+                  data-current-day={index === currentDayIndex || undefined}
                   className={styles.masterAverageDash}
                   data-intensity={getGamesPerDayIntensity(
                     gamesPerDay[index] ?? 0,
@@ -1283,6 +1288,7 @@ export default function DesktopMasterTable({
                     return (
                       <td
                         key={`${row.teamId}-${day}`}
+                        data-current-day={index === currentDayIndex || undefined}
                         className={clsx(
                           styles.cellInnerBorder,
                           dayIntensityClass,

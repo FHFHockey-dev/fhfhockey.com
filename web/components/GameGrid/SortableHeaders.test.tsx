@@ -357,18 +357,22 @@ describe("Game Grid sortable column headers", () => {
   it("allows next-week day selection in both legacy grid orientations", () => {
     const setExcludedDays = vi.fn();
     const { unmount } = render(
-      <table><Header start="2026-01-05" end="2026-01-11" extended
+      <table><Header start="2026-01-05" end="2026-01-11" extended currentDayIndex={8}
         setSortKeys={vi.fn()} excludedDays={["nMON"]} setExcludedDays={setExcludedDays}
         weekData={[]} gamesPerDay={Array(10).fill(0)} /></table>
     );
     expect(screen.getAllByRole("switch", { name: /^Include .+ games$/ })).toHaveLength(10);
+    const today = screen.getByRole("columnheader", { name: "nTUE games column" });
+    expect(today.getAttribute("aria-current")).toBe("date");
+    expect(today.getAttribute("data-current-day")).toBe("true");
+    expect(document.querySelectorAll('[aria-current="date"]')).toHaveLength(1);
     const nextMonday = screen.getByRole("switch", { name: "Include NEXT MON games" });
     expect(nextMonday.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(nextMonday);
     expect(setExcludedDays.mock.calls.at(-1)![0](["nMON"])).toEqual([]);
     unmount();
 
-    render(<TransposedGrid start="2026-01-05" mode="10-Day-Forecast" extended
+    render(<TransposedGrid start="2026-01-05" mode="10-Day-Forecast" extended currentDayIndex={9}
       sortedTeams={[]} games={Array(10).fill(0)} excludedDays={["nWED"]}
       setExcludedDays={setExcludedDays} />);
     expect(screen.getAllByRole("switch", { name: /^Include .+ games$/ })).toHaveLength(10);
@@ -376,7 +380,8 @@ describe("Game Grid sortable column headers", () => {
     expect(nextWednesday.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(nextWednesday);
     expect(setExcludedDays.mock.calls.at(-1)![0](["nWED"])).toEqual([]);
-    expect(screen.getByRole("columnheader", { name: /NEXT WED 1\/14/ })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: /NEXT WED 1\/14/ }).getAttribute("aria-current")).toBe("date");
+    expect(document.querySelectorAll('[aria-current="date"]')).toHaveLength(1);
   });
 
   it("keeps compact metric order and independent four-week controls", () => {

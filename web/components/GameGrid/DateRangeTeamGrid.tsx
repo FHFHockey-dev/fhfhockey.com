@@ -20,6 +20,7 @@ import GameGridContext, { GoaliePresentationProvider } from "./contexts/GameGrid
 import GoalieMatchupCell from "./GoalieMatchupCell";
 import useGoalieGameView, { GoalieGridReader } from "./utils/useGoalieGameView";
 import { goalieScheduleKey } from "./utils/goalieGameView";
+import useGridDay from "./utils/useGridDay";
 import { gridGameState } from "./utils/gridPreviewTiming";
 
 type DateRangeTeamGridProps = {
@@ -67,6 +68,7 @@ export default function DateRangeTeamGrid({
   const teams = useTeamsMap();
   const { dates, teamDateGames, dateMetaByDate, loading, error } =
     useDateRangeTeamGrid(start, end);
+  const gridDay = useGridDay();
   const scheduleCurrent = !loading && !error && dates[0] === start && dates.at(-1) === end;
   const games = useMemo(() => scheduleCurrent
     ? [...new Map(Object.values(teamDateGames).flatMap(byDate => Object.values(byDate)).map(game => [game.id, game])).values()]
@@ -371,6 +373,8 @@ export default function DateRangeTeamGrid({
                         <th
                           key={d}
                           data-date={d}
+                          aria-current={d === gridDay ? "date" : undefined}
+                          data-current-day={d === gridDay || undefined}
                           title={format(dt, "MMM d, yyyy")}
                           className={[
                             styles.dayHeaderCell,
@@ -432,7 +436,7 @@ export default function DateRangeTeamGrid({
 
                           if (!g?.id) {
                             return (
-                              <td key={`${row.teamId}-${d}`}>
+                              <td key={`${row.teamId}-${d}`} data-current-day={d === gridDay || undefined}>
                                 <div className={wrapperClass}>
                                   <div className={`${styles.dayCell} ${cls}`} />
                                 </div>
@@ -440,7 +444,7 @@ export default function DateRangeTeamGrid({
                             );
                           }
 
-                          if (gridGameState(g) === "Postponed") return <td key={`${row.teamId}-${d}`}><div className={wrapperClass} title={`Postponed · ${d}`}><div className={`${styles.dayCell} ${cls}`}><span className={styles.postponedMark} aria-label={`Postponed · ${d}`}>PPD</span></div></div></td>;
+                          if (gridGameState(g) === "Postponed") return <td key={`${row.teamId}-${d}`} data-current-day={d === gridDay || undefined}><div className={wrapperClass} title={`Postponed · ${d}`}><div className={`${styles.dayCell} ${cls}`}><span className={styles.postponedMark} aria-label={`Postponed · ${d}`}>PPD</span></div></div></td>;
                           const opponentId = getOpponentTeamId(
                             row.sourceIdSet,
                             g,
@@ -452,7 +456,7 @@ export default function DateRangeTeamGrid({
                             : d;
 
                           return (
-                            <td key={`${row.teamId}-${d}`}>
+                            <td key={`${row.teamId}-${d}`} data-current-day={d === gridDay || undefined}>
                               <div className={wrapperClass} title={title}>
                                 <div className={`${styles.dayCell} ${cls}`}>
                                   <GoalieMatchupCell game={g} teamId={row.sourceIdSet.has(g.homeTeam.id) ? g.homeTeam.id : g.awayTeam.id} fallback={<Image

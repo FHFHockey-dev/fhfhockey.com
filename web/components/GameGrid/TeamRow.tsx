@@ -50,6 +50,7 @@ export type MatchUpCellData = {
 };
 
 type TeamRowProps = {
+  currentDayIndex?: number;
   teamId: number;
   totalGamesPlayed: number;
   totalOffNights: number;
@@ -223,7 +224,7 @@ function TeamRow(props: TeamRowProps) {
         );
 
         return (
-          <td key={day} className={cellClasses}>
+          <td key={day} data-current-day={index === props.currentDayIndex || undefined} className={cellClasses}>
             {/* Excluded Day Overlay */}
             {excluded && !isMobile && (
               <div className={styles.excludedOverlay}></div>

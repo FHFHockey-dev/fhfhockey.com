@@ -421,3 +421,9 @@
     position: static;
   }
 }
+
+.rangeTable [data-current-day="true"] {
+  outline: 1px solid rgba(v.$primary-color, 0.48);
+  outline-offset: -1px;
+}
+.rangeTable th[aria-current="date"] { outline-color: rgba(v.$primary-color, 0.8); }

@@ -265,3 +265,10 @@ $mobile-fixed-width: 35px;
     -webkit-overflow-scrolling: touch; // Smooth scrolling on iOS
   }
 }
+
+// Transposed dates run down rows rather than across columns.
+.transposedGrid tr[data-current-day="true"] > :is(th, td) {
+  outline: 1px solid rgba(v.$primary-color, 0.48);
+  outline-offset: -1px;
+}
+.transposedGrid th[aria-current="date"] { outline-color: rgba(v.$primary-color, 0.8); }

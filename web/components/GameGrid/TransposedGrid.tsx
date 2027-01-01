@@ -34,6 +34,7 @@ type TransposedGridProps = {
   excludedDays: EXTENDED_DAY_ABBREVIATION[];
   setExcludedDays: React.Dispatch<React.SetStateAction<EXTENDED_DAY_ABBREVIATION[]>>;
   extended: boolean;
+  currentDayIndex?: number;
   start: string;
   mode: "7-Day" | "10-Day-Forecast";
   expandedTeamIds?: ReadonlySet<number>;
@@ -51,6 +52,7 @@ export default function TransposedGrid({
   setExcludedDays,
   extended,
   start,
+  currentDayIndex,
   expandedTeamIds = new Set<number>(),
   onToggleTeam,
   renderTeamDetails,
@@ -237,8 +239,8 @@ export default function TransposedGrid({
             const dayLabel = getDayStr(parseISO(start), date).replace(/^n/, "NEXT ");
             const isDisabled = excludedDays.includes(day as EXTENDED_DAY_ABBREVIATION);
             return (
-              <tr key={day} className={isDisabled ? styles.disabledRow : ""}>
-                <th className={styles.dayHeader}>
+              <tr key={day} data-current-day={dayIndex === currentDayIndex || undefined} className={isDisabled ? styles.disabledRow : ""}>
+                <th aria-current={dayIndex === currentDayIndex ? "date" : undefined} className={styles.dayHeader}>
                   <div className={styles.cellContent}>
                     {dayLabel} {cellDate}
                     <Toggle

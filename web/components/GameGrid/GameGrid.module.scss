@@ -5352,3 +5352,13 @@
   min-width: 62px;
   padding-inline: 3px;
 }
+
+// Today follows the existing New York grid-day identity; do not replace intensity colors.
+.masterTable [data-current-day="true"],
+.scheduleGrid [data-current-day="true"] {
+  outline: 1px solid rgba(v.$primary-color, 0.48);
+  outline-offset: -1px;
+}
+.masterTable th[aria-current="date"], .scheduleGrid th[aria-current="date"] {
+  outline-color: rgba(v.$primary-color, 0.8);
+}
