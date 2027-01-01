@@ -151,11 +151,12 @@ describe("unavailable counts versus valid zeroes", () => {
 });
 
 describe("production scope and canonical display (CW13181/CW13155)", () => {
-  it("labels actual requested season and unknown production freshness, without a second read", async () => {
+  it("labels actual requested season without repeating absent freshness or making a second read", async () => {
     mockFetchPlayerPerGameTotals.mockReset().mockResolvedValue({games_played:10,points:12,season:"20262027"});
-    renderWithClient(<PerGameStatsTable playerId={1} seasonId={20262027} />);
-    await screen.findByText("Data date unknown; freshness unknown.");
-    expect(screen.getByText("2026–27")).toBeTruthy();
+    const { container } = renderWithClient(<PerGameStatsTable playerId={1} seasonId={20262027} />);
+    await screen.findByText("2026–27");
+    await waitFor(() => expect(within(container).getByRole("rowheader", { name: "PTS" }).closest("tr")?.textContent).toBe("PTS1.20101"));
+    expect(screen.queryByText("Data date unknown; freshness unknown.")).toBeNull();
     expect(mockFetchPlayerPerGameTotals).toHaveBeenCalledTimes(1);
     expect(mockFetchPlayerPerGameTotals).toHaveBeenCalledWith(1,20262027);
   });
@@ -164,7 +165,7 @@ describe("production scope and canonical display (CW13181/CW13155)", () => {
     mockFetchPlayerPerGameTotals.mockReset().mockResolvedValue({games_played:10,points:12,season:"20252026"});
     renderWithClient(<PerGameStatsTable playerId={1} seasonId={20262027} />);
     await screen.findByText("Requested 2026–27 · Showing 2025–26");
-    expect(screen.getByText("Data date unknown; freshness unknown.")).toBeTruthy();
+    expect(screen.queryByText("Data date unknown; freshness unknown.")).toBeNull();
     expect(mockFetchPlayerPerGameTotals).toHaveBeenCalledTimes(1);
   });
 

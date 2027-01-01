@@ -537,6 +537,7 @@ describe("fetchGoalieAdvancedMetricsRows", () => {
 
     expect(rows.map((row) => row.player_id)).toEqual([1, 2, 3]);
     expect(calls).toHaveLength(2);
+    expect(calls[0][0]).toEqual(["from", ["goalie_stats_unified"]]);
     expect(calls[0]).toEqual(
       expect.arrayContaining([
         ["eq", ["season_id", 20252026]],

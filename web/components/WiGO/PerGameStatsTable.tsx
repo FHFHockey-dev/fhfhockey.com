@@ -142,7 +142,6 @@ const PerGameStatsTable: React.FC<PerGameStatsTableProps> = ({
     <div className={`${styles.perGameTableContainer} ${desktop ? styles.desktopSummary : ""}`}>
       <section className={styles.productionSnapshot} data-coverage="C04">
         <h3>Season production <span>{productionSeason}</span></h3>
-        {totalsData && <p className={styles.summaryStatus}>Data date unknown; freshness unknown.</p>}
         {status ? <p className={styles.summaryStatus} role="status">{status}</p> : <div className={styles.productionGrid}>
           {productionSnapshot.map(stat => <div key={stat.label} className={styles.productionStat}>
             <span>{stat.label}</span><strong>{formatWigoStatValue(stat.label, stat.value)}</strong><small>{formatWigoPerGameValue(stat.label, stat.perGame)} / GP</small>
