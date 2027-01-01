@@ -1,9 +1,10 @@
-"""Yahoo audit §16 diacritic-only vectors against the production normalizer."""
+"""Yahoo audit §16 normalization vectors against the production normalizer."""
 
 import unittest
 import unicodedata
+from unittest.mock import patch
 
-from player_name_matcher import normalize_name
+from player_name_matcher import NORM_SPEC, normalize_name
 
 
 class YahooNameAccentTests(unittest.TestCase):
@@ -36,6 +37,13 @@ class YahooNameAccentTests(unittest.TestCase):
         ):
             with self.subTest(accented=accented):
                 self.assertEqual(normalize_name(accented), expected)
+
+    def test_full_name_alias_map_and_unmapped_control(self):
+        # Invented full-name key, deliberately different from the returned name.
+        # patch.dict restores the shared specification after both assertions.
+        with patch.dict(NORM_SPEC, {"alias_map": {"invented ovane": "invented canonical"}}):
+            self.assertEqual(normalize_name("Inventèd O'Vane Jr."), "invented canonical")
+            self.assertEqual(normalize_name("Inventèd O'Rane Jr."), "invented orane")
 
 
 if __name__ == "__main__":
