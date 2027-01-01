@@ -7,7 +7,9 @@ import type {
 import type { ReactNode } from "react";
 import {
   formatDeploymentLabel,
-  formatPercentile,
+  formatSkaterPercentile,
+  skaterPeerCaution,
+  SKATER_ROLE_WINDOW_HELP,
   formatRank,
   formatToiClock,
 } from "lib/rankings/rankingFormatters";
@@ -85,14 +87,14 @@ function SortableHeader(props: {
   );
 }
 
-function Badge({ label, tone }: { label: string; tone?: "warning" | "muted" }) {
+function Badge({ label, tone, detail }: { label: string; tone?: "warning" | "muted"; detail?: string }) {
   return (
     <span
       className={`${styles.badge} ${
         tone === "warning" ? styles.warningBadge : tone === "muted" ? styles.mutedBadge : ""
       }`}
     >
-      {label}
+      <span>{label}</span>{detail ? <span> · {detail}</span> : null}
     </span>
   );
 }
@@ -123,7 +125,7 @@ export default function RankingsTable({
   onToggleComparison,
 }: RankingsTableProps) {
   const hasSmallPeerGroup = rows.some((row) =>
-    row.warnings.includes("small_peer_group"),
+    row.metric.percentile != null && skaterPeerCaution(row.metric.qualifiedPeerCount) != null,
   );
   const selectedEntityIdSet = new Set(selectedEntityIds);
 
@@ -144,7 +146,7 @@ export default function RankingsTable({
               <th scope="col">Player</th>
               <th scope="col">Team</th>
               <th scope="col">Pos</th>
-              <th scope="col">Deployment</th>
+              <th scope="col" title={SKATER_ROLE_WINDOW_HELP}>Deployment</th>
               {SORTABLE_COLUMNS.map((column) => (
                 <SortableHeader
                   key={column.key}
@@ -198,7 +200,7 @@ export default function RankingsTable({
                     <td>{formatToiClock(row.sample.toiPerGameSeconds)}</td>
                     <td>{row.metric.formattedValue ?? "-"}</td>
                     <td>{formatRank(row.metric.rawRank)}</td>
-                    <td>{formatPercentile(row.metric.percentile)}</td>
+                    <td>{formatSkaterPercentile(row.metric.percentile, row.metric.qualifiedPeerCount)}</td>
                     <td>
                       <span className={styles.muted}>Soon</span>
                     </td>
@@ -207,12 +209,14 @@ export default function RankingsTable({
                         <Badge
                           label={row.sample.gamesPlayed == null || row.sample.toiSeconds == null ? "Sample unavailable" : belowMinimum ? "Below selected minimums" : "Meets selected minimums"}
                           tone={belowMinimum ? "warning" : undefined}
+                          detail={belowMinimum && row.sample.gamesPlayed != null && row.sample.toiSeconds != null
+                            ? `${row.sample.gamesPlayed} GP · ${formatToiClock(row.sample.toiSeconds)} TOI` : undefined}
                         />
                         {row.tags.map((tag) => (
                           <Badge key={tag} label={tag} tone="muted" />
                         ))}
-                        {row.warnings.includes("small_peer_group") ? (
-                          <Badge label="Small peer" tone="warning" />
+                        {skaterPeerCaution(row.metric.qualifiedPeerCount) ? (
+                          <Badge label={skaterPeerCaution(row.metric.qualifiedPeerCount)!} tone="warning" />
                         ) : null}
                       </div>
                     </td>

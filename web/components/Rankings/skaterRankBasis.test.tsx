@@ -153,8 +153,8 @@ describe("skater rank basis on the existing three readers", () => {
     row.sort.rankScopes = row.metrics[metric].rankScopes = {overall: null, deployment: partial};
     const html = draw([row]);
     expectLabels(html, [groupText.mixed,"Ranked with all skaters",groupText.all]);
-    expect(html[1]).toContain("No Deployment value · 75.0% among all skaters");
-    expect(html[1]).not.toContain("75.0% deployment percentile");
+    expect(html[1]).toContain("No Deployment value · 75% among all skaters");
+    expect(html[1]).not.toContain("75% deployment percentile");
   });
 
   it("treats an unlabelled scoped value as unknown, without matching by number", () => {
@@ -162,8 +162,8 @@ describe("skater rank basis on the existing three readers", () => {
     row.metrics[metric].rankScopes!.deployment!.peerGroupKey = null;
     const html = draw([row]);
     expectLabels(html, [groupText.unknown,shortLine,groupText.ev]);
-    expect(html[1]).toContain("No Deployment value · 75.0% among first lines across the league");
-    expect(html[1]).not.toContain("75.0% deployment percentile");
+    expect(html[1]).toContain("No Deployment value · 75% among first lines across the league");
+    expect(html[1]).not.toContain("75% deployment percentile");
   });
 
   it("does not invent a last-game role from a conflicting EV badge", () => {
@@ -185,7 +185,7 @@ describe("skater rank basis on the existing three readers", () => {
     const actual = draw([row]);
     expectLabels(actual, [groupText.ev, shortLine, groupText.ev]);
     expect(actual[1]).toContain("No Deployment value");
-    expect(actual[1]).not.toContain("70.0% deployment percentile");
+    expect(actual[1]).not.toContain("70% deployment percentile");
     const page = matrix([row]);
     page.meta.metricColumns.push(getMatrixMetricColumn("goals_per_60")!);
     const html = renderToStaticMarkup(<PlayerMatrixTable payload={page} selectedPlayerId={701} isLoading={false}
@@ -326,7 +326,7 @@ describe("league and team pools of the displayed skater numbers", () => {
       shortLine + ". Off is ranked against all skaters.",
       "Each skater is ranked against all skaters.",
     ]);
-    expect(actual[1]).toContain("75.0% among all skaters · no Deployment value");
+    expect(actual[1]).toContain("75% among all skaters · Small peer group: 9 qualified peers · no Deployment value");
   });
 
   it.each([["F", "forwards"], ["D", "defensemen"]] as const)("names both team and %s in all three readers", (position, noun) => {
@@ -502,8 +502,8 @@ it("withholds an indistinguishable team Overall fallback while naming the raw fi
   expectLabels(html, [
     groupText.unknown, "Ranked with his team's first line", "Each skater is ranked against his team's first line",
   ]);
-  expect(html[1].replaceAll("&#x27;", "'")).toContain("No Overall value · 75.0% among his team's first line");
-  expect(html[1]).not.toContain("75.0% overall percentile");
+  expect(html[1].replaceAll("&#x27;", "'")).toContain("No Overall value · 75% among his team's first line");
+  expect(html[1]).not.toContain("75% overall percentile");
 });
 
 // 56B R2, REC's exact counts-only gap shape. All 16 ordinary values other

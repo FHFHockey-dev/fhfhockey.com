@@ -91,7 +91,7 @@ describe("RankingsTable", () => {
     expect(screen.getByText("Matt Savoie")).toBeTruthy();
     expect(screen.getByText("L3 / PP2")).toBeTruthy();
     expect(screen.getByText("Meets selected minimums")).toBeTruthy();
-    expect(screen.getByText("Small peer")).toBeTruthy();
+    expect(screen.queryByText(/Small peer group:/)).toBeNull(); // 22 qualified peers is not a small group.
     expect(screen.getByText("Soon")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /Sort by GP/i }));
@@ -101,7 +101,7 @@ describe("RankingsTable", () => {
     expect(
       screen.getByText("Window: last 10 player games at EV strength."),
     ).toBeTruthy();
-    expect(screen.getByText("Peer group: deployment:L3.")).toBeTruthy();
+    expect(screen.getByText("Peer group: third-line skaters.")).toBeTruthy();
   });
 
   it("renders table-contained loading, unavailable, and empty states", () => {
@@ -208,5 +208,25 @@ describe("RankingsTable", () => {
 
     fireEvent.click(checkbox);
     expect(onToggleComparison).toHaveBeenCalledWith(row.entity.id);
+  });
+});
+
+
+describe("visitor percentile and sample clarity", () => {
+  it.each([[4, "N/A", "Very small peer group: 4 qualified peers"], [5, "99%", "Small peer group: 5 qualified peers"], [9, "99%", "Small peer group: 9 qualified peers"], [10, "99%", null]] as const)("shows the honest percentile and peer count (%i)", (count, label, caveat) => {
+    const invented = {...row, warnings: [], explanationItems: [], metric: {...row.metric, rawRank: 1, percentile: 99.6, qualifiedPeerCount: count}};
+    const before = JSON.stringify(invented);
+    render(<RankingsTable rows={[invented]} request={request} sort="percentile" direction="desc" isLoading={false} onSort={vi.fn()} />);
+    const cells = screen.getAllByRole("cell");
+    expect(cells.some(cell => cell.textContent === label)).toBe(true);
+    if(caveat) expect(screen.getByText(caveat)).toBeTruthy();
+    expect(JSON.stringify(invented)).toBe(before);
+  });
+  it("displays the actual selected-window sample on the low sample badge itself", () => {
+    const invented = {...row, sample: {...row.sample, gamesPlayed: 1, toiSeconds: 239, minimumSampleMet:false}};
+    render(<RankingsTable rows={[invented]} request={request} sort="percentile" direction="desc" isLoading={false} onSort={vi.fn()} />);
+    const badge = screen.getByText("Below selected minimums");
+    expect(badge.textContent).toContain("Below selected minimums");
+    expect(badge.closest("span")?.parentElement?.textContent).toContain("1 GP · 3:59 TOI");
   });
 });

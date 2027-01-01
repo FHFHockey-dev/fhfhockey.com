@@ -1,5 +1,5 @@
 import type { NextApiRequest } from "next";
-import { formatToiClock } from "./rankingFormatters";
+import { formatToiClock, formatSkaterPercentile, skaterPeerCaution } from "./rankingFormatters";
 
 import {
   getContextualRankingMetricDefinition,
@@ -405,9 +405,12 @@ function formatSecondsDelta(value: number) {
   return `${sign}${Math.round(value)}s`;
 }
 
+type ShotPeerWindows = { last20: number | null; last5: number | null };
+
 function buildShotVolumeOpportunitySignal(
   metrics: TrendingMetricSummary[],
   last20GamesByMetric?: ReadonlyMap<ContextualRankingMetricKey, number | null>,
+  skaterPeerCounts?: ReadonlyMap<ContextualRankingMetricKey, ShotPeerWindows>,
 ): OpportunitySignal | null {
   const metric =
     metrics.find((entry) => entry.metricKey === "shot_attempts_per_60") ??
@@ -416,6 +419,27 @@ function buildShotVolumeOpportunitySignal(
   if (!metric || metric.deltaLast5VsLast20 == null || metric.deltaLast5VsLast20 < 8) {
     return null;
   }
+  // This affects only display evidence; the signal's existing score, type,
+  // severity, delta and numerical endpoints below retain their exact inputs.
+  const counts = skaterPeerCounts?.get(metric.metricKey);
+  const knownPeers = (count: number | null | undefined): count is number =>
+    typeof count === "number" && Number.isSafeInteger(count) && count >= 0;
+  const eligible = (count: number | null | undefined) => knownPeers(count) && count >= 5;
+  const display = (window: "last20" | "last5") => {
+    const value = metric[window]?.percentile;
+    if (!skaterPeerCounts) return value == null || !Number.isFinite(value) ? (window === "last20" ? "Not available" : "not available") : value.toFixed(1) + "%";
+    const peers = counts?.[window];
+    return knownPeers(peers) ? formatSkaterPercentile(value, peers) : "N/A";
+  };
+  const caveats = skaterPeerCounts ? (["last20", "last5"] as const).flatMap(window => {
+    const peers = counts?.[window];
+    const caution = knownPeers(peers) ? skaterPeerCaution(peers) : "Peer count unavailable";
+    return caution ? [`${window === "last20" ? "Last-20" : "Last-5"}: ${caution}.`] : [];
+  }) : [];
+  // Showing an exact difference and one endpoint would disclose a withheld
+  // percentile. Keep that difference only in the existing numerical fields.
+  const difference = !skaterPeerCounts || (eligible(counts?.last20) && eligible(counts?.last5))
+    ? `${formatSigned(metric.deltaLast5VsLast20)} points` : "difference not shown (peer sample too small or unknown)";
   return {
     type: "shot_volume_spike",
     label: "Shot Volume Spike",
@@ -430,7 +454,7 @@ function buildShotVolumeOpportunitySignal(
     baselineValue: metric.last20?.percentile ?? null,
     currentValue: metric.last5?.percentile ?? null,
     delta: metric.deltaLast5VsLast20,
-    evidence: `${metric.shortLabel} percentile ${formatSigned(metric.deltaLast5VsLast20)} points. ${metric.last20?.percentile == null || !Number.isFinite(metric.last20.percentile) ? "Not available" : metric.last20.percentile.toFixed(1) + "%"} over ${describeLast20(last20GamesByMetric?.get(metric.metricKey))}, ${metric.last5?.percentile == null || !Number.isFinite(metric.last5.percentile) ? "not available" : metric.last5.percentile.toFixed(1) + "%"} over the last 5. The last-5 window is part of this window.`,
+    evidence: `${metric.shortLabel} percentile ${difference}. ${display("last20")} over ${describeLast20(last20GamesByMetric?.get(metric.metricKey))}, ${display("last5")} over the last 5. The last-5 window is part of this window.${caveats.length ? " " + caveats.join(" ") : ""}`,
   };
 }
 
@@ -444,10 +468,11 @@ export function buildOpportunitySignals(args: {
   metrics: TrendingMetricSummary[];
   last20GamesForToi?: number | null;
   last20GamesByMetric?: ReadonlyMap<ContextualRankingMetricKey, number | null>;
+  skaterPeerCounts?: ReadonlyMap<ContextualRankingMetricKey, ShotPeerWindows>;
 }) {
   return [
     buildToiOpportunitySignal(args.toiTrend, args.last20GamesForToi),
-    buildShotVolumeOpportunitySignal(args.metrics, args.last20GamesByMetric),
+    buildShotVolumeOpportunitySignal(args.metrics, args.last20GamesByMetric, args.skaterPeerCounts),
   ].filter((signal): signal is OpportunitySignal => signal != null);
 }
 
@@ -594,6 +619,10 @@ export async function buildTrendingSurface(
         metricKey,
         rowMapsByWindowMetric.get(`last20:${metricKey}`)?.get(entityId)?.sample.gamesPlayed ?? null,
       ])),
+      ...(request.entity === "skaters" ? {skaterPeerCounts: new Map(metricKeys.map(metricKey => [metricKey, {
+        last20: rowMapsByWindowMetric.get(`last20:${metricKey}`)?.get(entityId)?.metric.qualifiedPeerCount ?? null,
+        last5: rowMapsByWindowMetric.get(`last5:${metricKey}`)?.get(entityId)?.metric.qualifiedPeerCount ?? null,
+      }]))} : {}),
     });
 
     return {

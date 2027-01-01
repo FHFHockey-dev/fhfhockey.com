@@ -9,12 +9,13 @@ import { gamesKnownNote } from "lib/rankings/gamesKnown";
 import { getContextualRankingMetricDefinition } from "lib/rankings/metricDefinitions";
 import {
   formatDeploymentLabel,
+  formatSkaterPercentile,
+  skaterPeerCaution,
   formatToiClock,
 } from "lib/rankings/rankingFormatters";
 import type { ContextualRankingsSortDirection } from "lib/rankings/rankingTypes";
 import type { RankingsFilterState } from "lib/rankings/rankingUrlState";
 import {
-  formatPercentileScore,
   getScoreTileTone,
 } from "./matrixScoreFormatting";
 
@@ -100,9 +101,9 @@ function metricCellTitle(
     rank.rank == null ? null : `${rankScopeLabel(rankMode)} Rank ${rank.rank}`,
     rank.percentile == null
       ? null
-      : `${rankScopeLabel(rankMode)} Percentile ${rank.percentile.toFixed(1)}%`,
+      : `${rankScopeLabel(rankMode)} Percentile ${formatSkaterPercentile(rank.percentile, rank.qualifiedPeerCount)}`,
     cell.sampleConfidence === "low" ? "Below selected sample minimums or sample unavailable" : null,
-    !rank.qualifiedPeerCount ? "No qualified peer sample" : null,
+    skaterPeerCaution(rank.qualifiedPeerCount),
     rank.peerGroupKey ? `Peer group ${rank.peerGroupKey}` : null,
     staleSource
       ? "Snapshot is older than latest available matrix snapshot"
@@ -155,14 +156,16 @@ function MatrixMetricCell({
           ? cell.rawValue == null
             ? "N/A"
             : String(Math.round(cell.rawValue))
-          : formatPercentileScore(rank.percentile);
+          : formatSkaterPercentile(rank.percentile, rank.qualifiedPeerCount);
   const missingRankText = cell.rankUnavailableReason === "too_few_games" && rank.rank == null && rank.percentile == null && !unavailable
     ? "Too few games" : "Not available";
   const rankLabel = rank.rank == null ? (rank.percentile == null ? missingRankText : "–") : `#${rank.rank}`;
   const title = [metricCellTitle(cell, staleSource, rankMode),
     displayMode !== "metric_value" && cell.availabilityState !== "planned" && (unavailable || (rank.rank == null && rank.percentile == null))
       ? (unavailable ? "Not available" : missingRankText) : null].filter(Boolean).join(" | ");
-  const toneClass = unavailable
+  const noVisiblePercentile = rank.qualifiedPeerCount < 5;
+  const caution = rank.percentile != null ? skaterPeerCaution(rank.qualifiedPeerCount) : null;
+  const toneClass = unavailable || noVisiblePercentile
     ? styles.scoreToneMuted
     : getScoreTileTone(rank.percentile);
   const showValue = displayMode === "metric_value";
@@ -228,6 +231,7 @@ function MatrixMetricCell({
             <span className={`${styles.metricRankLine}${cell.availabilityState !== "planned" && (unavailable || (rank.rank == null && rank.percentile == null)) ? " " + styles.matrixMissingValue : ""}`}>
               {cell.availabilityState === "planned" ? "N/A" : unavailable ? "Not available" : rankLabel}
             </span>
+            {caution && !unavailable ? <small title={caution}>Small: {rank.qualifiedPeerCount} peers</small> : null}
           </div>
         </div>
       )}

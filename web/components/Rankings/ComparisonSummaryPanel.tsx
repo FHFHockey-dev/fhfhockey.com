@@ -1,6 +1,6 @@
 import SkaterRoleObservation from "./SkaterRoleObservation";
 import type { ContextualRankingComparisonResponse } from "lib/rankings/comparison";
-import { formatPercentile, formatSampleConfidence, formatSampleMinimums, formatToiClock } from "lib/rankings/rankingFormatters";
+import { formatPercentile, formatSkaterPercentile, skaterPeerCaution, formatSampleConfidence, formatSampleMinimums, formatToiClock } from "lib/rankings/rankingFormatters";
 import type { TrendingResponse } from "lib/rankings/trending";
 
 import { formatCaveat, formatCaveats } from "./caveatLabels";
@@ -78,16 +78,17 @@ function caveatLabel(subject: ComparisonSubject, row: ComparisonRow | null) {
   return formatCaveats(Array.from(caveats).slice(0, 3));
 }
 
-function metricLabel(cell: ComparisonMetricCell | undefined) {
+function metricLabel(cell: ComparisonMetricCell | undefined, isSkater: boolean) {
   if (!cell) return "Metric unavailable";
   const value = cell.formattedValue ?? "N/A";
   const percentile =
-    cell.percentile == null ? "no percentile" : `${formatPercentile(cell.percentile)} percentile`;
+    cell.percentile == null ? "no percentile" : `${isSkater ? formatSkaterPercentile(cell.percentile, cell.qualifiedPeerCount) : formatPercentile(cell.percentile)} percentile`;
   const rank =
     cell.rank == null
       ? "unranked"
       : `rank ${cell.rank} of ${cell.qualifiedPeerCount ?? "unknown"}`;
-  return `${value} - ${percentile}, ${rank}`;
+  const caution = isSkater && cell.percentile != null ? skaterPeerCaution(cell.qualifiedPeerCount) : null;
+  return `${value} - ${percentile}, ${rank}${caution ? " · " + caution : ""}`;
 }
 
 function sourceLabel(cell: ComparisonMetricCell | undefined, isSkater: boolean) {
@@ -175,7 +176,7 @@ export default function ComparisonSummaryPanel({
                     </div>
                     <div>
                       <dt>Metric</dt>
-                      <dd>{metricLabel(cell)}</dd>
+                      <dd>{metricLabel(cell, payload.request.entity === "skaters")}</dd>
                     </div>
                     <div>
                       <dt>Sample</dt>

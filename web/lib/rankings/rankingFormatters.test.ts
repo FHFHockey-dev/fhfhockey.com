@@ -118,15 +118,34 @@ describe("rankingFormatters", () => {
     });
 
     expect(items).toContain("Window: last 10 player games at EV strength.");
-    expect(items).toContain("Peer group: deployment:L3.");
+    expect(items).toContain("Peer group: third-line skaters.");
     expect(items).toContain(
-      "Raw rank 4 of 24; mid-rank percentile 81.3% (ties share the mid-rank).",
+      "Rank 4 of 24 qualified peers.",
     );
     expect(items).toContain(
       "Sample caveat: minimum GP or TOI was not met before ranking.",
     );
-    expect(items).toContain(
+    expect(items).not.toContain(
       "Peer caveat: this peer group is small, so percentile movement can be noisy.",
-    );
+    ); // 24 qualified peers; do not use stale warning flags.
+  });
+});
+
+
+describe("plain skater explanations", () => {
+  it.each([[0,"0%"], [0.4,"1%"],[49.4,"49%"],[49.5,"50%"],[99.6,"99%"],[100,"100%"]] as const)("keeps exact endpoints and rounds interior values (%f)", (value, expected) => {
+    const row = {...baseRow, metric:{...baseRow.metric, percentile:value}};
+    const before = JSON.stringify(row);
+    const items = buildRankingExplanationItems({row,request:baseRequest});
+    expect(items.some(item => item.includes("Percentile " + expected + ";"))).toBe(true);
+    expect(JSON.stringify(row)).toBe(before);
+  });
+  it("replaces generated jargon and states the actual role/production distinction", () => {
+    const items=buildRankingExplanationItems({row:{...baseRow, explanationItems:[...baseRow.explanationItems,"Mid-rank percentile 81.3 among qualified peers after metric directionality is applied (ties share the mid-rank).","Keep source caveat."]},request:baseRequest});
+    expect(items).toContain("Peer group: third-line skaters.");
+    expect(items.some(item=>item.includes("team games") && item.includes("player"))).toBe(true);
+    expect(items.some(item=>item.includes("half of the other tied peers"))).toBe(true);
+    expect(items).toContain("Keep source caveat.");
+    expect(items.join(" ")).not.toMatch(/deployment:L3|mid-rank|81\.3/);
   });
 });

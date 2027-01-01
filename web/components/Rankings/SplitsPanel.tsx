@@ -3,7 +3,7 @@ import type {
   RankingsSplitRow,
   RankingsSplitsResponse,
 } from "lib/rankings/splits";
-import { formatDeploymentLabel } from "lib/rankings/rankingFormatters";
+import { formatDeploymentLabel, formatSkaterPercentile, skaterPeerCaution } from "lib/rankings/rankingFormatters";
 
 import ScrollRegion from "./ScrollRegion";
 
@@ -14,11 +14,6 @@ type SplitsPanelProps = {
   isLoading: boolean;
   errorMessage?: string;
 };
-
-function formatPercentile(value: number | null) {
-  if (value == null || !Number.isFinite(value)) return "-";
-  return `${value.toFixed(1)}%`;
-}
 
 function formatRank(value: number | null) {
   if (value == null || !Number.isFinite(value)) return "-";
@@ -52,9 +47,10 @@ function SplitMetricCell({
       <strong>{value.formattedValue ?? "–"}</strong>
       <span>
         {value.rank == null
-          ? formatPercentile(value.percentile)
-          : `${formatPercentile(value.percentile)} · #${formatRank(value.rank)}`}
+          ? formatSkaterPercentile(value.percentile, value.qualifiedPeerCount)
+          : `${formatSkaterPercentile(value.percentile, value.qualifiedPeerCount)} · #${formatRank(value.rank)}`}
       </span>
+      {skaterPeerCaution(value.qualifiedPeerCount) ? <small>{skaterPeerCaution(value.qualifiedPeerCount)}</small> : null}
     </span>
   );
 }

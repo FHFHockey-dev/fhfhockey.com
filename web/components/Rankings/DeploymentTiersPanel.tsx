@@ -3,6 +3,8 @@ import type {
   DeploymentTiersResponse,
 } from "lib/rankings/deploymentTiers";
 
+import { formatSkaterPercentile } from "lib/rankings/rankingFormatters";
+
 import styles from "styles/Rankings.module.scss";
 
 type DeploymentTiersPanelProps = {
@@ -10,11 +12,6 @@ type DeploymentTiersPanelProps = {
   isLoading: boolean;
   errorMessage?: string;
 };
-
-function formatPercentile(value: number | null) {
-  if (value == null || !Number.isFinite(value)) return "-";
-  return `${value.toFixed(1)}%`;
-}
 
 // Live is the normal state, so only flag buckets that are partial or unavailable.
 function sourceLabel(bucket: DeploymentTierBucket) {
@@ -38,7 +35,7 @@ function BucketCard({ bucket }: { bucket: DeploymentTierBucket }) {
           {sourceLabel(bucket) ? <span>{sourceLabel(bucket)}</span> : null}
           <h3>{bucket.label}</h3>
         </div>
-        <strong>{formatPercentile(bucket.averagePercentile)}</strong>
+        <strong>{formatSkaterPercentile(bucket.averagePercentile)}</strong>
       </header>
       <dl>
         <div>
@@ -65,7 +62,7 @@ function BucketCard({ bucket }: { bucket: DeploymentTierBucket }) {
           {topMetrics.map((metric) => (
             <li key={metric.metricKey}>
               <span>{metric.label}</span>
-              <strong>{formatPercentile(metric.averagePercentile)}</strong>
+              <strong>{formatSkaterPercentile(metric.averagePercentile)}</strong>
             </li>
           ))}
         </ul>

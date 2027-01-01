@@ -434,3 +434,40 @@ it("T28 describes actual overlapping last20 and last5 opportunity values", () =>
   expect(signals[1].evidence).toContain("0.0% over up to 20 games, 10.0% over the last 5.");
   expect(signals[1].evidence).toContain("The last-5 window is part of this window.");
 });
+
+it("uses exact shot-window peer counts for display without changing numerical opportunity results", async () => {
+  const cases = [[4,10],[5,9],[10,4],[10,10],[null,10]] as const;
+  buildContextualRankingsSurfacesMock.mockImplementation(async (request:ContextualRankingsRequest, metricKeys:string[]) =>
+    new Map(metricKeys.map(metricKey => {
+      const current=request.window==="last5";
+      const rows=cases.map(([basePeers,currentPeers],ix)=>{
+        const fixture=row({id:ix+1,name:"Invented "+ix,metric:metricKey as ContextualRankingsRequest["metric"],value:current?4:2,percentile:current?99.6:49.4,toiPerGameSeconds:700});
+        fixture.metric.qualifiedPeerCount=metricKey==="shot_attempts_per_60"?((current?currentPeers:basePeers) as number):20;
+        fixture.sample.gamesPlayed=current?5:12;
+        return fixture;
+      });
+      return [metricKey,response({request:{...request,metric:metricKey as ContextualRankingsRequest["metric"]},rows})];
+    })));
+  const result=await buildTrendingSurface(parseTrendingRequest({entity:"skaters",season:"20252026",strength:"5v5",metrics:"points_per_60,shot_attempts_per_60"}));
+  const signal=(id:number)=>result.rows.find(r=>r.entity.id===id)!.opportunitySignals.find(s=>s.type==="shot_volume_spike")!;
+  for(let id=1;id<=5;id++) {
+    expect(signal(id)).toMatchObject({baselineValue:49.4,currentValue:99.6,delta:50.2});
+    expect(result.rows.find(r=>r.entity.id===id)?.trendScore).toBe(50.2);
+  }
+  expect(signal(1).evidence).toContain("N/A over the last 12 games");
+  expect(signal(1).evidence).toContain("99% over the last 5");
+  expect(signal(1).evidence).toContain("4 qualified peers");
+  expect(signal(1).evidence).not.toContain("+50.2");
+  expect(signal(2).evidence).toContain("49% over the last 12 games");
+  expect(signal(2).evidence).toContain("99% over the last 5");
+  expect(signal(2).evidence).toContain("5 qualified peers");
+  expect(signal(2).evidence).toContain("9 qualified peers");
+  expect(signal(3).evidence).toContain("N/A over the last 5");
+  expect(signal(3).evidence).not.toContain("+50.2");
+  expect(signal(4).evidence).toContain("49% over the last 12 games, 99% over the last 5");
+  expect(signal(4).evidence).toContain("+50.2");
+  expect(signal(4).evidence).not.toContain("qualified peers");
+  expect(signal(5).evidence).toContain("N/A over the last 12 games");
+  expect(signal(5).evidence).toContain("Peer count unavailable");
+  expect(signal(5).evidence).not.toContain("+50.2");
+});

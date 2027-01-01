@@ -270,12 +270,12 @@ describe("PlayerMatrixTable", () => {
     expect(screen.getByText("#4")).toBeTruthy();
     expect(
       screen.getByLabelText(
-        /Points\/60.*Value 3\.20.*Overall Rank 2.*Overall Percentile 92\.2%/,
+        /Points\/60.*Value 3\.20.*Overall Rank 2.*Overall Percentile 92%/,
       ),
     ).toBeTruthy();
     expect(
       screen.getByLabelText(
-        /xGA\/60.*Value 1\.70.*Overall Rank 4.*Overall Percentile 84\.1%/,
+        /xGA\/60.*Value 1\.70.*Overall Rank 4.*Overall Percentile 84%/,
       ),
     ).toBeTruthy();
     expect(
@@ -320,7 +320,7 @@ describe("PlayerMatrixTable", () => {
     expect(screen.getByText(scoreText("99%"))).toBeTruthy();
     expect(
       screen.getByLabelText(
-        /Points\/60.*Deployment Rank 1.*Deployment Percentile 98\.5%/,
+        /Points\/60.*Deployment Rank 1.*Deployment Percentile 99%/,
       ),
     ).toBeTruthy();
   });
@@ -1190,4 +1190,19 @@ it("T28 raw values keep actual zero and never call an available value missing fo
   expect(screen.queryByText("Higher percentiles are always better.")).toBeNull();
   expect(screen.queryByText("Too few games")).toBeNull();
   expect(screen.getByText("Not available")).toBeTruthy();
+});
+
+describe("matrix peer presentation", () => {
+  it.each([[4,"N/A"], [5,"99%"],[9,"99%"],[10,"99%"]] as const)("renders honest visible rank %i", (count, label) => {
+    const invented = structuredClone(payload);
+    const cell = invented.rows[0].metrics.points_per_60;
+    Object.assign(cell.rankScopes!.overall!,{rank:1,percentile:99.6,qualifiedPeerCount:count});
+    const before=JSON.stringify(invented);
+    render(<PlayerMatrixTable payload={invented} isLoading={false} selectedPlayerId={1} onSelectPlayer={vi.fn()} onSortMetric={vi.fn()} onPageChange={vi.fn()} onPageSizeChange={vi.fn()} rankMode="overall" />);
+    const rendered=screen.getByLabelText(/Points\/60.*Value 3\.20.*Overall Rank 1/);
+    expect(rendered.textContent).toContain(label);
+    expect(rendered.textContent).toContain("#1");
+    if(count<10) expect(rendered.textContent).toContain(count+" peers");
+    expect(JSON.stringify(invented)).toBe(before);
+  });
 });

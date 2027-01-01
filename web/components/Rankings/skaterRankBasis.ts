@@ -108,6 +108,7 @@ type SnapshotRank = PlayerMatrixRankScope & {
 
 type SnapshotCohort = {
   percentile: number;
+  qualifiedPeerCount: number;
   against: string;
 };
 
@@ -137,7 +138,7 @@ export function snapshotMetricRanks(
   };
   const rawPool = completeSnapshotRank(rawScope) && poolFor(row, rawScope.peerGroupKey, context, true);
   const cohort = rawPool && (!rawPool.gameBased || sameEdition)
-    ? { percentile: rawScope.percentile!, against: rawPool.against }
+    ? { percentile: rawScope.percentile!, qualifiedPeerCount: rawScope.qualifiedPeerCount, against: rawPool.against }
     : null;
 
   // Composite midranks are computed in the current requested cohort (the

@@ -67,6 +67,7 @@ import type { ContextualRankingsMetadataResponse } from "lib/rankings/rankingMet
 import type { ContextualRankingSnapshotResponse } from "lib/rankings/snapshot";
 import {
   formatPercentile,
+  SKATER_ROLE_WINDOW_HELP,
   formatToiClock,
 } from "lib/rankings/rankingFormatters";
 import type { RankingsSplitsResponse } from "lib/rankings/splits";
@@ -655,6 +656,7 @@ function WorkstationMethodologyPanel({
       <div className={styles.methodologyPopover}>
         <section>
           <h2>Ranking Legend</h2>
+          {filters.entity === "skaters" ? <p>{SKATER_ROLE_WINDOW_HELP}</p> : null}
           <dl>
             <div>
               <dt>Color</dt>

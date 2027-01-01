@@ -33,6 +33,7 @@ type Check = {
   label: string;
   minPageCount?: number;
   minTotalRows?: number;
+  minQualifiedPeers?: number;
   path: string;
   warmBudgetMs: number;
 };
@@ -53,6 +54,7 @@ const CHECKS: Check[] = [
     path: "/api/v1/contextual-rankings/matrix?entity=skaters&season=20252026&window=season&position=all&deployment=all&strength=5v5&min_gp=1&min_toi=300&sort_metric=points_per_60&sort_direction=desc&page=1&page_size=10",
     expectedRows: 10,
     minTotalRows: 700,
+    minQualifiedPeers: 700,
     minPageCount: 70,
     coldBudgetMs: 8000,
     warmBudgetMs: 2000,
@@ -165,6 +167,19 @@ function assertPayload(
       throw new Error(
         `${check.label} expected at least ${check.minTotalRows} ranked rows, got ${totalRankedRows}.`,
       );
+    }
+    if (check.minQualifiedPeers != null) {
+      // Exact default skater sort = points_per_60 in the overall all-skater
+      // cohort, before pagination. Every returned row must attest that scope.
+      const rows = matrixPayload.rows ?? [];
+      for (const row of rows as Array<{sort?: {metricKey?: string; rankScopes?: {overall?: {qualifiedPeerCount?: number; peerGroupKey?: string} | null}}} | null>) {
+        const scope = row?.sort?.rankScopes?.overall;
+        const peers = scope?.qualifiedPeerCount;
+        if (row?.sort?.metricKey !== "points_per_60" || !["all","all_skaters"].includes(scope?.peerGroupKey ?? "") ||
+            typeof peers !== "number" || !Number.isSafeInteger(peers) || peers < check.minQualifiedPeers) {
+          throw new Error(`${check.label} expected at least ${check.minQualifiedPeers} qualified peers in the overall points-per-60 cohort, got ${peers ?? "unknown"}.`);
+        }
+      }
     }
     if (check.minPageCount != null && pageCount < check.minPageCount) {
       throw new Error(

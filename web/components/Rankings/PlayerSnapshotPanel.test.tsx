@@ -199,12 +199,12 @@ describe("PlayerSnapshotPanel", () => {
     expect(screen.getByText("L1 / PP1")).toBeTruthy();
     expect(screen.getByText("Profile Read")).toBeTruthy();
     expect(
-      screen.getByText(/Best live signal is Goals\/60 \(70\.2% overall\)/),
+      screen.getByText(/Best live signal is Goals\/60 \(70% overall\)/),
     ).toBeTruthy();
     expect(screen.getByText("Live Strengths")).toBeTruthy();
     expect(
       screen.getByText(
-        /Goals\/60: 70\.2% overall percentile, rank 9 of 155 · peer group all_skaters/,
+        /Goals\/60: 70% overall percentile, rank 9 of 155 · peer group all_skaters/,
       ),
     ).toBeTruthy();
     expect(screen.getByText("Weak Spots")).toBeTruthy();
@@ -257,16 +257,16 @@ describe("PlayerSnapshotPanel", () => {
     );
 
     expect(
-      screen.getByText(/Best live signal is Goals\/60 \(98\.2% deployment\)/),
+      screen.getByText(/Best live signal is Goals\/60 \(98% deployment\)/),
     ).toBeTruthy();
     expect(
       screen.getByText(
-        /Goals\/60: 98\.2% deployment percentile, rank 1 of 30 · peer group L1/,
+        /Goals\/60: 98% deployment percentile, rank 1 of 30 · peer group L1/,
       ),
     ).toBeTruthy();
     expect(
       screen.getByText(
-        /xGA\/60: 92\.1% deployment percentile, rank 2 of 30 · peer group L1/,
+        /xGA\/60: 92% deployment percentile, rank 2 of 30 · peer group L1/,
       ),
     ).toBeTruthy();
   });
@@ -354,11 +354,11 @@ describe("snapshot scope integrity (invented CW2956 and CW2957)", () => {
     });
     const frozen = JSON.stringify(data);
     render(<PlayerSnapshotPanel payload={data} selectedPlayerId={1} rankMode="deployment" />);
-    expect(section("Profile Read").getByText(/Best live signal is Goals\/60 \(80\.0% deployment\)/)).toBeTruthy();
+    expect(section("Profile Read").getByText(/Best live signal is Goals\/60 \(80% deployment\)/)).toBeTruthy();
     expect(section("Live Strengths").queryByText(/Offense Rating:/)).toBeNull();
     const cards = section("Composite Status");
     expect(cards.getByText("91.4")).toBeTruthy();
-    expect(within(cards.getByText("Offense Rating").closest("article")!).getByText("97.0% among all skaters · no Deployment value")).toBeTruthy();
+    expect(within(cards.getByText("Offense Rating").closest("article")!).getByText("97% among all skaters · no Deployment value")).toBeTruthy();
     expect(JSON.stringify(data)).toBe(frozen);
   });
 
@@ -371,8 +371,8 @@ describe("snapshot scope integrity (invented CW2956 and CW2957)", () => {
     });
     render(<PlayerSnapshotPanel payload={data} selectedPlayerId={1} rankMode="deployment" />);
     const strong = section("Live Strengths"), weak = section("Weak Spots");
-    expect(strong.getByText(/Genuine Strength: 81\.0% deployment percentile, rank 2 of 12 · peer group L1/)).toBeTruthy();
-    expect(weak.getByText(/Genuine Weakness: 30\.0% deployment percentile, rank 9 of 12 · peer group L1/)).toBeTruthy();
+    expect(strong.getByText(/Genuine Strength: 81% deployment percentile, rank 2 of 12 · peer group L1/)).toBeTruthy();
+    expect(weak.getByText(/Genuine Weakness: 30% deployment percentile, rank 9 of 12 · peer group L1/)).toBeTruthy();
     for (const name of ["Raw High", "Raw Low"]) {
       expect(strong.queryByText(new RegExp(name))).toBeNull();
       expect(weak.queryByText(new RegExp(name))).toBeNull();
@@ -381,8 +381,8 @@ describe("snapshot scope integrity (invented CW2956 and CW2957)", () => {
       expect(bar(name).querySelector("i")?.style.width).toBe("0%");
       expect(bar(name).querySelectorAll("small")).toHaveLength(1);
     }
-    expect(within(bar("Raw High")).getByText("No Deployment value · 99.0% among all skaters")).toBeTruthy();
-    expect(within(bar("Raw Low")).getByText("No Deployment value · 8.0% among all skaters")).toBeTruthy();
+    expect(within(bar("Raw High")).getByText("No Deployment value · 99% among all skaters")).toBeTruthy();
+    expect(within(bar("Raw Low")).getByText("No Deployment value · 8% among all skaters")).toBeTruthy();
     expect(screen.queryByText(/Selected scope:|Peer groups \(including separately labelled cohort values\)/)).toBeNull();
   });
 
@@ -393,8 +393,8 @@ describe("snapshot scope integrity (invented CW2956 and CW2957)", () => {
       hits_per_60: inventedCell("hits_per_60", "Peers missing", 98, inventedScope(100, "L1", 1, 0)),
     });
     render(<PlayerSnapshotPanel payload={data} selectedPlayerId={1} rankMode="deployment" />);
-    expect(section("Weak Spots").getByText(/Genuine zero: 0\.0% deployment percentile, rank 12 of 12 · peer group L1/)).toBeTruthy();
-    expect(within(bar("Genuine zero")).getByText("0.0%")).toBeTruthy();
+    expect(section("Weak Spots").getByText(/Genuine zero: 0% deployment percentile, rank 12 of 12 · peer group L1/)).toBeTruthy();
+    expect(within(bar("Genuine zero")).getByText("0%")).toBeTruthy();
     expect(bar("Genuine zero").querySelector("i")?.style.width).toBe("0%");
     for (const name of ["Rank missing", "Peers missing"]) {
       expect(section("Live Strengths").queryByText(new RegExp(name))).toBeNull();
@@ -412,7 +412,7 @@ describe("snapshot scope integrity (invented CW2956 and CW2957)", () => {
       hits_per_60: { ...inventedCell("hits_per_60", "Older edition", 91, inventedScope(98)), snapshotDate: "2026-04-12" },
     });
     render(<PlayerSnapshotPanel payload={data} selectedPlayerId={1} rankMode="deployment" />);
-    expect(section("Live Strengths").getByText(/Good: 88\.0% deployment percentile/)).toBeTruthy();
+    expect(section("Live Strengths").getByText(/Good: 88% deployment percentile/)).toBeTruthy();
     for (const name of ["Broad", "Conflicting role", "Unnamed", "Older edition"]) {
       expect(section("Live Strengths").queryByText(new RegExp(name))).toBeNull();
       expect(within(bar(name)).getByText(/^No Deployment value(?: · .+)?$/)).toBeTruthy();
@@ -446,12 +446,12 @@ describe("snapshot scope integrity (invented CW2956 and CW2957)", () => {
     });
     const frozen = JSON.stringify(data);
     const { rerender } = render(<PlayerSnapshotPanel payload={data} selectedPlayerId={1} rankMode="deployment" />);
-    expect(section("Live Strengths").getByText(/Only Deployment: 90\.0% deployment percentile/)).toBeTruthy();
+    expect(section("Live Strengths").getByText(/Only Deployment: 90% deployment percentile/)).toBeTruthy();
     expect(section("Live Strengths").queryByText(/Only Overall:/)).toBeNull();
     rerender(<PlayerSnapshotPanel payload={data} selectedPlayerId={1} rankMode="overall" />);
-    expect(section("Weak Spots").getByText(/Only Overall: 20\.0% overall percentile, rank 80 of 100/)).toBeTruthy();
+    expect(section("Weak Spots").getByText(/Only Overall: 20% overall percentile, rank 80 of 100/)).toBeTruthy();
     expect(section("Live Strengths").queryByText(/Only Deployment:/)).toBeNull();
-    expect(within(bar("Only Deployment")).getByText("No Overall value · 99.0% among all skaters")).toBeTruthy();
+    expect(within(bar("Only Deployment")).getByText("No Overall value · 99% among all skaters")).toBeTruthy();
     expect(JSON.stringify(data)).toBe(frozen);
   });
 
@@ -462,7 +462,7 @@ describe("snapshot scope integrity (invented CW2956 and CW2957)", () => {
     data.request = { ...data.request, teamId: 8100, deployment: "L1", peerGroupType: "team" };
     render(<PlayerSnapshotPanel payload={data} selectedPlayerId={1} rankMode="overall" />);
     expect(section("Live Strengths").queryByText(/Only current team line:/)).toBeNull();
-    expect(within(bar("Only current team line")).getByText("No Overall value · 97.0% among his team's first line")).toBeTruthy();
+    expect(within(bar("Only current team line")).getByText("No Overall value · 97% among his team's first line")).toBeTruthy();
   });
 });
 
@@ -474,7 +474,7 @@ describe("snapshot explicit context controls", () => {
     data.rows[0].peerGroup = { type: "position", key: "forward" };
     render(<PlayerSnapshotPanel payload={data} selectedPlayerId={1} rankMode="overall" />);
     expect(section("Live Strengths").queryByText(/Narrow cohort:/)).toBeNull();
-    expect(within(bar("Narrow cohort")).getByText("No Overall value · 96.0% among forwards")).toBeTruthy();
+    expect(within(bar("Narrow cohort")).getByText("No Overall value · 96% among forwards")).toBeTruthy();
   });
 
 });
@@ -508,12 +508,12 @@ describe("V018 default-column missing signals and exact Overall ratings", () => 
     expect(section("Weak Spots").getByText("No sub-40th percentile weak spot appears in the visible metric set.")).toBeTruthy();
     const offense = within(section("Composite Status").getByText("Offense Rating").closest("article")!);
     if (mode === "overall") {
-      expect(section("Live Strengths").getByText(/Offense Rating: 97\.0% overall percentile, rank 3 of 100/)).toBeTruthy();
-      expect(offense.getByText("97.0% among all skaters")).toBeTruthy();
+      expect(section("Live Strengths").getByText(/Offense Rating: 97% overall percentile, rank 3 of 100/)).toBeTruthy();
+      expect(offense.getByText("97% among all skaters")).toBeTruthy();
       expect(offense.queryByText(/no Overall value/)).toBeNull();
     } else {
       expect(section("Live Strengths").queryByText(/Offense Rating:/)).toBeNull();
-      expect(offense.getByText("97.0% among all skaters · no Deployment value")).toBeTruthy();
+      expect(offense.getByText("97% among all skaters · no Deployment value")).toBeTruthy();
     }
     expect(JSON.stringify(data)).toBe(frozen);
     const missing = structuredClone(data);
@@ -539,16 +539,16 @@ describe("V018 default-column missing signals and exact Overall ratings", () => 
     row.peerGroup = { type: "all_skaters", key: filter.teamId ? String(filter.teamId) : filter.deployment !== "all" ? filter.deployment : filter.position === "F" ? "F" : "all" };
     render(<PlayerSnapshotPanel payload={data} selectedPlayerId={1} rankMode="overall"/>);
     const offense = within(section("Composite Status").getByText("Offense Rating").closest("article")!);
-    expect(offense.getByText(`97.0% among ${group}${overall ? "" : " · no Overall value"}`)).toBeTruthy();
-    expect(!!section("Live Strengths").queryByText(/Offense Rating: 97\.0% overall percentile/)).toBe(overall);
+    expect(offense.getByText(`97% among ${group}${overall ? "" : " · no Overall value"}`)).toBeTruthy();
+    expect(!!section("Live Strengths").queryByText(/Offense Rating: 97% overall percentile/)).toBe(overall);
   });
 
   it("keeps a real zero Overall composite percentile distinct from missing", () => {
     const data = defaultProfile();
     Object.assign(data.rows[0].metrics.offense_rating, {rank: 100, percentile: 0});
     render(<PlayerSnapshotPanel payload={data} selectedPlayerId={1} rankMode="overall"/>);
-    expect(section("Weak Spots").getByText(/Offense Rating: 0\.0% overall percentile, rank 100 of 100/)).toBeTruthy();
-    expect(within(section("Composite Status").getByText("Offense Rating").closest("article")!).getByText("0.0% among all skaters")).toBeTruthy();
+    expect(section("Weak Spots").getByText(/Offense Rating: 0% overall percentile, rank 100 of 100/)).toBeTruthy();
+    expect(within(section("Composite Status").getByText("Offense Rating").closest("article")!).getByText("0% among all skaters")).toBeTruthy();
   });
 });
 
@@ -645,9 +645,9 @@ describe.each(["overall", "deployment"] as const)("56B named missing ordinary va
     const zero = data.rows[0].metrics.blocks_per_60.rankScopes![mode]!;
     Object.assign(zero, {rank:zero.qualifiedPeerCount, percentile:0});
     render(<PlayerSnapshotPanel payload={data} selectedPlayerId={1} rankMode={mode}/>);
-    expect(section("Profile Read").getByText(/weakest visible area is.*0\.0%/)).toBeTruthy();
+    expect(section("Profile Read").getByText(/weakest visible area is.*0%/)).toBeTruthy();
     expect(section("Profile Read").getByText(/No (Overall|Deployment) value: SAX%\./)).toBeTruthy();
-    expect(section("Weak Spots").getByText(/0\.0% (overall|deployment) percentile/)).toBeTruthy();
+    expect(section("Weak Spots").getByText(/0% (overall|deployment) percentile/)).toBeTruthy();
     expect(section("Weak Spots").queryByText(/No sub-40th/)).toBeNull();
   });
 });
@@ -689,4 +689,31 @@ it.each(["BEAST", "BEAST+"])("T28 R2 5v5 %s card never contradicts the approved 
     expect(screen.queryByText(sentence)).toBeNull();
     expect(screen.getByText(contradiction)).toBeTruthy();
   }
+});
+
+it("keeps hidden tiny-peer scores out of the qualitative read, while retaining the numeric-data object", () => {
+  const data = inventedProfile({
+    goals_per_60: inventedCell("goals_per_60","Hidden best",99,inventedScope(99,"L1",1,4)),
+    points_per_60: inventedCell("points_per_60","Known signal",80,inventedScope(80,"L1",2,5)),
+    hits_per_60: inventedCell("hits_per_60","Hidden weak",0,inventedScope(0,"L1",4,4)),
+  });
+  const frozen=JSON.stringify(data);
+  render(<PlayerSnapshotPanel payload={data} selectedPlayerId={1} rankMode="deployment"/>);
+  expect(section("Profile Read").getByText(/Best live signal is Known signal/)).toBeTruthy();
+  expect(section("Profile Read").getByText(/5 qualified peers/)).toBeTruthy();
+  expect(section("Profile Read").queryByText(/Best live signal is Hidden best/)).toBeNull();
+  expect(section("Weak Spots").getByText(/Weak spots cannot be ruled out/)).toBeTruthy();
+  expect(section("Live Strengths").queryByText(/Hidden best:/)).toBeNull();
+  expect(section("Weak Spots").queryByText(/Hidden weak:/)).toBeNull();
+  expect(within(bar("Hidden best")).getByText("N/A")).toBeTruthy();
+  expect(within(bar("Hidden weak")).getByText("N/A")).toBeTruthy();
+  expect(JSON.stringify(data)).toBe(frozen);
+});
+
+it("does not claim best or no weakness when every percentile is suppressed", () => {
+  const data = inventedProfile({goals_per_60: inventedCell("goals_per_60","Hidden only",99,inventedScope(99,"L1",1,4))});
+  render(<PlayerSnapshotPanel payload={data} selectedPlayerId={1} rankMode="deployment"/>);
+  expect(section("Profile Read").queryByText(/Best live signal/)).toBeNull();
+  expect(section("Weak Spots").getByText(/Weak spots cannot be ruled out/)).toBeTruthy();
+  expect(within(bar("Hidden only")).getByText("N/A")).toBeTruthy();
 });

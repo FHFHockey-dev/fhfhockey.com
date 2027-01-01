@@ -6,7 +6,8 @@ import type {
 } from "lib/rankings/playerMatrix";
 import {
   formatDeploymentLabel,
-  formatPercentile,
+  formatSkaterPercentile,
+  skaterPeerCaution,
   formatSampleConfidence,
   formatSampleMinimums,
   formatToiClock,
@@ -91,11 +92,15 @@ function metricEntries(row: PlayerMatrixRow, rankMode: SnapshotRankMode, context
   return Object.values(row.metrics).map((cell) => ({ cell, ...snapshotMetricRanks(row, cell, rankMode, context) }));
 }
 
-function availableMetricCells(
+function rankedMetricCells(
   entries: SnapshotMetricCell[],
 ): RankedSnapshotMetricCell[] {
   return entries.filter((entry): entry is RankedSnapshotMetricCell => entry.scope != null)
     .sort((a, b) => b.scope.percentile - a.scope.percentile);
+}
+
+function availableMetricCells(entries: SnapshotMetricCell[]) {
+  return rankedMetricCells(entries).filter(entry => entry.scope.qualifiedPeerCount >= 5);
 }
 
 function topStrengths(entries: SnapshotMetricCell[]) {
@@ -120,7 +125,7 @@ const SNAPSHOT_COMPOSITE_METRICS = new Set([
 
 function missingScope(entries: SnapshotMetricCell[], displayedMetrics: SnapshotMetricCell[], mode: SnapshotRankMode) {
   const ordinary = entries.filter((entry) => !SNAPSHOT_COMPOSITE_METRICS.has(entry.cell.metricKey));
-  const missing = ordinary.filter((entry) => entry.scope == null);
+  const missing = ordinary.filter((entry) => entry.scope == null || entry.scope.qualifiedPeerCount < 5);
   const names = missing.slice(0, 3).map((entry) => entry.cell.shortLabel).join(", ");
   const detail = missing.length ? `No ${displayMode(mode)} value: ${names}${missing.length > 3 ? ` and ${missing.length - 3} more` : ""}.` : "";
   const uncertain = missing.length * 2 > ordinary.length ||
@@ -160,13 +165,17 @@ function profileSummary(entries: SnapshotMetricCell[], rankMode: SnapshotRankMod
   }
 
   const leader = strengths[0];
-  const strengthText = `${leader.cell.fullLabel} (${formatPercentile(leader.scope.percentile)} ${scopeLabel(rankMode)})`;
+  const describe = ({cell,scope}: RankedSnapshotMetricCell) => {
+    const caution = skaterPeerCaution(scope.qualifiedPeerCount);
+    return `${cell.fullLabel} (${formatSkaterPercentile(scope.percentile, scope.qualifiedPeerCount)} ${scopeLabel(rankMode)})${caution ? " · " + caution : ""}`;
+  };
+  const strengthText = describe(leader);
   if (!weak.length) {
     return gaps.missing
       ? `Best live signal is ${strengthText}.${detail ? " " + detail : ""}`
       : `Best live signal is ${strengthText}; no major weak spot appears in the visible metric set.`;
   }
-  return `Best live signal is ${strengthText}; weakest visible area is ${weak[0].cell.fullLabel} (${formatPercentile(weak[0].scope.percentile)} ${scopeLabel(rankMode)}).${detail ? " " + detail : ""}`;
+  return `Best live signal is ${strengthText}; weakest visible area is ${describe(weak[0])}.${detail ? " " + detail : ""}`;
 }
 
 function sourceState(cell: PlayerMatrixMetricCell) {
@@ -190,6 +199,7 @@ function metricBullet(
   const peer = scope.peerGroupKey ? ` · peer group ${scope.peerGroupKey}` : "";
   const sample = ` · ${formatSampleConfidence(cell.sampleConfidence)}`;
   const source = ` · source ${sourceState(cell)}`;
+  const caution = skaterPeerCaution(scope.qualifiedPeerCount);
   const qualifier = cell.lowerIsBetter
     ? mode === "strength"
       ? "suppression"
@@ -197,7 +207,7 @@ function metricBullet(
     : mode === "strength"
       ? "production"
       : "lower peer output";
-  return `${cell.fullLabel}: ${formatPercentile(scope.percentile)} ${scopeLabel(rankMode)} percentile, ${rank}${peer}${raw}${sample}${source} (${qualifier}).`;
+  return `${cell.fullLabel}: ${formatSkaterPercentile(scope.percentile, scope.qualifiedPeerCount)} ${scopeLabel(rankMode)} percentile, ${rank}${peer}${raw}${sample}${source} (${qualifier})${caution ? " · " + caution : ""}.`;
 }
 
 function MetricList({
@@ -237,11 +247,11 @@ function snapshotMetricCells(entries: SnapshotMetricCell[]): SnapshotMetricCell[
     return entry ? [entry] : [];
   });
   if (preferred.length > 0) return preferred;
-  return [...availableMetricCells(entries), ...entries.filter((entry) => !entry.scope)].slice(0, 8);
+  return [...rankedMetricCells(entries), ...entries.filter((entry) => !entry.scope)].slice(0, 8);
 }
 
 function cohortLabel(cohort: NonNullable<SnapshotMetricCell["cohort"]>) {
-  return `${formatPercentile(cohort.percentile)} among ${cohort.against}`;
+  return `${formatSkaterPercentile(cohort.percentile, cohort.qualifiedPeerCount)} among ${cohort.against}${skaterPeerCaution(cohort.qualifiedPeerCount) ? " · " + skaterPeerCaution(cohort.qualifiedPeerCount) : ""}`;
 }
 
 function statusLabel(value: number | string | null | undefined) {
@@ -425,13 +435,14 @@ export default function PlayerSnapshotPanel({
         {metricCells.map(({ cell, scope, cohort }) => (
           <div
             key={cell.metricKey}
-            className={`${styles.snapshotMetricBar} ${scope ? getScoreTileTone(scope.percentile) : styles.scoreToneMuted}`}
+            className={`${styles.snapshotMetricBar} ${scope && scope.qualifiedPeerCount >= 5 ? getScoreTileTone(scope.percentile) : styles.scoreToneMuted}`}
           >
             <span>{cell.shortLabel}</span>
             <div>
-              <i style={{ width: `${scope?.percentile ?? 0}%` }} />
+              <i style={{ width: `${scope && scope.qualifiedPeerCount >= 5 ? scope.percentile : 0}%` }} />
             </div>
-            <strong>{scope ? formatPercentile(scope.percentile) : "–"}</strong>
+            <strong>{scope ? formatSkaterPercentile(scope.percentile, scope.qualifiedPeerCount) : "–"}</strong>
+            {scope && skaterPeerCaution(scope.qualifiedPeerCount) ? <small className={styles.snapshotMetricContext}>{skaterPeerCaution(scope.qualifiedPeerCount)}</small> : null}
             {!scope && (
               <small className={styles.snapshotMetricContext}>
                 {`No ${displayMode(rankMode)} value${cohort ? " · " + cohortLabel(cohort) : ""}`}
