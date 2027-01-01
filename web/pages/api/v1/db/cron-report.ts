@@ -2089,10 +2089,25 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           warning = true;
           lines.push(`${table}: unknown stored coverage for ${unknown.map(day => day.date).join(", ")}.`);
         }
-        const holes = coverage.days.filter(day => !day.unknown?.[table] && day.complete[table] === false && age(day.date) >= 15 && age(day.date) <= 30);
+        const holes = coverage.days.filter(day => !day.unknown?.[table] && day.complete[table] === false && age(day.date) >= 15);
         if (holes.length) {
           warning = true;
-          lines.push(`${table}: manual fill needed for ${holes.map(day => day.date).join(", ")}.`);
+          const dates = holes.map(day => day.date);
+          let description = dates.join(", ");
+          if (dates.length > 5) {
+            // Compress only adjacent calendar dates actually known missing; never include a free, complete or unknown day.
+            const ranges: { start: string; end: string }[] = [];
+            for (const date of dates.slice().sort()) {
+              const previous = ranges[ranges.length - 1];
+              if (previous && Date.parse(date + "T00:00:00Z") - Date.parse(previous.end + "T00:00:00Z") === 86_400_000) {
+                previous.end = date;
+              } else {
+                ranges.push({ start: date, end: date });
+              }
+            }
+            description = `${dates.length} days: ${ranges.map(({ start, end }) => start === end ? start : `${start} to ${end}`).join(", ")}`;
+          }
+          lines.push(`${table}: manual fill needed for ${description}.`);
         }
         if (table === "nst_team_all") {
           const recentMissing = coverage.days.filter(day => day.complete[table] === false && age(day.date) >= 1 && age(day.date) <= 30).length;

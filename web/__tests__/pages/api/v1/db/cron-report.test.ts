@@ -206,12 +206,49 @@ describe("/api/v1/db/cron-report", () => {
     if (allMissing === 11) expect(text).toContain("newest stored day 2026-03-19");
     expect(text).toContain("nst_team_5v5: newest complete played day 2026-03-17; 2 played days behind.");
     expect(text).toContain("nst_team_pk: newest complete played day 2026-03-15; 4 played days behind.");
-    expect(text).toContain("nst_team_pp: manual fill needed for 2026-03-05, 2026-02-18.");
+    expect(text).toContain("nst_team_pp: manual fill needed for 2026-03-05, 2026-02-18, 2026-02-17.");
     expect(text).toContain("nst_team_pp: newest complete played day 2026-03-15; 4 played days behind.");
     expect(text).not.toContain("2026-03-06, 2026-03-05");
-    expect(text).not.toContain("2026-02-17");
+
     expect(res.statusCode).toBe(200);
     expect(res.body.counts.auditFailures).toBe(0);
+  });
+  it("names every manual-fill day age 15 and older including beyond 30, never the age-14 day", async () => {
+    loadNhlSeasonWindowMock.mockResolvedValueOnce(teamSeason);
+    // All dates and row statuses invented. March 6 is age 14, March 5 is 15, Feb 18 is 30, Feb 17 is 31.
+    const missing=["2026-03-06","2026-03-05","2026-02-18","2026-02-17","2025-10-02"];
+    const fixture={days:["2026-03-19",...missing].map(date=>classifyTeamRepairDay(date,["AAA","BBB"],{AAA:"BBB",BBB:"AAA"},{
+      nst_team_all:[],nst_team_5v5:missing.includes(date)?["BBB"]:[],nst_team_pp:[],nst_team_pk:[]
+    })),newestStoredDate:{}};
+    readTeamRepairCoverageMock.mockResolvedValueOnce(fixture);
+    const res=createMockRes();await handler({method:"GET"} as any,res);
+    const report=cronAuditEmailMock.mock.calls.at(-1)?.[0].teamStatsWarning;
+    expect(report.lines.find((line:string)=>line.startsWith("nst_team_5v5: manual fill"))).toBe("nst_team_5v5: manual fill needed for 2026-03-05, 2026-02-18, 2026-02-17, 2025-10-02.");
+    expect(report.warning).toBe(true);
+    expect(readTeamRepairCoverageMock).toHaveBeenCalledTimes(1);
+  });
+  it("compacts a long missing played-day list with exact counts and ranges, leaving free or complete days out", async () => {
+    loadNhlSeasonWindowMock.mockResolvedValueOnce(teamSeason);
+    const missing=["2025-11-21","2025-11-22","2025-11-23","2025-11-24","2025-11-25","2025-11-27","2025-11-28","2025-11-29","2025-11-30","2025-12-01"];
+    // Nov 26 is a legitimate free day (not present); Dec 2 played and complete; no invented date in ranges.
+    const fixture={days:["2026-03-19","2025-12-02",...missing.slice().reverse()].map(date=>classifyTeamRepairDay(date,["AAA","BBB"],{AAA:"BBB",BBB:"AAA"},{
+      nst_team_all:[],nst_team_5v5:missing.includes(date)?["BBB"]:[],nst_team_pp:[],nst_team_pk:[]
+    })),newestStoredDate:{}};
+    readTeamRepairCoverageMock.mockResolvedValueOnce(fixture);
+    const res=createMockRes();await handler({method:"GET"} as any,res);
+    const report=cronAuditEmailMock.mock.calls.at(-1)?.[0].teamStatsWarning;
+    expect(report.lines.find((line:string)=>line.startsWith("nst_team_5v5: manual fill"))).toBe("nst_team_5v5: manual fill needed for 10 days: 2025-11-21 to 2025-11-25, 2025-11-27 to 2025-12-01.");
+    expect(report.warning).toBe(true);
+  });
+  it("all complete or only a legitimate free day absent: no manual-fill line or warning", async () => {
+    loadNhlSeasonWindowMock.mockResolvedValueOnce(teamSeason);
+    const fixture={days:["2026-03-19","2025-11-27","2025-11-25"].map(date=>classifyTeamRepairDay(date,["AAA","BBB"],{AAA:"BBB",BBB:"AAA"},{
+      nst_team_all:[],nst_team_5v5:[],nst_team_pp:[],nst_team_pk:[]
+    })),newestStoredDate:{}};
+    readTeamRepairCoverageMock.mockResolvedValueOnce(fixture);
+    const res=createMockRes();await handler({method:"GET"} as any,res);
+    const report=cronAuditEmailMock.mock.calls.at(-1)?.[0].teamStatsWarning;
+    expect(report.lines.some((line:string)=>line.includes("manual fill"))).toBe(false);expect(report.warning).toBe(false);
   });
   it("names a contradictory stored ALL day unknown and counts it toward freeze, other coverage remains visible", async () => {
     loadNhlSeasonWindowMock.mockResolvedValueOnce(teamSeason);
