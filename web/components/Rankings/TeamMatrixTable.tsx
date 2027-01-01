@@ -12,6 +12,8 @@ import {
 } from "./matrixScoreFormatting";
 
 import { formatCaveats } from "./caveatLabels";
+import {methodologyHeaderText} from "./skaterMetricMethodology";
+import {teamMetricMethodology,type TeamMethodologyFilters} from "./teamMetricMethodology";
 import ScoreText from "./ScoreText";
 import ScrollRegion from "./ScrollRegion";
 
@@ -31,6 +33,7 @@ type TeamMatrixTableProps = {
   onSelectTeam: (team: string) => void;
   displayMode?: RankingsFilterState["displayMode"];
   density?: RankingsFilterState["density"];
+  methodologyFilters?: TeamMethodologyFilters;
 };
 
 type TeamMatrixRow = TeamMatrixResponse["rows"][number];
@@ -284,6 +287,7 @@ export default function TeamMatrixTable({
   onSelectTeam,
   displayMode = "both",
   density = "detailed",
+  methodologyFilters,
 }: TeamMatrixTableProps) {
   const metricColumnCount = payload?.meta.metricColumns.length ?? 0;
   const colSpan = 7 + metricColumnCount;
@@ -322,7 +326,7 @@ export default function TeamMatrixTable({
                         }),
                       )
                     }
-                    title={column.description}
+                    title={`${column.description} | ${methodologyHeaderText(teamMetricMethodology(methodologyFilters,payload,column.metricKey))}`}
                   >
                     {column.label}
                   </button>

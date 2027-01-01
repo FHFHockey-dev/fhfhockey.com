@@ -19,6 +19,7 @@ import RankingsFilters, {
 import RankingsTable from "components/Rankings/RankingsTable";
 import SplitsPanel from "components/Rankings/SplitsPanel";
 import TeamMatrixTable from "components/Rankings/TeamMatrixTable";
+import {teamMetricMethodology} from "components/Rankings/teamMetricMethodology";
 import TrendingPanel from "components/Rankings/TrendingPanel";
 import WarPanel from "components/Rankings/WarPanel";
 import type { ContextualRankingComparisonResponse } from "lib/rankings/comparison";
@@ -461,24 +462,7 @@ function activeMethodologySummary({
   }
 
   if (filters.entity === "teams") {
-    const column = teamMatrixData?.meta.metricColumns.find(
-      (entry) => entry.metricKey === filters.teamMetric,
-    );
-    return {
-      label: column?.label ?? filters.teamMetric,
-      denominator:
-        filters.teamMetric === "xga60"
-          ? "team minutes; lower raw xGA is better"
-          : "team game snapshot metric",
-      methodologyVersion: "team_rankings_v1",
-      sample: "Qualified team snapshot rows only",
-      source:
-        column?.source ??
-        teamMatrixData?.meta.sourceTables.join(", ") ??
-        "team ranking snapshots",
-      sourceQualityFlags: teamMatrixData?.meta.sourceQualityFlags ?? [],
-      sourceWarnings: teamMatrixData?.meta.sourceWarnings ?? [],
-    };
+    return teamMetricMethodology(filters, teamMatrixData, filters.teamMetric);
   }
 
   return skaterMetricMethodology({ filters, matrixData, explorerData });
@@ -1798,6 +1782,7 @@ export default function RankingsPage() {
               <h2 className={styles.visuallyHidden}>Team Rankings Matrix</h2>
               <TeamMatrixTable
                 payload={teamMatrixData ?? null}
+                methodologyFilters={filters}
                 isLoading={teamMatrixLoading || (!seasonReady && !seasonErrorMessage)}
                 errorMessage={
                   seasonErrorMessage ??

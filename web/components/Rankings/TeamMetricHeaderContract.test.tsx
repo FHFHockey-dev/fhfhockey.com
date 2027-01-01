@@ -1,0 +1,12 @@
+import {cleanup, render, screen} from "@testing-library/react";
+import {afterEach, expect, it, vi} from "vitest";
+import type {TeamMatrixResponse} from "lib/rankings/teamMatrix";
+import TeamMatrixTable from "./TeamMatrixTable";
+afterEach(cleanup);
+const noop = vi.fn();
+it("CW1604 team headers distinguish verified 5v5 style, source contextual ratings and exact scope of floor", () => {
+  const payload={success:true,request:{season:20252026,metric:"xgf_percentage",sortDirection:"desc",minGp:6},rows:[],meta:{sourcePendingMetricContracts:[],sourceTables:[],sampleFloor:{minGames:6,label:"Min 6 GP; teams below show insufficient sample"},metricColumns:[{metricKey:"xgf_percentage",label:"xGF% (NST)",description:"Raw 5v5 expected-goals share, NST xG only.",source:"NST",lowerIsBetter:false},{metricKey:"off_rating",label:"Off Rating",description:"Current offensive team power rating.",source:"power ratings",lowerIsBetter:false}],sourceQualityFlags:["raw_contextual_5v5"],sourceWarnings:["team power ratings retain their source strength context; only team style inputs are verified as 5v5"],page:1,pageCount:1,pageSize:10,rowCount:0,totalRankedRows:0}} as unknown as TeamMatrixResponse;
+  render(<TeamMatrixTable payload={payload} isLoading={false} selectedTeam="" onSortMetric={noop} onPageChange={noop} onPageSizeChange={noop} onSelectTeam={noop}/>);
+  const xg=screen.getByRole("button",{name:/xGF%/}).getAttribute("title"); expect(xg).toContain("Min 6 GP");expect(xg).toContain("Applicable strengths: 5v5");expect(xg).toContain("Raw 5v5 context, not adjusted");
+  const off=screen.getByRole("button",{name:/Off Rating/}).getAttribute("title"); expect(off).toContain("Source strength context; exact strength not specified");expect(off).toContain("The GP floor applies to style and game-context columns");expect(off).not.toContain("Applicable strengths: 5v5");
+});
