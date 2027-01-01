@@ -42,7 +42,7 @@ vi.mock("lib/supabase/server", () => ({
 
 import { upsertLeaguePriors, upsertPlayerPosteriors, type StatCode } from "./priors";
 import { rebuildBetaWindowZForSnapshot, type WindowCode } from "./windows";
-import { buildScoreForPlayerWindow, fetchSkillLeagueRef, upsertScores } from "./score";
+import { buildScoreForPlayerWindow, fetchSkillLeagueRef, upsertScores, DEFAULT_WEIGHTS } from "./score";
 
 describe("CW9649 one bounded synthetic priors → window-z → score dry chain", () => {
   it("passes the actual complete returned samples between real steps, no writes or forecast/study inputs", async () => {
@@ -99,12 +99,13 @@ describe("CW9649 one bounded synthetic priors → window-z → score dry chain",
     expect(z).toHaveLength(16);
     store.tables.sustainability_window_z = z;
     const ref=await fetchSkillLeagueRef(season,"F");
-    const scores = await Promise.all(windows.map(w=>buildScoreForPlayerWindow(season,player,snapshot,"F",w,ref)));
+    const provenance = { modelVersion: "fixture-only-version", configHash: "fixture-only-hash" };
+    const scores = await Promise.all(windows.map(w=>buildScoreForPlayerWindow(season,player,snapshot,"F",w,ref,DEFAULT_WEIGHTS,provenance)));
     expect(scores.every(s=>s.row!==null)).toBe(true);
     const prepared=scores.map(s=>s.row!);
     expect(prepared.map(r=>r.window_code)).toEqual(windows.map(w=>w.code));
     for (const r of prepared) {
-      expect(r).toMatchObject({player_id:player,season_id:season,snapshot_date:snapshot,s_100:50});
+      expect(r).toMatchObject({player_id:player,season_id:season,snapshot_date:snapshot,s_100:50,model_version:provenance.modelVersion,config_hash:provenance.configHash});
       expect(r.components).toMatchObject({z_shp:0,z_oishp:0,z_ipp:0,z_ppshp:0,weights:expect.any(Object)});
       expect(r.components.fallbackFlags).toEqual({missing_luck_stats:false,missing_skill_stats:false});
     }

@@ -518,6 +518,33 @@ export default function RankingsFilters({
         </div>
       </label>
 
+      {showMetric ? (
+        <label className={styles.filterControl}>
+          <span>Metric</span>
+          <select
+            value={value.metric}
+            onChange={(event) =>
+              onChange({
+                metric: event.target
+                  .value as ContextualRankingMetricKey,
+              })
+            }
+          >
+            {metrics.map((metric) => (
+              <option
+                key={metric.metricKey}
+                value={metric.metricKey}
+              >
+                {metric.displayName} · {metric.higherIsBetter ? "Higher is better" : "Lower raw value is better"}
+                {metric.availabilityStatus === "available"
+                  ? ""
+                  : " (soon)"}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+
       {value.entity === "skaters" && value.window !== "season" ? (
         // Decision 103: last-N defaults to this season with the actual number
         // of games; the cross-season window is an explicit, labelled choice.
@@ -759,7 +786,7 @@ export default function RankingsFilters({
 
                     {value.entity === "skaters" ? (
                       <label className={styles.filterControl}>
-                        <span>Min TOI</span>
+                        <span>Min TOI (seconds)</span>
                         <input
                           inputMode="numeric"
                           pattern="[0-9]*"
@@ -831,32 +858,7 @@ export default function RankingsFilters({
                       </label>
                     ) : null}
 
-                    {showMetric ? (
-                      <label className={styles.filterControl}>
-                        <span>Metric</span>
-                        <select
-                          value={value.metric}
-                          onChange={(event) =>
-                            onChange({
-                              metric: event.target
-                                .value as ContextualRankingMetricKey,
-                            })
-                          }
-                        >
-                          {metrics.map((metric) => (
-                            <option
-                              key={metric.metricKey}
-                              value={metric.metricKey}
-                            >
-                              {metric.displayName} · {metric.higherIsBetter ? "Higher is better" : "Lower raw value is better"}
-                              {metric.availabilityStatus === "available"
-                                ? ""
-                                : " (soon)"}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    ) : null}
+
                   </div>
 
                   <fieldset className={styles.moreFiltersFieldset}>

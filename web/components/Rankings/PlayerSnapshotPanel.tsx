@@ -1,3 +1,4 @@
+import { visitorSource } from "./visitorSource";
 import SkaterRoleObservation from "./SkaterRoleObservation";
 import type {
   PlayerMatrixMetricCell,
@@ -262,7 +263,13 @@ function compositeCards(row: PlayerMatrixRow, fiveOnFive: boolean) {
   const source =
     row.composite == null
       ? "Source pending"
-      : `${SKATER_COMPOSITE_SOURCE_TABLE} · ${row.composite.methodologyVersion ?? "methodology pending"}`;
+      : process.env.NODE_ENV === "development"
+        ? `${SKATER_COMPOSITE_SOURCE_TABLE} · ${row.composite.methodologyVersion ?? "methodology pending"}`
+        : visitorSource(SKATER_COMPOSITE_SOURCE_TABLE);
+  const basis = row.composite?.peerGroupType === "all_skaters" ? "all skaters"
+    : row.composite?.peerGroupType === "deployment" ? "skaters with similar on-ice roles"
+    : row.composite?.peerGroupType === "position" ? "skaters in the same position group"
+    : row.composite?.peerGroupType === "team" ? "skaters on the same team" : "an unverified comparison group";
   const snapshot = row.composite?.snapshotDate
     ? ` Snapshot ${row.composite.snapshotDate}.`
     : "";
@@ -275,7 +282,7 @@ function compositeCards(row: PlayerMatrixRow, fiveOnFive: boolean) {
         ? row.composite
           ? "Insufficient data: a required input is missing, so no rating is shown"
           : "Unavailable until composite source is populated"
-        : `${OFFENSE_RATING_CONTRACT.label}: 0–100 score from deployment-peer component percentiles (not itself a percentile), from ${source}.${snapshot}`,
+        : `${OFFENSE_RATING_CONTRACT.label}: 0–100 score based on percentiles compared with ${basis} (not a percentile itself), from ${source}.${snapshot}`,
     },
     {
       title: "Defensive Impact",

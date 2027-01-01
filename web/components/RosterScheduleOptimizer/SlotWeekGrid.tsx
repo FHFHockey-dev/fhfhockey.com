@@ -182,6 +182,29 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
   const [run, setRun] = useState<{ index: number; stage: "before" | "after" } | null>(null);
   const current = run ? sequence[run.index] ?? null : null;
   const gridRef = useRef<HTMLDivElement>(null);
+  // The ordinary position schedule (not streaming-plan grids) owns its scroll.
+  // Count rendered roster rows, including vacancies and expanded bench/reserves.
+  useLayoutEffect(() => {
+    const scroll = gridRef.current;
+    if (!scroll || plan) return;
+    const measure = () => {
+      const rows = [...scroll.querySelectorAll("tbody tr:not([data-folded-summary])")];
+      const heights = rows.map(row => row.getBoundingClientRect().height);
+      const min = Math.min(...heights);
+      if (rows.length <= 20 || !Number.isFinite(min) || min <= 0) { scroll.style.removeProperty("max-height"); return; }
+      const header = scroll.querySelector("thead")?.getBoundingClientRect().height ?? 0;
+      const cap = Math.floor(min * 20 + header);
+      // Group gaps and the footer are not included: even the densest part stays at most 20 full rows.
+      const maxHeight = window.innerWidth <= 1100 ? "min(65dvh, " + cap + "px)" : cap + "px";
+      if (scroll.style.maxHeight !== maxHeight) scroll.style.maxHeight = maxHeight;
+    };
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(scroll);
+    const table = scroll.querySelector("table");
+    if (table) observer?.observe(table);
+    return () => { observer?.disconnect(); scroll.style.removeProperty("max-height"); };
+  }, [plan, slots, roster, benchOpen, dates, fit, pastLineups]);
   const firstRects = useRef(new Map<string, DOMRect>());
   useEffect(() => {
     if (!animationToken || !sequence.length) return;
@@ -416,7 +439,7 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
     const player = playerById.get(assignment.playerId), game = player ? gameFor(player, assignment.date, assignment.gameId) : undefined;
     return player && game ? [{ playerClass: player.playerClass, value: pointsFor(player.id, game.id).expected }] : [];
   }));
-  const row = (key: string, children: ReactNode) => <tr key={key} role="row" className={styles.row} data-lane={laid?.lanes.has(key) || undefined}>{children}</tr>;
+  const row = (key: string, children: ReactNode) => <tr key={key} role="row" className={styles.row} data-lane={laid?.lanes.has(key) || undefined} data-folded-summary={key === "bench-count" || key === "reserve-count" ? "" : undefined}>{children}</tr>;
   const planView = plan && !planFrom;
   const planNet = planView && hasStreams;
   const netPoints = (value: number) => planNet ? signedPoints(value).replace(/\.0$/, "") : signedPoints(value);
@@ -429,7 +452,7 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
   const nameList = (list: Array<{ player: PlanningPlayer }>) => list.map(item => item.player.name).join(", ");
   return (
     <div className={styles.frame} data-fit={fit && !plan ? "" : undefined}>
-    <div className={styles.scroller} ref={gridRef}>
+    <div className={styles.scroller} ref={gridRef} role={!plan ? "region" : undefined} aria-label={!plan ? "Position schedule scroll area" : undefined} tabIndex={!plan ? 0 : undefined}>
       <table className={styles.grid} data-short-labels={shortLabels ? "" : undefined} data-plan={plan ? "" : undefined} data-fit={compact ? "" : undefined} data-size={compact ? slots.length + (reserve.length ? 1 : 0) <= 10 ? "small" : slots.length + (reserve.length ? 1 : 0) <= 14 ? "medium" : "large" : undefined} aria-label="Lineup by position" style={{ "--day-count": dates.length, ...(fit && !plan ? { "--fit-rows": slots.length + (reserve.length ? 1 : 0), "--fit-groups": groups.length + (reserve.length ? 1 : 0) } : {}) } as CSSProperties}>
         <thead role="rowgroup">
           {planFrom && !plan && <tr role="row" className={`${styles.row} ${styles.headRow} ${styles.sliderRow}`}>

@@ -813,6 +813,9 @@ $border-strong: rgba(v.$primary-color, 0.36);
 
 .methodologyClose {
   @include page-button;
+  border-radius: v.$radius-sm;
+  font-family: v.$font-family-accent;
+  cursor: pointer;
   grid-column: 1 / -1;
   justify-self: end;
   padding: 5px 10px;
@@ -2032,6 +2035,24 @@ td.stickyPlayerCell {
   width: 64px; // fits the full word "available" at the existing missing-value size
 }
 
+// Keep the word "available" whole in the raw Offense value view, like SAX%.
+.offenseMetricColumn {
+  width: 64px;
+}
+.offenseMetricCell .matrixMissingValue {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.metricValueLowSample {
+  flex-direction: column;
+  gap: 3px;
+
+  small {
+    font-size: 9px;
+    color: v.$text-primary;
+    white-space: normal;
+  }
+}
 .saxMetricCell .matrixMissingValue {
   overflow-wrap: normal;
   word-break: normal;
@@ -3544,4 +3565,29 @@ td.stickyPlayerCell {
 
 .goalieRoleHeader {
   width: 110px;
+}
+
+
+.rowMetricDetails {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+
+  button {
+    @include page-button;
+    border-radius: v.$radius-sm;
+    padding: 2px 5px;
+    font-size: 10px;
+    justify-self: start;
+    cursor: pointer;
+  }
+
+  section {
+    padding: 4px;
+    white-space: normal;
+    overflow-wrap: break-word;
+    color: v.$text-primary;
+    font-size: 11px;
+    line-height: 1.3;
+  }
 }

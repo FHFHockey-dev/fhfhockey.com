@@ -1250,3 +1250,86 @@ it("T56 gives the SAX% column dedicated width without changing column order",()=
   expect(sax).toBeTruthy();
   expect([...container.querySelectorAll('col[data-metric]')].map(col=>col.getAttribute('data-metric'))).toEqual(columns.map(column=>column.metricKey));
 });
+
+it("T68 low sample label is visible beside a genuine raw zero, distinct from unavailable and qualified", () => {
+  const row=payload.rows[0];
+  const data={...payload,rows:[{...row,metrics:{...row.metrics,
+    points_per_60:{...row.metrics.points_per_60,rawValue:0,formattedValue:"0.00",sampleConfidence:"low" as const},
+    xga_per_60:{...row.metrics.xga_per_60,rawValue:null,formattedValue:null,sampleConfidence:"low" as const},
+  }}]};
+  const props={payload:data,isLoading:false,selectedPlayerId:1,onSelectPlayer:vi.fn(),onSortMetric:vi.fn(),onPageChange:vi.fn(),onPageSizeChange:vi.fn()};
+  const view=render(<PlayerMatrixTable {...props} displayMode="metric_value"/>);
+  const raw=screen.getByText("0.00").closest("td")!;
+  expect(within(raw).getByText("Low sample")).toBeTruthy();
+  expect(within(screen.getByText("Not available").closest("td")!).queryByText("Low sample")).toBeNull();
+  const qualified={...data,rows:[{...data.rows[0],metrics:{...data.rows[0].metrics,points_per_60:{...data.rows[0].metrics.points_per_60,sampleConfidence:"high" as const}}}]};
+  view.rerender(<PlayerMatrixTable {...props} payload={qualified} displayMode="metric_value"/>);
+  expect(within(screen.getByText("0.00").closest("td")!).queryByText("Low sample")).toBeNull();
+});
+
+it("T68 row explanation toggles the actual selected metric and leaves row selection unchanged", () => {
+  const onSelectPlayer=vi.fn();
+  render(<PlayerMatrixTable payload={payload} isLoading={false} selectedPlayerId={1} onSelectPlayer={onSelectPlayer} onSortMetric={vi.fn()} onPageChange={vi.fn()} onPageSizeChange={vi.fn()}/>);
+  const button=screen.getByRole("button",{name:"Explain Matt Savoie"});
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(button);
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+  const region=screen.getByRole("region",{name:"Explanation for Matt Savoie"});
+  expect(region.textContent).toContain("Points/60");
+  expect(region.textContent).toContain("3.20");
+  expect(region.textContent).toContain("Rank 2");
+  expect(region.textContent).toContain("92%");
+  expect(region.textContent).toContain("12 games");
+  expect(onSelectPlayer).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  expect(screen.queryByRole("region",{name:"Explanation for Matt Savoie"})).toBeNull();
+});
+
+it("H672 skater row gives plain source and compact observed sample, not internal names", () => {
+  const data=structuredClone(payload);
+  data.rows[0].sample.gamesPlayed=39; data.rows[0].sample.toiPerGameSeconds=829;
+  render(<PlayerMatrixTable payload={data} isLoading={false} selectedPlayerId={1} onSelectPlayer={vi.fn()} onSortMetric={vi.fn()} onPageChange={vi.fn()} onPageSizeChange={vi.fn()}/>);
+  fireEvent.click(screen.getByRole("button",{name:"Explain Matt Savoie"}));
+  const detail=screen.getByRole("region",{name:"Explanation for Matt Savoie"});
+  expect(detail.textContent).toContain("Sample: 39 games, 13:49 per game");
+  expect(detail.textContent).toContain("Skater game data");
+  expect(detail.textContent).not.toMatch(/_|rolling_player_game_metrics|high sample|Metric sample: high/i);
+  expect(detail.textContent).not.toContain("Low sample");
+});
+
+describe("V154 R4 skater Explain and matrix rank agreement", () => {
+  const sortable = getMatrixMetricColumns().filter(column => column.playerTypes.includes("skater") && column.availabilityState === "available");
+  it.each(sortable.map(column=>[column.metricKey,column] as const))("uses rendered fallback with empty rank scopes for %s", (_key,column) => {
+    const data=structuredClone(payload);
+    const row=data.rows[0];
+    const key=column.metricKey;
+    const cell={...row.metrics.points_per_60,metricKey:key,fullLabel:column.fullLabel,shortLabel:column.shortLabel,
+      rawValue:61.4,formattedValue:key==="beast_tier"?"BEAST":"61.4",rank:6,percentile:37.5,qualifiedPeerCount:18,rankScopes:{overall:null,deployment:null}};
+    row.metrics={ [key]:cell } as typeof row.metrics;
+    row.sort={metricKey:key,rank:6,percentile:37.5,rankScopes:{overall:null,deployment:null}};
+    data.request.sortMetric=key;
+    data.meta.sortMetric=key;
+    data.meta.metricColumns=[column];
+    const args={payload:data,isLoading:false,selectedPlayerId:1,onSelectPlayer:vi.fn(),onSortMetric:vi.fn(),onPageChange:vi.fn(),onPageSizeChange:vi.fn()};
+    const view=render(<PlayerMatrixTable {...args} rankMode="overall"/>);
+    fireEvent.click(screen.getByRole("button",{name:"Explain Matt Savoie"}));
+    for(const mode of ["overall","deployment"] as const){
+      view.rerender(<PlayerMatrixTable {...args} rankMode={mode}/>);
+      expect(screen.getByRole("button",{name:"Select Matt Savoie"}).textContent).toBe("6");
+      if(key!=="beast_tier") expect(screen.getByText("#6")).toBeTruthy();
+      const detail=screen.getByRole("region",{name:"Explanation for Matt Savoie"});
+      expect(detail.textContent).toContain("Rank 6 · Percentile 38%");
+    }
+  });
+  it("names the same older loaded snapshot in Explain and the active cell hover", () => {
+    const data=structuredClone(payload);
+    data.rows[0].metrics.points_per_60.snapshotDate="2026-04-15";
+    data.meta.latestAvailableSnapshotDate="2026-04-16";
+    render(<PlayerMatrixTable payload={data} isLoading={false} selectedPlayerId={1} onSelectPlayer={vi.fn()} onSortMetric={vi.fn()} onPageChange={vi.fn()} onPageSizeChange={vi.fn()}/>);
+    expect(screen.getByLabelText(/Points\/60.*Snapshot is older than latest available matrix snapshot/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button",{name:"Explain Matt Savoie"}));
+    const detail=screen.getByRole("region",{name:"Explanation for Matt Savoie"});
+    expect(detail.textContent).toContain("Snapshot 2026-04-15");
+    expect(detail.textContent).toContain("Snapshot is older than latest available matrix snapshot");
+  });
+});

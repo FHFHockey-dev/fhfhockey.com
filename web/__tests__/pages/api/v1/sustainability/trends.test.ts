@@ -120,6 +120,7 @@ describe("GET /api/v1/sustainability/trends", () => {
     const res = createRes();
     await handler({ method: "GET", query: { snapshot_date: "2026-03-14" } } as any, res);
     expect(res.body.rows).toHaveLength(1);
+    expect(fromMock).toHaveBeenCalledExactlyOnceWith("sustainability_scores");
     expect(res.headers["Cache-Control"]).toBe(header);
     // The reply names the date it is from, so a shared copy can't pass as newer.
     expect(res.body.snapshot_date).toBe("2026-03-07");

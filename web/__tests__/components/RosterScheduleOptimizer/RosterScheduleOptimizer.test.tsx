@@ -6,6 +6,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BenchDecision, GameForecast, PlanEvaluation, PlanIntent, PlanStep, PlanningData, PlanningPlayer, PlanningResult, PlanningSnapshot, PlanningWorkspace } from "lib/rosterScheduleOptimizer/planningTypes";
 import { WORKSPACE_PRESERVATION_JOURNAL, workspaceStorageKey, writeWorkspace, defaultWorkspace, preservationChecksum, readWorkspaceHistory, type WorkspacePreservation } from "lib/rosterScheduleOptimizer/workspace";
+import { continueMatchup, keepMatchupBeforeTurn, markMatchupContinued } from "lib/rosterScheduleOptimizer/matchupTurn";
+import { moveToPlanningRange, currentPlanningRange } from "lib/rosterScheduleOptimizer/workspace";
 import { dayTurnText } from "lib/rosterScheduleOptimizer/turnTimes";
 import { planRoster, sanitizeForecastInputs } from "lib/rosterScheduleOptimizer/planning";
 import { buildTimeline } from "lib/rosterScheduleOptimizer/planningTimeline";
@@ -199,6 +201,61 @@ describe("connected provider refresh lifecycle", () => {
   }
   const advance = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   const returned = async () => { fireEvent(document, new Event("visibilitychange")); await advance(); };
+
+  describe("CW1161 R4 connected availability readiness", () => {
+    const withAvailable = (snapshot: PlanningSnapshot, at: string | null = snapshot.context.asOf, available = true) => {
+      snapshot.players = [...snapshot.players.filter(row => row.id !== "fhfh:77"), { ...player, id: "fhfh:77", nhlId: 77, name: "Fixture Free Agent", availability: "free_agent", eligibilityVerified: true }];
+      snapshot.evidence.availability = { source: "Yahoo league ownership", asOf: at, seasonId: snapshot.context.seasonId, completeness: available ? "complete" : "partial", limitations: [] };
+      return { ok: true, status: 200, json: async () => ({ success: true, snapshot, capabilities: { roster: true, availability: available, limitations: [] } }) };
+    };
+    const shared = (): PlanningData => ({ ...data, evidence: { schedule: { source: "fixture", asOf: "2026-10-11T12:00:00Z", seasonId: 20262027, completeness: "complete", limitations: [] } } });
+    const availability = () => { nextSteps(); return screen.getByLabelText("Availability readiness"); };
+    const schedule = () => screen.getByText("Schedule analysis", { exact: true }).closest("li")!;
+    it.each([429, 503, 401])("does not call a failed Yahoo refresh %i Ready or change independent schedule readiness", async code => {
+      const reason = code === 429 ? "Yahoo asked us to slow down." : code === 401 ? "Reconnect Yahoo." : "Yahoo snapshot temporarily unavailable.";
+      const state = setup(async (snapshot, read) => read === 1 ? withAvailable(snapshot) : ({ ok: false, status: code,
+        json: async () => ({ success: false, code: code === 429 ? "yahoo_rate_limited" : code === 401 ? "yahoo_reauth_required" : undefined, retryAfterSeconds: code === 429 ? 3600 : undefined, error: reason }) }), true, false, shared);
+      await advance();
+      expect(availability().textContent).toContain("Ready");
+      await advance(5 * 60_000);
+      fireEvent.click(workspaceControl("button", "Refresh provider")); await advance();
+      expect(state.reads()).toBe(2);
+      expect(availability().textContent).toContain("Waiting");
+      expect(schedule().textContent).toContain("Ready");
+    });
+    it("does not call a pending refresh Ready and returns only on success", async () => {
+      let release: undefined | (() => void);
+      const state = setup(async (snapshot, read) => read === 1 ? withAvailable(snapshot) : new Promise(resolve => { release = () => resolve(withAvailable(snapshot)); }), true, false, shared);
+      await advance(); expect(availability().textContent).toContain("Ready");
+      await advance(5 * 60_000); fireEvent.click(workspaceControl("button", "Refresh provider")); await advance();
+      expect(state.reads()).toBe(2); expect(availability().textContent).toContain("Waiting");
+      expect(schedule().textContent).toContain("Ready");
+      release!(); await advance(); expect(availability().textContent).toContain("Ready");
+    });
+    it("does not call an older viewed account save Ready", async () => {
+      setup(async snapshot => withAvailable(snapshot), true, true, shared);
+      await advance(); expect(availability().textContent).toContain("Ready");
+      fireEvent.click(screen.getByRole("button", { name: "View account save" })); await advance();
+      expect(availability().textContent).toContain("Waiting");
+    });
+    it("does not call partly loaded ownership Ready", async () => {
+      setup(async snapshot => withAvailable(snapshot, snapshot.context.asOf, false), true, false, shared);
+      await advance(); expect(availability().textContent).toContain("Waiting");
+    });
+    it.each([
+      ["2026-10-11T12:00:00Z", /last Yahoo update 8:00 AM/i],
+      ["2026-10-10T12:00:00Z", /last Yahoo update Oct 10, 2026, 8:00 AM/i],
+      [null, null],
+    ] as const)("shows only the already loaded availability timestamp (%s), no extra provider read or age limit", async (at, message) => {
+      const state = setup(async snapshot => withAvailable(snapshot, at), true, false, shared);
+      await advance(); expect(availability().textContent).toContain("Ready");
+      if (message) expect(availability().textContent).toMatch(message);
+      else expect(availability().textContent).not.toContain("last Yahoo update");
+      await advance(8 * 60 * 60_000); expect(state.reads()).toBe(1);
+      expect(availability().textContent).toContain("Ready");
+      if (message) expect(availability().textContent).toMatch(message);
+    });
+  });
 
   describe("lineup goal in a persisted Yahoo points league", () => {
     const goalButtons = () => {
@@ -1102,6 +1159,45 @@ describe("provisional similar projected points display", () => {
 });
 
 describe("RosterScheduleOptimizer workspace", () => {
+  it.each(["blocked", "mismatched readback"] as const)("CW886 continued matchup Undo never announces unconfirmed success when marker storage is %s", async failure => {
+    pinMidweek();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("innerWidth", 1440);
+    const last = defaultWorkspace(MIDWEEK);
+    last.context = { ...last.context, startDate: "2026-10-05", endDate: "2026-10-11", timeZone: "America/New_York" };
+    last.realized = { GOALS: 9 };
+    const week = currentPlanningRange(MIDWEEK, last.context.timeZone);
+    const now = moveToPlanningRange(last, week, "2026-10-14");
+    expect(writeWorkspace(localStorage, last)).toBeNull();
+    expect(keepMatchupBeforeTurn(localStorage, last, now, null)).toBe(true);
+    expect(writeWorkspace(localStorage, now)).toBeNull();
+    const whole = continueMatchup(now, last)!;
+    expect(whole.context.startDate).toBe("2026-10-05");
+    expect(markMatchupContinued(localStorage, last.context, null)).toBe(true);
+    expect(writeWorkspace(localStorage, whole)).toBeNull();
+    const marker = Object.keys(localStorage).find(key => key.startsWith("fhfh:rso:matchup-turn:v1:"))!;
+    const original = localStorage.getItem(marker);
+    expect(JSON.parse(original!).state).toBe("continued");
+    render(<RosterScheduleOptimizer />);
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    await waitFor(() => expect((undo as HTMLButtonElement).disabled).toBe(false));
+    const setItem = Storage.prototype.setItem;
+    let refused = 0;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key === marker && JSON.parse(value).state === "open") {
+        refused += 1;
+        if (failure === "blocked") throw new Error("QuotaExceededError");
+        return;
+      }
+      return setItem.call(this, key, value);
+    });
+    expect(screen.queryByText("Last change undone.")).toBeNull();
+    fireEvent.click(undo);
+    await waitFor(() => expect(refused).toBe(1));
+    expect(localStorage.getItem(marker)).toBe(original);
+    expect(screen.queryByText("Last change undone.")).toBeNull();
+  });
+
   it("loads planning data and settles access after development effect replay", async () => {
     authState.user = { id: "strict-mode-manager" };
     const requests = vi.fn((url: string) => Promise.resolve({ ok: true, json: async () => ({ success: true,
@@ -1550,22 +1646,30 @@ describe("RosterScheduleOptimizer workspace", () => {
     await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!).intent).toEqual(workspace.intent));
   });
   // Superstyle rule 9 (TJ 2026-12-06): the shared evidence readout is debugging output; production keeps one plain warning.
-  it("keeps the schedule evidence readout out of a production build and says the schedule may be out of date", async () => {
+  it.each([
+    ["2026-10-10T12:00:00Z", "Schedule last received Sat, Oct 10, 8:00 AM."],
+    [null, "Schedule last received: unknown."],
+    ["2026-10-10T16:00:00Z", "Schedule last received: unknown."],
+  ] as const)("keeps the schedule evidence readout out of a production build and says the schedule may be out of date (%s)", async (asOf, receipt) => {
     vi.stubEnv("NODE_ENV", "production");
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-10T15:00:00Z"));
     const workspace = defaultWorkspace();
-    workspace.context = { ...workspace.context, startDate: "2026-10-05", endDate: "2026-10-11" };
+    workspace.context = { ...workspace.context, startDate: "2026-10-05", endDate: "2026-10-11", timeZone: "America/New_York" };
     window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
     vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: url.includes("/data?"), json: async () => ({ success: true, data: {
       ...data, games: [{ id: "near-game", date: "2026-10-10", startsAt: "2026-10-10T16:00:00Z", teamAbbreviation: "CAR", opponent: "NJD", home: true, status: "scheduled" }],
-      evidence: { schedule: { source: "roster_optimizer_team_games", asOf: "2026-10-10T12:00:00Z", seasonId: 20262027, completeness: "complete", limitations: [] } },
+      evidence: { schedule: { source: "roster_optimizer_team_games", asOf, seasonId: 20262027, completeness: "complete", limitations: [] } },
     } }) })));
     render(<RosterScheduleOptimizer />);
     await waitFor(() => expect(nextSteps().getByText("The game schedule may be out of date. Check game status before you set your lineup.")).toBeTruthy());
     expect(screen.queryByText(/^Shared schedule:/)).toBeNull();
     expect(screen.queryByText(/Schedule cache receipt time is separate/)).toBeNull();
     expect(screen.queryByText(/^schedule: complete/)).toBeNull();
+    fireEvent.click(screen.getByText("More tools"));
+    const tools = screen.getByText("More tools").closest("details")!;
+    expect(within(tools).getByText(receipt, { exact: true })).toBeTruthy();
+    expect(within(tools).queryByText(/\b(cache|upstream|model-fit|provisional)\b/i)).toBeNull();
   });
   // TJ #197 (forge-gate-fix-20261219): a held FORGE update is said in production as one plain line.
   it("says in a production build when today's forecast update is held and which day's forecasts are shown", async () => {
@@ -2844,6 +2948,167 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(stored().intent.protectedPlayerIds).toEqual(workspace.intent.protectedPlayerIds);
   });
 
+  it("CW474 links the currently selected date, step and player without modifying a plan or making another request", async () => {
+    const workspace = seedFutureDisplayWorkspace();
+    const candidate = { ...player, id: "fixture-candidate", name: "Bravo Center", availability: "manager_available" as const, eligibilityVerified: true };
+    workspace.manualPlayers.push(candidate);
+    workspace.intent.steps = [{ id: "fixture-step", type: "add", playerId: candidate.id,
+      at: "2026-10-15T18:00:00Z", effectiveAt: "2026-10-15T18:00:00Z", conditional: false, dependsOn: [] }];
+    localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    const requests = vi.fn((url: string) => Promise.resolve({ ok: url.includes("/data?"), json: async () => ({ success: true, data: { ...data, players: [player, candidate] } }) }));
+    vi.stubGlobal("fetch", requests);
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frames.push(callback); return frames.length; });
+    render(<RosterScheduleOptimizer />);
+    await waitFor(() => expect(planningTimeText()).toBeTruthy());
+    await act(async () => {});
+    const panel = screen.getByRole("region", { name: "Candidates and detail" });
+    const prior = localStorage.getItem(activeKey());
+    const calls = requests.mock.calls.length;
+    const scope = () => within(panel).getByLabelText("Alternatives context");
+    expect(scope().textContent).toContain("Mon, Oct 12");
+    fireEvent.click(screen.getByRole("button", { name: "Plan" }));
+    const step = within(screen.getByRole("region", { name: "Plan details" })).getByRole("button", { name: "View details for ADD Bravo Center" });
+    step.focus(); fireEvent.click(step);
+    act(() => frames.splice(0).forEach(frame => frame(0)));
+    expect(scope().textContent).toContain("Thu, Oct 15");
+    expect(scope().textContent).toContain("ADD Bravo Center");
+    const detail = within(panel).getByRole("region", { name: "Player details for Bravo Center" });
+    expect(document.activeElement).toBe(detail);
+    fireEvent.click(within(detail).getByRole("button", { name: "Close player details" }));
+    act(() => frames.splice(0).forEach(frame => frame(0)));
+    expect(scope().textContent).not.toContain("ADD Bravo Center");
+    expect(document.activeElement).toBe(step);
+    expect(within(panel).queryByRole("region", { name: "Player details for Bravo Center" })).toBeNull();
+    expect(localStorage.getItem(activeKey())).toBe(prior);
+    expect(requests.mock.calls.length).toBe(calls);
+  });
+
+  it.each([
+    ["outside", "2026-10-22T18:00:00Z", "Thu, Oct 22 is outside the current planning dates; the selected day has not changed."],
+    ["skipped", "2026-10-15T18:00:00Z", "Thu, Oct 15 is skipped by your current plan start; the selected day has not changed."],
+  ] as const)("CW474 R3 explains an unavailable step date (%s) without navigating or changing the plan", async (kind, effectiveAt, message) => {
+    const workspace = seedFutureDisplayWorkspace();
+    const candidate = { ...player, id: "fixture-candidate", name: "Bravo Center", availability: "manager_available" as const, eligibilityVerified: true };
+    workspace.manualPlayers.push(candidate);
+    workspace.intent.steps = [{ id: "fixture-step", type: "add", playerId: candidate.id, at: effectiveAt, effectiveAt, conditional: false, dependsOn: [] }];
+    localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    const evaluated: PlanningSnapshot[] = [];
+    planningState.evaluate = (snapshot, intent) => { evaluated.push(snapshot); return planRoster(snapshot, intent); };
+    const requests = vi.fn((url: string) => Promise.resolve({ ok: url.includes("/data?"), json: async () => ({ success: true, data: { ...data, players: [player, candidate] } }) }));
+    vi.stubGlobal("fetch", requests);
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frames.push(callback); return frames.length; });
+    render(<RosterScheduleOptimizer />);
+    await waitFor(() => expect(planningTimeText()).toBeTruthy());
+    if (kind === "skipped") {
+      fireEvent.click(screen.getByRole("button", { name: "By position" }));
+      const slider = screen.getByRole("slider", { name: "Plan from day" });
+      fireEvent.pointerDown(slider); fireEvent.change(slider, { target: { value: "4" } }); fireEvent.pointerUp(slider);
+      await waitFor(() => expect(evaluated.at(-1)?.context.startDate).toBe("2026-10-16"));
+    }
+    await act(async () => {});
+    const panel = screen.getByRole("region", { name: "Candidates and detail" });
+    const scope = () => within(panel).getByLabelText("Alternatives context");
+    const visibleDay = kind === "skipped" ? "Fri, Oct 16" : "Mon, Oct 12";
+    expect(scope().textContent).toContain("Selected day: " + visibleDay);
+    const prior = localStorage.getItem(activeKey()), calls = requests.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Plan" }));
+    const step = within(screen.getByRole("region", { name: "Plan details" })).getByRole("button", { name: "View details for ADD Bravo Center" });
+    step.focus(); fireEvent.click(step);
+    const detail = within(panel).getByRole("region", { name: "Player details for Bravo Center" });
+    const scroll = vi.fn(); detail.scrollIntoView = scroll;
+    act(() => frames.splice(0).forEach(frame => frame(0)));
+    expect(scope().textContent).toContain("Selected day: " + visibleDay);
+    expect(scope().textContent).toContain("ADD Bravo Center");
+    expect(scope().textContent).toContain(message);
+    expect(document.activeElement).toBe(detail); expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+    fireEvent.click(within(detail).getByRole("button", { name: "Close player details" }));
+    act(() => frames.splice(0).forEach(frame => frame(0)));
+    expect(scope().textContent).not.toContain(message);
+    expect(document.activeElement).toBe(step);
+    expect(localStorage.getItem(activeKey())).toBe(prior); expect(requests.mock.calls.length).toBe(calls);
+  });
+
+  it("CW1161 names availability separately and points a manual manager to existing candidate inputs without verifying league defaults", async () => {
+    pinMidweek(); vi.stubGlobal("innerWidth", 1440);
+    const candidate = { ...player, id: "unconfirmed-player", name: "Bravo Center", eligibilityVerified: true };
+    const workspace = defaultWorkspace(MIDWEEK);
+    workspace.manualPlayers = [player, candidate]; workspace.roster = [{ playerId: player.id, position: "bench" }];
+    localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: url.includes("/data?"), json: async () => ({ success: true, data: { ...data, players: [player, candidate] } }) })));
+    render(<RosterScheduleOptimizer />);
+    await waitFor(() => expect(planningTimeText()).toBeTruthy());
+    nextSteps();
+    const status = () => screen.getByLabelText("Availability readiness");
+    expect(status().textContent).toContain("No candidates are marked available");
+    expect(status().textContent).not.toContain("Ready");
+    const heading = screen.getByRole("heading", { name: "Best Fit Available" });
+    const scroll = vi.fn(); heading.scrollIntoView = scroll;
+    fireEvent.click(within(status()).getByRole("button", { name: "Review availability" }));
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: "nearest" }));
+    expect(document.activeElement).toBe(heading);
+    expect(screen.getByRole("region", { name: "Candidates and detail" }).className).toContain("mobileActive");
+    openSetupTab("Filters"); fireEvent.click(screen.getByRole("button", { name: "All players" }));
+    const candidateButton = await screen.findByRole("button", { name: /^Bravo Center/ });
+    fireEvent.click(within(candidateButton.closest("[data-rso-candidate-id]")!).getByRole("button", { name: "Mark available" }));
+    await waitFor(() => expect(status().textContent).toContain("1 candidate marked available"));
+    expect(screen.getAllByText("Confirm manual lineup settings", { exact: true }).length).toBeGreaterThan(0);
+  });
+
+  it.each(["expired", "recomputing", "failed refresh"] as const)("CW1161 R2 never calls retained complete schedule and manual availability current during %s", async state => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-14T16:00:00Z"));
+    vi.stubGlobal("innerWidth", 1440);
+    const candidate = { ...player, id: "readiness-candidate", name: "Bravo Center", availability: "manager_available" as const, eligibilityVerified: true };
+    const workspace = defaultWorkspace();
+    workspace.manualPlayers = [{ ...player, eligibilityVerified: true }, candidate]; workspace.roster = [{ playerId: player.id, position: "bench" }];
+    writeWorkspace(localStorage, workspace, [], null);
+    planningState.evaluate = planRoster;
+    const initial = { kind: "baseline" as const, sourceId: "readiness-rate", policyVersion: "fixture", released: true,
+      playerId: 1, nhlPlayerId: 1, seasonId: 20262027, teamId: 1, targetKey: "GOALS", unit: "count" as const,
+      basis: "per_appearance" as const, mean: 1, participationIntegrated: false, cutoffAt: "2026-10-14T14:00:00Z",
+      issuedAt: "2026-10-14T15:00:00Z", expiresAt: "2026-10-14T17:00:00Z", catalogExpiresAt: "2026-10-14T16:00:01Z",
+      sourceWatermark: "original", scheduleRevision: "original", rosterRevision: "original" };
+    const receipt: PlanningData = { ...data, players: [player, candidate], games: [{ id: "readiness-game", date: "2026-10-14", startsAt: null, teamAbbreviation: "CAR", opponent: "NYR", home: true, status: "scheduled" }],
+      evidence: { schedule: { source: "fixture", asOf: "2026-10-14T16:00:00Z", seasonId: 20262027, completeness: "complete", limitations: [] } }, baselineSources: [initial] };
+    let mode: "initial" | "pending" | "failed" = "initial";
+    let pendingCalled = 0; let release: undefined | (() => void);
+    const requests = vi.fn((url: string) => {
+      if (!url.includes("/data?")) return Promise.resolve({ ok: false, json: async () => ({}) });
+      if (mode === "pending") { pendingCalled++; return new Promise<{ ok: boolean; json: () => Promise<unknown> }>(resolve => {
+        release = () => resolve({ ok: false, json: async () => ({ success: false, error: "Synthetic readiness refresh failed" }) });
+      }); }
+      if (mode === "failed") return Promise.resolve({ ok: false, json: async () => ({ success: false, error: "Synthetic readiness refresh failed" }) });
+      return Promise.resolve({ ok: true, json: async () => ({ success: true, data: receipt }) });
+    });
+    vi.stubGlobal("fetch", requests);
+    render(<RosterScheduleOptimizer />);
+    const advance = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    await advance(); nextSteps();
+    const availability = () => screen.getByLabelText("Availability readiness");
+    const schedule = () => screen.getByText("Schedule analysis", { exact: true }).closest("li")!;
+    expect(availability().textContent).toContain("Ready");
+    expect(availability().textContent).toContain("1 candidate marked available");
+    expect(schedule().textContent).toContain("Ready");
+    const original = localStorage.getItem(activeKey());
+    await advance(1000);
+    expect(screen.getByRole("button", { name: "Reload projections" })).toBeTruthy();
+    if (state !== "expired") {
+      mode = state === "recomputing" ? "pending" : "failed";
+      fireEvent.click(screen.getByRole("button", { name: "Reload projections" }));
+      await advance();
+      if (state === "recomputing") expect(pendingCalled).toBeGreaterThan(0);
+      else expect(screen.getAllByText("Synthetic readiness refresh failed").length).toBeGreaterThan(0);
+    }
+    nextSteps();
+    expect(availability().textContent).toContain("Waiting");
+    expect(availability().textContent).not.toContain("1 candidate marked available");
+    expect(schedule().textContent).toContain("Waiting");
+    expect(schedule().textContent).not.toContain("The shared schedule is complete");
+    expect(localStorage.getItem(activeKey())).toBe(original);
+    if (release) { release(); await advance(); }
+  });
+
   it.each([
     { source: "roster", width: 390 },
     { source: "compact", width: 1440 },
@@ -2883,6 +3148,69 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(screen.getByRole("region", { name: "Candidates and detail" }).className).toContain("mobileActive");
     expect(screen.getByRole("region", { name: "Candidates and detail" }).className).not.toContain("desktopHidden");
     expect(window.localStorage.getItem(activeKey())).toBe(stored);
+  });
+
+  it("CW910 rapid selected-player, date and context replacement keeps stored intent and never mutates network state", async () => {
+    vi.stubGlobal("innerWidth", 1440);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-05T15:00:00Z"));
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frames.push(callback); return frames.length; });
+    const bravo = { ...player, id: "fhfh:2", nhlId: 2, name: "Bravo Center" };
+    const charlie = { ...player, id: "fhfh:3", nhlId: 3, name: "Charlie Center" };
+    const workspace = defaultWorkspace();
+    workspace.context.leagueId = "first";
+    workspace.roster = [{ playerId: player.id, position: "bench" }];
+    workspace.manualPlayers = [player, bravo, charlie];
+    workspace.intent.protectedPlayerIds = [player.id];
+    workspace.intent.steps = [{ id: "kept-add", type: "add", playerId: bravo.id, at: "2026-10-08T12:00:00Z", effectiveAt: "2026-10-08T12:00:00Z", conditional: true, dependsOn: [] }];
+    workspace.lockedAssignments = [{ date: "2026-10-05", playerId: player.id, slotId: null }];
+    localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    const requests = vi.fn((url: string, _init?: RequestInit) => Promise.resolve({ ok: url.includes("/data?"), json: async () => ({ success: true, data: { ...data, players: [player, bravo, charlie] } }) }));
+    vi.stubGlobal("fetch", requests);
+    render(<RosterScheduleOptimizer />);
+    await screen.findByRole("button", { name: "Remove Alpha Center" });
+    await waitFor(() => expect(planningTimeText()).toBeTruthy());
+    await act(async () => {});
+    const stored = () => JSON.parse(localStorage.getItem(activeKey())!);
+    const unchanged = { intent: stored().intent, lockedAssignments: stored().lockedAssignments, roster: stored().roster };
+    expect(unchanged).toMatchObject({ intent: workspace.intent, lockedAssignments: workspace.lockedAssignments, roster: workspace.roster });
+
+    fireEvent.click(within(screen.getByRole("group", { name: "Workspace actions" })).getByRole("button", { name: "Matchup" }));
+    showByPlayer();
+    const slider = visibleScheduleSlider();
+    const initialReads = requests.mock.calls.length;
+    fireEvent.change(slider, { target: { value: "2" } });
+    fireEvent.change(slider, { target: { value: "3" } });
+    expect(stored()).toMatchObject(unchanged);
+    expect(requests.mock.calls).toHaveLength(initialReads);
+
+    openSetupTab("Filters"); fireEvent.click(screen.getByRole("button", { name: "All players" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Bravo Center/ }));
+    const first = screen.getByRole("region", { name: "Player details for Bravo Center" });
+    const firstScroll = vi.fn(); first.scrollIntoView = firstScroll;
+    fireEvent.click(screen.getByRole("button", { name: /^Charlie Center/ }));
+    const second = screen.getByRole("region", { name: "Player details for Charlie Center" });
+    const secondScroll = vi.fn(); second.scrollIntoView = secondScroll;
+    act(() => frames.splice(0).forEach(frame => frame(0)));
+    expect(screen.queryByRole("region", { name: "Player details for Bravo Center" })).toBeNull();
+    expect(firstScroll).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(second);
+    expect(secondScroll).toHaveBeenCalledWith({ block: "nearest" });
+    expect(stored()).toMatchObject(unchanged);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Bravo Center/ }));
+    const stale = screen.getByRole("region", { name: "Player details for Bravo Center" });
+    const staleScroll = vi.fn(); stale.scrollIntoView = staleScroll;
+    fireEvent.change(workspaceControl("textbox", "League name"), { target: { value: "second" } });
+    await waitFor(() => expect(stored().context.leagueId).toBe("second"));
+    act(() => frames.splice(0).forEach(frame => frame(0)));
+    expect(screen.queryByRole("region", { name: "Player details for Bravo Center" })).toBeNull();
+    expect(staleScroll).not.toHaveBeenCalled();
+    fireEvent.change(workspaceControl("textbox", "League name"), { target: { value: "first" } });
+    await waitFor(() => expect(stored().context.leagueId).toBe("first"));
+    expect(stored()).toMatchObject(unchanged);
+    expect(requests.mock.calls.every(([, init]) => !init?.method || ["GET", "HEAD"].includes(init.method.toUpperCase()))).toBe(true);
   });
 
   it.each(["manual", "yahoo"] as const)("reloads shared schedule data for %s without changing the selected plan or refreshing a provider", async provider => {
@@ -3518,6 +3846,22 @@ describe("RosterScheduleOptimizer workspace", () => {
 
   // Fantrax was the only provider reaching timed upkeep and its error path; it now never requests provider inputs
   // (the route answers 409 until its roster feed is qualified), so it explains why and leaves saved inputs untouched.
+  it("CW1161 R4 Fantrax saved roster never reports current availability or requests provider data", async () => {
+    pinMidweek(); authState.user = { id: "manager" };
+    const workspace = defaultWorkspace();
+    workspace.context = { ...workspace.context, provider: "fantrax", leagueId: "league", teamId: "team" };
+    workspace.roster = [{ playerId: player.id, position: "bench" }];
+    workspace.manualPlayers = [player, { ...player, id: "fixture-fantrax", availability: "manager_available" }];
+    writeWorkspace(localStorage, workspace, [], authState.user.id);
+    const requests = vi.fn((url: string) => Promise.resolve({ ok: !url.endsWith("/provider"), json: async () => url.includes("/data?") ? { success: true, data }
+      : url.endsWith("/access") ? { data: { eligible: true, capabilities: ["rso_sync", "rso_auto_upkeep"] } } : { data: null } }));
+    vi.stubGlobal("fetch", requests);
+    render(<RosterScheduleOptimizer />);
+    await waitFor(() => expect(requests.mock.calls.some(([url]) => url.endsWith("/access"))).toBe(true));
+    await waitFor(() => expect(nextSteps().getByLabelText("Availability readiness").textContent).toContain("Waiting"));
+    expect(requests.mock.calls.some(([url]) => url.endsWith("/provider"))).toBe(false);
+  });
+
   it("explains Fantrax's unavailable provider inputs without requesting them, reporting success or replacing saved inputs", async () => {
     authState.user = { id: "manager" };
     const workspace = defaultWorkspace();
@@ -4541,6 +4885,30 @@ describe("compact RSO schedule", () => {
     expect(bench.getAttribute("aria-expanded")).toBe("false");
     expect(document.querySelectorAll('tr[data-compact-row][hidden]')).toHaveLength(6);
     expect(JSON.stringify(input.intent)).toBe(before);
+  });
+  it("CW910 retains focus, selected steps and locks when collapsing Bench during rapid date replacement", () => {
+    const input = displayFixture();
+    input.intent.protectedPlayerIds = ["p14"];
+    input.intent.steps = [{ id: "kept-bench-step", type: "drop", playerId: "p19", at: "2026-10-08T12:00:00Z", effectiveAt: "2026-10-08T12:00:00Z", conditional: true, dependsOn: [] }];
+    input.snapshot.lockedAssignments = [{ date: input.date, playerId: "p14", slotId: null }];
+    const before = JSON.stringify(input);
+    const selectDate = vi.fn(), selectPlayer = vi.fn();
+    const props = { ...input, dates: scheduleWeek(input.date), today: input.date, selectDate, selectPlayer };
+    const view = render(<CompactSchedule {...props} />);
+    const bench = screen.getByRole("button", { name: /Bench 6/ });
+    bench.focus(); fireEvent.click(bench);
+    expect(bench.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(bench);
+    expect(document.querySelectorAll('tr[data-compact-row][hidden]')).toHaveLength(6);
+    view.rerender(<CompactSchedule {...props} date="2026-10-06" />);
+    view.rerender(<CompactSchedule {...props} date="2026-10-05" />);
+    const returnedBench = screen.getByRole("button", { name: /Bench 6/ });
+    expect(returnedBench.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(returnedBench);
+    expect(document.querySelectorAll('tr[data-compact-row][hidden]')).toHaveLength(6);
+    expect(JSON.stringify(input)).toBe(before);
+    expect(selectDate).not.toHaveBeenCalled();
+    expect(selectPlayer).not.toHaveBeenCalled();
   });
   it("bounds range keyboard navigation and synchronizes the selected header and day label", () => {
     const input = displayFixture();

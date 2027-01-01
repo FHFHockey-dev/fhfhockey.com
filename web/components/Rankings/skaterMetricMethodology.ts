@@ -1,3 +1,4 @@
+import {visitorSource,visitorSourceWarning} from "./visitorSource";
 import type {PlayerMatrixResponse} from "lib/rankings/playerMatrix";
 import type {ContextualRankingsResponse} from "lib/rankings/rankingTypes";
 import {getContextualRankingMetricDefinition, type ContextualRankingMetricKey} from "lib/rankings/metricDefinitions";
@@ -74,6 +75,7 @@ export function skaterMetricMethodology({filters,matrixData,explorerData,metricO
     ? `Min ${definition.sampleRequirements.minimumGp} GP · Min ${Math.round(definition.sampleRequirements.minimumToiSeconds / 60)}:00 TOI`
     : `Min ${filters.minGp} GP · Min ${Math.round((Number(filters.minToi) || 0) / 60)}:00 TOI`;
 
+  const source = filters.tab === "rankings" ? matrixSource : filters.tab === "metric_explorer" ? explorerSource : definition && "sourceTable" in definition ? (definition.sourceTable ?? "contextual ranking snapshots") : matrixSource;
   return {
     label: definition?.displayName ?? metricKey,
     strengthContext: composite ? undefined : (servedRequest?.strength ?? filters.strength) === "all" ? "All" : (servedRequest?.strength ?? filters.strength).toUpperCase(),
@@ -83,14 +85,8 @@ export function skaterMetricMethodology({filters,matrixData,explorerData,metricO
       ? `${servedRequest ? "" : "Selected: "}Min ${activeMinGp} GP · Min ${formatToiClock(activeMinToi)} TOI${servedRequest ? "" : " · Strength " + (filters.strength === "all" ? "All" : filters.strength.toUpperCase())}`
       : originalSample,
     ...(scopedMethodology && (servedRequest || composite) ? { applicableStrengths: composite ? "5V5" : definition?.applicableStrengthStates?.map(strength => strength === "all" ? "All" : strength.toUpperCase()).join(", ") || undefined } : {}),
-    source:
-      filters.tab === "rankings"
-        ? matrixSource
-        : filters.tab === "metric_explorer"
-          ? explorerSource
-          : definition && "sourceTable" in definition
-            ? (definition.sourceTable ?? "contextual ranking snapshots")
-            : matrixSource,
+    source,
+    visitorSource: visitorSource(source),
     sourceQualityFlags:
       filters.tab === "rankings"
         ? (matrixData?.meta.sourceQualityFlags ?? [
@@ -112,12 +108,7 @@ export function skaterMetricMethodology({filters,matrixData,explorerData,metricO
 
 // Keep the factual caveat, but use visitor names for known internal source identifiers.
 export function formatMethodologyNotes(keys: readonly string[]) {
-  return formatCaveats(keys)
-    .replaceAll("entity_metric_rankings", "published rankings")
-    .replaceAll("rolling_player_game_metrics", "rolling game data")
-    .replaceAll("skater_composite_ratings", "published composite ratings")
-    .replaceAll("team_unit_toi", "team unit-usage data")
-    .replaceAll("goalie_stats_unified", "goalie statistics");
+  return visitorSourceWarning(formatCaveats(keys));
 }
 
 export function methodologyHeaderText(contract:{denominator?:string;sample?:string;applicableStrengths?:string;strengthContext?:string;sourceQualityFlags:readonly string[];sourceWarnings:readonly string[]}) {

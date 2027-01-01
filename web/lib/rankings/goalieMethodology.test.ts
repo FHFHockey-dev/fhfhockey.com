@@ -166,6 +166,87 @@ describe("goalieMethodology", () => {
     expect(result.adjustedCoreNetshare).toBe(0);
   });
 
+  describe("CW2434 synthetic goalie start sequences", () => {
+    const coreGoalieIds = [901, 902];
+    const startsFor = (ids: number[]) => ids.map((goalieId, index) => ({
+      goalieId,
+      date: `2020-02-${String(index + 1).padStart(2, "0")}`,
+      started: true,
+    }));
+
+    it("CW2434 counts a two-goalie team without treating relief as a start", () => {
+      // Four starter games and one backup game, with one relief appearance.
+      const starts = [
+        ...startsFor([901, 901, 902, 901, 901]),
+        { goalieId: 902, date: "2020-02-01", started: false },
+      ];
+      const result = calculateAdjustedCoreNetshare({ coreGoalieIds, starts });
+      expect(result).toEqual({
+        coreStarts: 5, totalStarts: 5, excludedEmergencyStarts: 0,
+        adjustedCoreNetshare: 1, warnings: [],
+      });
+      const starterCount = starts.filter(row => row.started && row.goalieId === 901).length;
+      const backupCount = starts.filter(row => row.started && row.goalieId === 902).length;
+      expect([starterCount, backupCount]).toEqual([4, 1]);
+      expect(getGoalieDeploymentBucket(starterCount / result.totalStarts)).toBe("g1_workhorse");
+      expect(getGoalieDeploymentBucket(backupCount / result.totalStarts)).toBe("g2_backup");
+    });
+
+    it("CW2434 retains an alternating tandem's full start denominator", () => {
+      const starts = startsFor([901, 902, 901, 902, 901, 902]);
+      const result = calculateAdjustedCoreNetshare({ coreGoalieIds, starts });
+      expect(result).toEqual({
+        coreStarts: 6, totalStarts: 6, excludedEmergencyStarts: 0,
+        adjustedCoreNetshare: 1, warnings: [],
+      });
+      const shares = coreGoalieIds.map(id =>
+        starts.filter(row => row.started && row.goalieId === id).length / result.totalStarts
+      );
+      expect(shares).toEqual([0.5, 0.5]);
+      // Bucket classification is per supplied share; this does not assert a
+      // separate tie-breaking rule or infer unavailable roles.
+      expect(shares.map(getGoalieStartsShareBucket)).toEqual(["lead_tandem", "lead_tandem"]);
+    });
+
+    it.each([
+      ["empty", []],
+      ["relief only", [{ goalieId: 901, date: "2020-02-01", started: false }]],
+    ] as const)("CW2434 returns unknown for %s rather than zero core share", (_label, starts) => {
+      const result = calculateAdjustedCoreNetshare({ coreGoalieIds, starts });
+      expect(result).toEqual({
+        coreStarts: 0, totalStarts: 0, excludedEmergencyStarts: 0,
+        adjustedCoreNetshare: null, warnings: ["no_countable_starts_after_adjustment"],
+      });
+    });
+
+    it("CW2434 returns unknown when every credited start is an eligible emergency exclusion", () => {
+      const starts = startsFor([903, 903]).map(row => ({
+        ...row, isEmergencyCallup: true,
+        topTwoUnavailableGoalieIds: coreGoalieIds, absenceConfidence: "high" as const,
+      }));
+      const result = calculateAdjustedCoreNetshare({ coreGoalieIds, starts });
+      expect(result).toEqual({
+        coreStarts: 0, totalStarts: 0, excludedEmergencyStarts: 2,
+        adjustedCoreNetshare: null, warnings: ["no_countable_starts_after_adjustment"],
+      });
+    });
+
+    it("CW2434 keeps a third goalie's start when only one core identity is known", () => {
+      const result = calculateAdjustedCoreNetshare({
+        coreGoalieIds: [901],
+        starts: [
+          ...startsFor([901]),
+          { goalieId: 903, date: "2020-02-02", started: true, isEmergencyCallup: true,
+            topTwoUnavailableGoalieIds: [901], absenceConfidence: "high" },
+        ],
+      });
+      expect(result).toEqual({
+        coreStarts: 1, totalStarts: 2, excludedEmergencyStarts: 0,
+        adjustedCoreNetshare: 0.5, warnings: ["core_goalie_ids_missing_top_two_context"],
+      });
+    });
+  });
+
   describe("Vollman Quality Start (decision 40)", () => {
     const start = (saves: number, shotsAgainst: number, goalsAgainst = shotsAgainst - saves) => ({
       started: true, saves, shotsAgainst, goalsAgainst,

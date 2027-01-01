@@ -22,6 +22,7 @@ const {
   loadPlayersForSnapshotMock,
   resolveSeasonIdMock,
   buildScoreMock,
+  loadConfigMock,
   upsertScoresMock,
   supabaseFromMock,
   scoreUpsertMock,
@@ -33,6 +34,7 @@ const {
   loadPlayersForSnapshotMock: vi.fn(),
   resolveSeasonIdMock: vi.fn(),
   buildScoreMock: vi.fn(),
+  loadConfigMock: vi.fn(),
   upsertScoresMock: vi.fn(),
   supabaseFromMock: vi.fn(),
   scoreUpsertMock: vi.fn(),
@@ -87,9 +89,7 @@ vi.mock("lib/sustainability/score", async () => {
 });
 
 vi.mock("lib/sustainability/config", () => ({
-  loadActiveSustainabilityConfig: vi.fn().mockResolvedValue({
-    configRevision: 7, modelVersion: "synthetic-v1", configHash: "synthetic-config", weights: {}
-  })
+  loadActiveSustainabilityConfig: loadConfigMock
 }));
 
 import handler from "../../../../../pages/api/v1/sustainability/rebuild-score";
@@ -116,6 +116,7 @@ describe("/api/v1/sustainability/rebuild-score", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    loadConfigMock.mockResolvedValue({ configRevision: 7, modelVersion: "synthetic-v1", configHash: "synthetic-config", weights: {} });
     vi.stubGlobal("fetch", () => { throw new Error("Unexpected network request"); });
     resolveSeasonIdMock.mockResolvedValue(20252026);
     const ids = Array.from({ length: 600 }, (_, index) => index + 1);
@@ -295,13 +296,18 @@ describe("/api/v1/sustainability/rebuild-score", () => {
 
   it("persists every player and window across all runAll batches with complete distribution receipts", async () => {
     const ids = prepareSuccessfulPopulation();
+    const weights = { luck: { shp: -2, oishp: -3, ipp: -4, ppshp: -5 }, skill: { ixg60: 2, icf60: 3, hdcf60: 4 } };
+    loadConfigMock.mockResolvedValue({ configRevision: 7, modelVersion: "synthetic-v1", configHash: "synthetic-config", weights });
     const res = createMockRes();
     await rebuildScoreHandler({ query: { snapshot_date: "2026-10-19", runAll: "true", limit: "250", verify_sample: "0" } } as any, res);
+    expect(buildScoreMock.mock.calls).toHaveLength(4004);
+    expect(buildScoreMock.mock.calls.every(call => call[6] === weights && call[7]?.modelVersion === "synthetic-v1" && call[7]?.configHash === "synthetic-config")).toBe(true);
 
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({ success: true, run_all: true, dry: false, processed_players: 1001, batches_processed: 5, rows_built: 4004, rows_upserted: 4004, write_chunks: 11, distribution_snapshots_persisted: 4 });
     const persisted = scoreUpsertMock.mock.calls.flatMap(([rows]) => rows);
     expectCompletePopulation(persisted, ids);
+    expect(persisted.every(row => row.model_version === "synthetic-v1" && row.config_hash === "synthetic-config")).toBe(true);
     expect(scoreUpsertMock.mock.calls.map(([rows]) => rows.length)).toEqual([...Array(10).fill(400), 4]);
     for (const [, options] of scoreUpsertMock.mock.calls) expect(options.onConflict).toBe("player_id,snapshot_date,window_code");
     expect(distributionUpsertMock).toHaveBeenCalledOnce();
@@ -317,8 +323,12 @@ describe("/api/v1/sustainability/rebuild-score", () => {
 
   it("builds the complete runAll population and quintiles in dry-run mode without database writes", async () => {
     const ids = prepareSuccessfulPopulation();
+    const weights = { luck: { shp: -6, oishp: -7, ipp: -8, ppshp: -9 }, skill: { ixg60: 6, icf60: 7, hdcf60: 8 } };
+    loadConfigMock.mockResolvedValue({ configRevision: 7, modelVersion: "synthetic-v1", configHash: "synthetic-config", weights });
     const res = createMockRes();
     await rebuildScoreHandler({ query: { snapshot_date: "2026-10-19", runAll: "true", limit: "250", verify_sample: "0", dry: "true" } } as any, res);
+    expect(buildScoreMock.mock.calls).toHaveLength(4004);
+    expect(buildScoreMock.mock.calls.every(call => call[6] === weights)).toBe(true);
 
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({ success: true, dry: true, processed_players: 1001, batches_processed: 5, rows_built: 4004, rows_upserted: 0, write_chunks: 0, distribution_snapshots_persisted: 0, distribution_drift: null });

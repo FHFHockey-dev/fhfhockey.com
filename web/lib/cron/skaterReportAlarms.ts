@@ -1,9 +1,11 @@
-export type SkaterReportAlarms = { gaps: string; totals: string; gapsRecentAlarm: boolean };
+import { unavailableDailyCoverage, type CoverageRead } from "./dailySourceCoverage";
+
+export type SkaterReportAlarms = { gaps: string; totals: string; gapsRecentAlarm: boolean } & CoverageRead;
 
 const GAP_UNKNOWN = "NST skater source gaps: couldn't be checked.";
 const TOTAL_UNKNOWN = "NHL skater season totals: couldn't be checked.";
 export const unavailableSkaterAlarms = (): SkaterReportAlarms => ({
-  gaps: GAP_UNKNOWN, totals: TOTAL_UNKNOWN, gapsRecentAlarm: false,
+  gaps: GAP_UNKNOWN, totals: TOTAL_UNKNOWN, gapsRecentAlarm: false, ...unavailableDailyCoverage(),
 });
 
 const asCount = (value: unknown): number | null =>

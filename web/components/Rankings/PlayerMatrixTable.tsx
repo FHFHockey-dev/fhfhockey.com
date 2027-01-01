@@ -1,3 +1,5 @@
+import RowMetricDetails from "./RowMetricDetails";
+import { visitorSource } from "./visitorSource";
 import SkaterRoleObservation from "./SkaterRoleObservation";
 import type {
   PlayerMatrixMetricCell,
@@ -19,11 +21,10 @@ import {
   getScoreTileTone,
 } from "./matrixScoreFormatting";
 
-import { formatCaveats } from "./caveatLabels";
 import ScoreText from "./ScoreText";
 import ScrollRegion from "./ScrollRegion";
 import { matrixRankBasis } from "./skaterRankBasis";
-import {matrixMethodologyFilters, methodologyHeaderText, skaterMetricMethodology, type SkaterMethodologyFilters} from "./skaterMetricMethodology";
+import {matrixMethodologyFilters, methodologyHeaderText, formatMethodologyNotes, skaterMetricMethodology, type SkaterMethodologyFilters} from "./skaterMetricMethodology";
 
 import styles from "styles/Rankings.module.scss";
 
@@ -114,7 +115,7 @@ function metricCellTitle(
     cell.gamesKnown ? gamesKnownNote(cell.gamesKnown) : null,
     cell.availabilityReason,
     cell.sourceQualityFlags.length > 0
-      ? `Caveats: ${formatCaveats(cell.sourceQualityFlags)}`
+      ? `Caveats: ${formatMethodologyNotes(cell.sourceQualityFlags)}`
       : null,
   ].filter(Boolean);
   return parts.join(" | ");
@@ -171,6 +172,7 @@ function MatrixMetricCell({
     ? styles.scoreToneMuted
     : getScoreTileTone(rank.percentile);
   const showValue = displayMode === "metric_value";
+  const lowRawSample = showValue && !unavailable && cell.rawValue != null && cell.formattedValue != null && cell.sampleConfidence === "low";
   // BEAST is a tier only the top players earn; a scored player without one is not missing data.
   const noBeastTier =
     cell.metricKey === "beast_tier" &&
@@ -207,16 +209,17 @@ function MatrixMetricCell({
   }
 
   return (
-    <td className={`${styles.matrixMetricScoreCell}${cell.metricKey === "sax_percentage" ? " " + styles.saxMetricCell : ""}`}>
+    <td className={`${styles.matrixMetricScoreCell}${cell.metricKey === "sax_percentage" ? " " + styles.saxMetricCell : showValue && cell.metricKey === "offense_rating" ? " " + styles.offenseMetricCell : ""}`}>
       {showValue ? (
         <span
-          className={`${styles.metricValueTile} ${toneClass}${cell.availabilityState !== "planned" && (unavailable || cell.formattedValue == null) ? " " + styles.matrixMissingValue : ""}`}
+          className={`${styles.metricValueTile} ${toneClass}${lowRawSample ? " " + styles.metricValueLowSample : ""}${cell.availabilityState !== "planned" && (unavailable || cell.formattedValue == null) ? " " + styles.matrixMissingValue : ""}`}
           title={title}
           aria-label={`${cell.fullLabel} value ${
             unavailable ? "not available" : (cell.formattedValue ?? "not available")
-          }`}
+          }${lowRawSample ? " · Low sample" : ""}`}
         >
           {cell.availabilityState === "planned" ? "N/A" : unavailable ? "Not available" : (cell.formattedValue ?? "Not available")}
+          {lowRawSample ? <small>Low sample</small> : null}
         </span>
       ) : (
         <div
@@ -418,6 +421,33 @@ function Row({
     mode: rankMode,
   });
   const playerName = row.entity.name ?? `Player ${row.entity.id}`;
+  const active = row.metrics[row.sort.metricKey];
+  // Match the exact renderer's scoped rank fallback.
+  const published = active ? scopedRank({
+    rankScopes: active.rankScopes,
+    fallbackRank: active.rank,
+    fallbackPercentile: active.percentile,
+    fallbackPeerCount: active.qualifiedPeerCount,
+    mode: rankMode,
+  }) : undefined;
+  const available = active?.availabilityState === "available" && !active.availabilityReason;
+  const staleSource = available &&
+    payload.meta.latestAvailableSnapshotDate != null &&
+    active?.snapshotDate != null &&
+    active.snapshotDate !== payload.meta.latestAvailableSnapshotDate;
+  const source = visitorSource(active ? getContextualRankingMetricDefinition(active.metricKey)?.sourceTable : null);
+  const details = [
+    active ? active.fullLabel : "Selected metric unavailable",
+    `Value: ${available ? active?.formattedValue ?? "N/A" : "N/A"}`,
+    `Rank ${available && published?.rank != null ? published.rank : "N/A"} · Percentile ${available && published ? formatSkaterPercentile(published.percentile, published.qualifiedPeerCount) : "N/A"}`,
+    `Sample: ${row.sample.gamesPlayed == null ? "unavailable" : row.sample.gamesPlayed + " games"}${row.sample.toiPerGameSeconds != null ? ", " + formatToiClock(row.sample.toiPerGameSeconds) + " per game" : ""}`,
+    ...(available && active?.rawValue != null && active.sampleConfidence === "low" ? ["Low sample"] : []),
+    ...(source ? [`Source: ${source}${active?.snapshotDate ? " · Snapshot " + active.snapshotDate : ""}`] : []),
+    ...(staleSource ? ["Snapshot is older than latest available matrix snapshot"] : []),
+    ...(active?.availabilityReason ? [active.availabilityReason] : []),
+    ...(published ? [skaterPeerCaution(published.qualifiedPeerCount)].filter((line): line is string => Boolean(line)) : []),
+  ];
+
   return (
     <tr className={selected ? styles.selectedMatrixRow : undefined}>
       <td className={styles.stickyRankCell}>
@@ -473,6 +503,7 @@ function Row({
             <DeploymentBadges deployment={row.deployment} />
           </span>
         </div>
+        <RowMetricDetails name={playerName} lines={details} />
       </td>
       <td className={styles.sampleCell}>{row.sample.gamesPlayed ?? "-"}</td>
       <ToiCell sample={row.sample} strength={payload.request.strength} />
@@ -570,9 +601,9 @@ export default function PlayerMatrixTable({
         <table
           className={`${styles.matrixTable} ${density === "compact" ? styles.matrixCompact : ""}`}
         >
-          {payload?.meta.metricColumns.some(column => column.metricKey === "sax_percentage") ? <colgroup>
+          {payload?.meta.metricColumns.some(column => column.metricKey === "sax_percentage" || (displayMode === "metric_value" && column.metricKey === "offense_rating")) ? <colgroup>
             <col span={4} />
-            {payload.meta.metricColumns.map(column => <col key={column.metricKey} data-metric={column.metricKey} className={column.metricKey === "sax_percentage" ? styles.saxMetricColumn : undefined} />)}
+            {payload.meta.metricColumns.map(column => <col key={column.metricKey} data-metric={column.metricKey} className={column.metricKey === "sax_percentage" ? styles.saxMetricColumn : displayMode === "metric_value" && column.metricKey === "offense_rating" ? styles.offenseMetricColumn : undefined} />)}
           </colgroup> : null}
           <thead>
             <tr>

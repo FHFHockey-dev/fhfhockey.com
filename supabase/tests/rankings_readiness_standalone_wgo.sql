@@ -35,6 +35,25 @@ declare
   receipt jsonb;
   nov17 constant timestamptz := '2026-11-18 07:32:53Z';
 begin
+  -- CW1477: inclusive 1..14-day catch-up scope. Valid season and dates;
+  -- this checks the scope gate, not readiness of the other synthetic inputs.
+  receipt := public.read_rankings_publication_readiness(20262027, '2026-11-14', '2026-11-14');
+  if receipt->>'status' is distinct from 'blocked' or receipt->>'reason' is distinct from 'invalid_scope' then
+    raise exception '0-day cutoff must be invalid_scope: %', receipt;
+  end if;
+  receipt := public.read_rankings_publication_readiness(20262027, '2026-11-14', '2026-11-15');
+  if receipt->>'status' is null or receipt->>'reason' is not distinct from 'invalid_scope' then
+    raise exception '1-day cutoff must pass the scope gate: %', receipt;
+  end if;
+  receipt := public.read_rankings_publication_readiness(20262027, '2026-11-14', '2026-11-28');
+  if receipt->>'status' is null or receipt->>'reason' is not distinct from 'invalid_scope' then
+    raise exception '14-day cutoff must pass the scope gate: %', receipt;
+  end if;
+  receipt := public.read_rankings_publication_readiness(20262027, '2026-11-14', '2026-11-29');
+  if receipt->>'status' is distinct from 'blocked' or receipt->>'reason' is distinct from 'invalid_scope' then
+    raise exception '15-day cutoff must be invalid_scope: %', receipt;
+  end if;
+
   -- Standalone receipts with matching digests make the gap ready at the unchanged readyAt.
   if public.wgo_skater_date_digest('2026-11-17')->>'rows' <> '504' then
     raise exception 'fixture date does not hold 504 rows';

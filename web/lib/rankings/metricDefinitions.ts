@@ -924,7 +924,7 @@ const CONTEXTUAL_RANKING_METRIC_DEFINITION_INPUTS = [
     entityType: "skater",
     category: "Regression",
     description: "Current results compared with historical or blended baseline results.",
-    formulaDescription: "100 * current results / baseline results",
+    formulaDescription: "Ratio: 100 × current / baseline (positive baseline); signed difference: 100 + 100 × (current − baseline) / scale (positive scale). Limit each component to 0–200, then take the weighted average of available components with positive weights. A score is shown only when all required weight is present and the baseline passes its checks.",
     higherIsBetter: false,
     defaultStrengthState: "all",
     defaultPeerGroup: "position",

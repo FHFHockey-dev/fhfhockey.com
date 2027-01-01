@@ -68,13 +68,15 @@ vi.mock("lib/nst/teamRepairCoverage.server", async importOriginal => ({
   readTeamRepairCoverage: readTeamRepairCoverageMock,
 }));
 import { classifyTeamRepairDay } from "lib/nst/teamRepairCoverage.server";
+import { calendarDigest } from "lib/cron/dailySourceCoverage";
+import type { TeamRepairCoverage } from "lib/nst/teamRepairCoverage.server";
 vi.mock("lib/nst/goalieFreshness.server", () => ({ readGoalieFreshness: readGoalieFreshnessMock }));
 vi.mock("lib/cron/xPollerHealth.server", () => ({ readPollerHealth: readPollerHealthMock }));
 vi.mock("lib/cron/tweetReviewBacklog.server", () => ({ readTweetBacklog: readTweetBacklogMock }));
 const { readForgeServingHealthMock } = vi.hoisted(() => ({ readForgeServingHealthMock: vi.fn() }));
 vi.mock("lib/cron/forgeServingHealth.server", () => ({ readForgeServingHealth: readForgeServingHealthMock }));
 const { readSkaterReportAlarmsMock } = vi.hoisted(() => ({
-  readSkaterReportAlarmsMock: vi.fn(async () => ({ gaps: "NST skater source gaps: couldn't be checked.",
+  readSkaterReportAlarmsMock: vi.fn(async (): Promise<any> => ({ gaps: "NST skater source gaps: couldn't be checked.",
     totals: "NHL skater season totals: couldn't be checked.", gapsRecentAlarm: false }))
 }));
 vi.mock("lib/cron/skaterReportAlarms.server", () => ({ readSkaterReportAlarms: readSkaterReportAlarmsMock }));
@@ -190,10 +192,16 @@ describe("/api/v1/db/cron-report", () => {
       nst_team_pk: i === 3 && specialHoles ? ["AAA", "BBB"] : specialHoles && [2, 11, 12, 13, 14].includes(i) ? ["BBB"] : [],
     })), newestStoredDate: { nst_team_all: "2026-03-19", nst_team_5v5: "2026-03-19", nst_team_pp: "2026-03-19", nst_team_pk: "2026-03-19" } };
   }
+  function stageTeamFixture(fixture:TeamRepairCoverage, calendarOverride?:Record<string,string|null>){
+    readTeamRepairCoverageMock.mockResolvedValueOnce(fixture);
+    readSkaterReportAlarmsMock.mockResolvedValueOnce({gaps:"gaps",totals:"totals",gapsRecentAlarm:false,
+      teamCalendar:calendarOverride??Object.fromEntries(fixture.days.map(day=>[day.date,calendarDigest(day.expected,day.opponents)])),
+      coverage:{warning:false,lines:["synthetic daily coverage"]}});
+  }
   const teamSeason = { state: "in_season", seasonId: 20252026, today: "2026-03-20", activeFrom: "2025-09-01", activeUntil: "2026-06-30" };
   it.each([10, 11])("reports actual team coverage independently, freeze iff >10 (%s)", async allMissing => {
     loadNhlSeasonWindowMock.mockResolvedValueOnce(teamSeason);
-    readTeamRepairCoverageMock.mockResolvedValueOnce(teamCoverageFixture(allMissing));
+    stageTeamFixture(teamCoverageFixture(allMissing));
     // No NST writer audit, including no authoritative freeze receipt.
     const res = createMockRes();
     await handler({ method: "GET" } as any, res);
@@ -220,7 +228,7 @@ describe("/api/v1/db/cron-report", () => {
     const fixture={days:["2026-03-19",...missing].map(date=>classifyTeamRepairDay(date,["AAA","BBB"],{AAA:"BBB",BBB:"AAA"},{
       nst_team_all:[],nst_team_5v5:missing.includes(date)?["BBB"]:[],nst_team_pp:[],nst_team_pk:[]
     })),newestStoredDate:{}};
-    readTeamRepairCoverageMock.mockResolvedValueOnce(fixture);
+    stageTeamFixture(fixture);
     const res=createMockRes();await handler({method:"GET"} as any,res);
     const report=cronAuditEmailMock.mock.calls.at(-1)?.[0].teamStatsWarning;
     expect(report.lines.find((line:string)=>line.startsWith("nst_team_5v5: manual fill"))).toBe("nst_team_5v5: manual fill needed for 2026-03-05, 2026-02-18, 2026-02-17, 2025-10-02.");
@@ -234,7 +242,7 @@ describe("/api/v1/db/cron-report", () => {
     const fixture={days:["2026-03-19","2025-12-02",...missing.slice().reverse()].map(date=>classifyTeamRepairDay(date,["AAA","BBB"],{AAA:"BBB",BBB:"AAA"},{
       nst_team_all:[],nst_team_5v5:missing.includes(date)?["BBB"]:[],nst_team_pp:[],nst_team_pk:[]
     })),newestStoredDate:{}};
-    readTeamRepairCoverageMock.mockResolvedValueOnce(fixture);
+    stageTeamFixture(fixture);
     const res=createMockRes();await handler({method:"GET"} as any,res);
     const report=cronAuditEmailMock.mock.calls.at(-1)?.[0].teamStatsWarning;
     expect(report.lines.find((line:string)=>line.startsWith("nst_team_5v5: manual fill"))).toBe("nst_team_5v5: manual fill needed for 10 days: 2025-11-21 to 2025-11-25, 2025-11-27 to 2025-12-01.");
@@ -245,7 +253,7 @@ describe("/api/v1/db/cron-report", () => {
     const fixture={days:["2026-03-19","2025-11-27","2025-11-25"].map(date=>classifyTeamRepairDay(date,["AAA","BBB"],{AAA:"BBB",BBB:"AAA"},{
       nst_team_all:[],nst_team_5v5:[],nst_team_pp:[],nst_team_pk:[]
     })),newestStoredDate:{}};
-    readTeamRepairCoverageMock.mockResolvedValueOnce(fixture);
+    stageTeamFixture(fixture);
     const res=createMockRes();await handler({method:"GET"} as any,res);
     const report=cronAuditEmailMock.mock.calls.at(-1)?.[0].teamStatsWarning;
     expect(report.lines.some((line:string)=>line.includes("manual fill"))).toBe(false);expect(report.warning).toBe(false);
@@ -255,7 +263,7 @@ describe("/api/v1/db/cron-report", () => {
     const fixture={days:["2026-03-19","2026-02-17"].map(date=>classifyTeamRepairDay(date,["AAA","BBB"],{AAA:"BBB",BBB:"AAA"},{
       nst_team_all:date==="2026-02-17"?["BBB"]:[],nst_team_5v5:[],nst_team_pp:[],nst_team_pk:[]
     })),newestStoredDate:{}};
-    readTeamRepairCoverageMock.mockResolvedValueOnce(fixture);
+    stageTeamFixture(fixture);
     const res=createMockRes();await handler({method:"GET"} as any,res);
     const report=cronAuditEmailMock.mock.calls.at(-1)?.[0].teamStatsWarning;
     expect(report.lines).toContain("nst_team_all: older repair frozen on purpose, fill only with the study owner's conditions and TJ's yes; missing dates: 2026-02-17.");
@@ -272,7 +280,7 @@ describe("/api/v1/db/cron-report", () => {
         nst_team_all:missingTeams,nst_team_5v5:missingTeams,nst_team_pp:missingTeams,nst_team_pk:missingTeams
       });
     }),newestStoredDate:{}};
-    readTeamRepairCoverageMock.mockResolvedValueOnce(fixture);
+    stageTeamFixture(fixture);
     const res=createMockRes();await handler({method:"GET"} as any,res);
     const report=cronAuditEmailMock.mock.calls.at(-1)?.[0].teamStatsWarning;
     const dates="6 days: 2025-11-21 to 2025-11-25, 2025-11-27.";
@@ -286,12 +294,12 @@ describe("/api/v1/db/cron-report", () => {
     const d=fixture.days[10]!;
     d.complete.nst_team_all=false;
     Object.assign(d,{unknown:{nst_team_all:true}});
-    readTeamRepairCoverageMock.mockResolvedValueOnce(fixture);
+    stageTeamFixture(fixture);
     const res=createMockRes();await handler({method:"GET"} as any,res);
     const result=cronAuditEmailMock.mock.calls.at(-1)?.[0].teamStatsWarning;
     expect(result.warning).toBe(true);
     expect(result.lines.join("\n")).toContain("nst_team_all: unknown stored coverage for 2026-03-09.");
-    expect(result.lines.join("\n")).toContain("nst_team_all frozen; 11 missing played days");
+    expect(result.lines.join("\n")).toContain("nst_team_all frozen; 10 missing played days and 1 unknown played days");
     expect(result.lines.join("\n")).toContain("nst_team_5v5: newest complete played day 2026-03-17");
   });
   it("says coverage unknown rather than no games if the independent team read fails", async () => {
@@ -304,27 +312,92 @@ describe("/api/v1/db/cron-report", () => {
     expect(res.statusCode).toBe(200);
     expect(res.body.counts.auditFailures).toBe(0);
   });
-  it.each([1, 2, 3])("waits until day 3 for a team coverage warning when no prior complete day exists (%s played dates)", async count => {
+  it.each([1, 2, 3])("retains the freshness count and immediately warns on a known played-date hole (%s played dates)", async count => {
     loadNhlSeasonWindowMock.mockResolvedValueOnce(teamSeason);
     const fixture = { days: Array.from({ length: count }, (_, i) => classifyTeamRepairDay(
       `2026-03-${19 - i}`, ["AAA", "BBB"], { AAA: "BBB", BBB: "AAA" }, {
         nst_team_all: ["BBB"], nst_team_5v5: [], nst_team_pp: [], nst_team_pk: [],
       })), newestStoredDate: { nst_team_all: "2026-03-19", nst_team_5v5: "2026-03-19", nst_team_pp: "2026-03-19", nst_team_pk: "2026-03-19" } };
-    readTeamRepairCoverageMock.mockResolvedValueOnce(fixture);
+    stageTeamFixture(fixture);
     const res = createMockRes(); await handler({ method: "GET" } as any, res);
     const report = cronAuditEmailMock.mock.calls.at(-1)?.[0].teamStatsWarning;
-    expect(report.warning).toBe(count === 3);
+    expect(report.warning).toBe(true);
+    expect(report.lines.join("\n")).toContain("known incomplete recent played dates");
     expect(report.lines).toContain(`nst_team_all: newest complete played day none; ${count} played days behind.`);
     expect(res.body.counts.auditFailures).toBe(0);
     expect(res.statusCode).toBe(200);
   });
-  it("does not warn when every newest complete day is at most two played dates behind, or pretend unknown is zero", async () => {
+  it("shows known incomplete recent dates even below the separate day-3 freshness threshold", async () => {
     loadNhlSeasonWindowMock.mockResolvedValueOnce(teamSeason);
     const fixture = teamCoverageFixture(2, false);
-    readTeamRepairCoverageMock.mockResolvedValueOnce(fixture);
+    stageTeamFixture(fixture);
     const res = createMockRes(); await handler({ method: "GET" } as any, res);
-    expect(cronAuditEmailMock.mock.calls.at(-1)?.[0].teamStatsWarning.warning).toBe(false);
+    expect(cronAuditEmailMock.mock.calls.at(-1)?.[0].teamStatsWarning.warning).toBe(true);
     expect(res.statusCode).toBe(200);
+  });
+  it.each(["new count","older gap","older totals"] as const)("%s failure preserves the four existing team lines and freeze, with one honest scope note",async failed=>{
+    loadNhlSeasonWindowMock.mockResolvedValueOnce(teamSeason);
+    const fixture=teamCoverageFixture(11);
+    // T63 older ALL hole must retain its distinct owner/TJ freeze wording.
+    fixture.days.at(-1)!.complete.nst_team_all=false;
+    readTeamRepairCoverageMock.mockResolvedValueOnce(fixture);
+    const available=Object.fromEntries(fixture.days.map(day=>[day.date,calendarDigest(day.expected,day.opponents)]));
+    readSkaterReportAlarmsMock.mockResolvedValueOnce({
+      gaps:failed==="older gap"?"NST skater source gaps: couldn't be checked.":"gaps",
+      totals:failed==="older totals"?"NHL skater season totals: couldn't be checked.":"totals",
+      gapsRecentAlarm:false,teamCalendar:failed==="new count"?null:available,
+      coverage:{warning:failed==="new count",lines:["synthetic coverage"]}
+    });
+    const res=createMockRes();await handler({method:"GET"} as any,res);
+    const result=cronAuditEmailMock.mock.calls.at(-1)?.[0].teamStatsWarning;
+    for(const table of ["nst_team_all","nst_team_5v5","nst_team_pp","nst_team_pk"])
+      expect(result.lines.some((line:string)=>line.startsWith(table+": newest complete played day"))).toBe(true);
+    expect(result.lines.join(" ")).toContain("nst_team_all frozen; 11 missing played days");
+    expect(result.lines.join(" ")).toContain("older repair frozen on purpose, fill only with the study owner's conditions and TJ's yes");
+    expect(result.lines.filter((line:string)=>line.includes("not cross-checked today"))).toHaveLength(1);
+    expect(result.lines.join(" ")).not.toContain("Unverified played team cohort");
+    expect(readTeamRepairCoverageMock).toHaveBeenCalledTimes(1);
+    expect(res.body.counts.auditFailures).toBe(0);
+  });
+  it.each([true,false])("keeps T55 reciprocal PP/PK eligibility tied to complete 5v5 on the same expected cohort (%s)",async complete5v5=>{
+    loadNhlSeasonWindowMock.mockResolvedValueOnce(teamSeason);
+    const fixture={days:[classifyTeamRepairDay("2026-03-19",["AAA","BBB","CCC","DDD"],{AAA:"BBB",BBB:"AAA",CCC:"DDD",DDD:"CCC"},{
+      nst_team_all:[],nst_team_5v5:complete5v5?[]:["AAA"],nst_team_pp:["AAA"],nst_team_pk:["BBB"]
+    })],newestStoredDate:{}};
+    stageTeamFixture(fixture);
+    const res=createMockRes();await handler({method:"GET"} as any,res);
+    const result=cronAuditEmailMock.mock.calls.at(-1)?.[0].teamStatsWarning;
+    expect(result.lines).toContain("nst_team_pp: newest complete played day "+(complete5v5?"2026-03-19; 0":"none; 1")+" played days behind.");
+    expect(result.lines).toContain("nst_team_pk: newest complete played day "+(complete5v5?"2026-03-19; 0":"none; 1")+" played days behind.");
+    expect(result.warning).toBe(!complete5v5);
+    expect(readTeamRepairCoverageMock).toHaveBeenCalledTimes(1);
+  });
+  it("unverified team schedule is unknown, never a false manual repair; private digest is not returned",async()=>{
+    loadNhlSeasonWindowMock.mockResolvedValueOnce(teamSeason);
+    const fixture=teamCoverageFixture(11);
+    const digest="f".repeat(64);
+    stageTeamFixture(fixture,Object.fromEntries(fixture.days.map(day=>[day.date,digest])));
+    const res=createMockRes();await handler({method:"GET"} as any,res);
+    const props=cronAuditEmailMock.mock.calls.at(-1)?.[0];
+    expect(props.teamStatsWarning.warning).toBe(true);
+    expect(props.teamStatsWarning.lines.join(" ")).toContain("Unverified played team cohort");
+    expect(props.teamStatsWarning.lines.join(" ")).not.toContain("manual fill");
+    expect(res.body.skaterAlarms.coverage.lines).toContain("synthetic daily coverage");
+    expect(JSON.stringify(res.body)).not.toContain(digest);
+    expect(props.skaterAlarms.teamCalendar).toBeUndefined();
+    expect(readTeamRepairCoverageMock).toHaveBeenCalledTimes(1);
+  });
+  it.each([0,4,11,15])("freeze uses all job-owned played days even if %s second-calendar dates disagree", async excluded=> {
+    loadNhlSeasonWindowMock.mockResolvedValueOnce(teamSeason);
+    const fixture=teamCoverageFixture(11,false);
+    const calendar=Object.fromEntries(fixture.days.map((day,i)=>[day.date,i<excluded?"f".repeat(64):calendarDigest(day.expected,day.opponents)]));
+    stageTeamFixture(fixture,calendar);
+    const res=createMockRes();await handler({method:"GET"} as any,res);
+    const result=cronAuditEmailMock.mock.calls.at(-1)?.[0].teamStatsWarning;
+    expect(result.warning).toBe(true);
+    expect(result.lines).toContain("nst_team_all frozen; 11 missing played days in the last 30 days; newest stored day 2026-03-19.");
+    expect(result.lines.some((line:string)=>line.includes("Unverified played team cohort"))).toBe(excluded>0);
+    expect(readTeamRepairCoverageMock).toHaveBeenCalledTimes(1);
   });
   it.each([true, false])("reports two independent skater alarm lines while retaining existing report outcome (recent=%s)", async recent => {
     loadNhlSeasonWindowMock.mockResolvedValueOnce({ state: "in_season", seasonId: 20252026,

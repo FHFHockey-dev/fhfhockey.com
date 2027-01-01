@@ -38,38 +38,37 @@ export default adminOnly(withCronJobAudit(withNhlOffSeasonSkip(async (req, res) 
     let gameIds: number[] = [];
 
     if (gameIdParam === "all") {
-      // Step 1: Get the most recent game_date from pp_timeframes
-      const { data: ppData, error: ppError } = await supabase
-        .from("pp_timeframes")
-        .select("game_date")
-        .order("game_date", { ascending: false })
-        .limit(1);
+      // The previous 14 Eastern calendar dates, through yesterday.
+      // The stored state may predate a late game; NHL confirms OFF before storage.
+      const today = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
+      }).format(new Date());
+      const firstDay = new Date(`${today}T00:00:00Z`);
+      firstDay.setUTCDate(firstDay.getUTCDate() - 14);
 
-      if (ppError) throw ppError;
-
-      let lastProcessedDate: string | null = null;
-
-      if (ppData && ppData.length > 0) {
-        lastProcessedDate = ppData[0].game_date;
-      }
-
-      // Step 2: Fetch games after the lastProcessedDate up to today
-      const gamesQuery = supabase
+      const { data, error } = await supabase
         .from("games")
-        .select("id, homeTeamId") // Corrected column names
+        .select("id, game_schedule_state")
         .eq("seasonId", season.seasonId)
-        .eq("type", 2) // Regular season games only
-        .lte("date", new Date().toISOString().split("T")[0]); // Correct date format
-
-      if (lastProcessedDate) {
-        gamesQuery.gt("date", lastProcessedDate);
-      }
-
-      const { data, error } = await gamesQuery;
+        .eq("type", 2)
+        .gte("date", firstDay.toISOString().split("T")[0])
+        .lt("date", today)
+        .order("date", { ascending: false })
+        .order("id", { ascending: true });
 
       if (error) throw error;
-
-      gameIds = data.map((game: any) => game.id);
+      const eligibleIds = (data as { id: number; game_schedule_state: string | null }[]).filter(game =>
+        !["PPD", "SUSP", "CNCL"].includes(game.game_schedule_state ?? "")
+      ).map(game => game.id);
+      if (eligibleIds.length > 0) {
+        const { data: stored, error: storedError } = await supabase
+          .from("pp_timeframes")
+          .select("game_id")
+          .in("game_id", eligibleIds);
+        if (storedError) throw storedError;
+        const present = new Set((stored as { game_id: number }[]).map(row => row.game_id));
+        gameIds = eligibleIds.filter(id => !present.has(id)).slice(0, 16);
+      }
     } else {
       // Single gameId
       gameIds = [Number(gameIdParam)];

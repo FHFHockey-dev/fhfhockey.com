@@ -35,6 +35,31 @@ describe("CronAuditEmail", () => {
     expect(additions?.[1]).toContain("couldn&#x27;t be checked");
     expect(withAlarms.replace(/<div data-skater-alarm="(?:gaps|totals)"[^>]*>[^<]*<\/div>/g, "")).toBe(existing);
   });
+  it("adds one compact Nightly data block, not the underlying coverage log, and leaves other email content unchanged",()=>{
+    const props={audits:[],sinceDate:"2026-11-01T13:00:00Z",summary:{auditRuns:1,auditSuccesses:1,auditFailures:0,auditUnknown:0,totalRowsUpserted:0,totalFailedRows:0}};
+    const alarms={gaps:"old gaps",totals:"old totals",gapsRecentAlarm:false};
+    const before=renderToStaticMarkup(<CronAuditEmail {...props} skaterAlarms={alarms}/>);
+    const after=renderToStaticMarkup(<CronAuditEmail {...props} skaterAlarms={{...alarms,coverage:{warning:true,lines:["underlying count only; not finality"],displayLines:["Nightly data: 16 of 17 tables complete through Thu, Dec 31; 1 needs attention.","Power-play timeframes (pp_timeframes): missing Thu, Dec 31."]}}}/>);
+    expect(after).toContain("Nightly data");
+    expect(after).toContain("Power-play timeframes (pp_timeframes): missing Thu, Dec 31.");
+    expect(after).not.toContain("underlying count only");
+    const start=after.indexOf('<div data-daily-source-coverage="true"');
+    const end=after.indexOf("</div></div>",start);
+    const added=start>=0&&end>=0?after.slice(start,end+"</div></div>".length):undefined;
+    expect(added).toBeDefined();
+    expect(added).toMatch(/color:/);
+    expect(after.replace(added!,"")).toBe(before);
+  });
+  it("complete and neutral special-team summaries use one line without yellow",()=>{
+    const props={audits:[],sinceDate:"2026-11-01T13:00:00Z",summary:{auditRuns:1,auditSuccesses:1,auditFailures:0,auditUnknown:0,totalRowsUpserted:0,totalFailedRows:0}};
+    for(const message of ["Nightly data: all 17 tables complete through Thu, Dec 31.","Nightly data: 15 of 17 tables complete through Dec 31; 2 cannot be checked fully (nights without a power play)."]){
+      const result=render(<CronAuditEmail {...props} skaterAlarms={{gaps:"old gaps",totals:"old totals",gapsRecentAlarm:false,coverage:{warning:false,lines:["raw details"],displayLines:[message]}}}/>);
+      const block=result.container.querySelector("[data-daily-source-coverage]")!;
+      expect(block.textContent).toBe(message);
+      expect(block.getAttribute("style")).not.toContain("color:");
+      result.unmount();
+    }
+  });
   it.each([true, false])("colors only the gap line, preserving the rest of the email (recent=%s)", recent => {
     const props = { audits: [], sinceDate: "2026-11-01T13:00:00Z",
       summary: { auditRuns: 0, auditSuccesses: 0, auditFailures: 0, auditUnknown: 0,

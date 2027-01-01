@@ -215,15 +215,15 @@ describe("PlayerSnapshotPanel", () => {
     expect(screen.getByText("Offense Rating")).toBeTruthy();
     expect(screen.getByText("91.4")).toBeTruthy();
     expect(
-      screen.getByText(/Offense Rating: 0–100 score from deployment-peer component percentiles \(not itself a percentile\), from skater_composite_ratings/),
+      screen.getByText(/Offense Rating: 0–100 score based on percentiles compared with an unverified comparison group \(not a percentile itself\), from FHFH composite ratings/),
     ).toBeTruthy();
     expect(
-      screen.getByText(/Defensive Impact in Context: context-influenced 0–100 defensive score \(not a percentile\) from skater_composite_ratings/),
+      screen.getByText(/Defensive Impact in Context: context-influenced 0–100 defensive score \(not a percentile\) from FHFH composite ratings/),
     ).toBeTruthy();
     expect(screen.getByText("BEAST+ · 88.6")).toBeTruthy();
     expect(
       screen.getByText(
-        /MCM Score: fantasy multi-category composite from skater_composite_ratings.*At 5-on-5, power-play points don't count/,
+        /MCM Score: fantasy multi-category composite from FHFH composite ratings.*At 5-on-5, power-play points don't count/,
       ),
     ).toBeTruthy();
     expect(screen.getByText("Results Luck Index")).toBeTruthy();
@@ -716,4 +716,22 @@ it("does not claim best or no weakness when every percentile is suppressed", () 
   expect(section("Profile Read").queryByText(/Best live signal/)).toBeNull();
   expect(section("Weak Spots").getByText(/Weak spots cannot be ruled out/)).toBeTruthy();
   expect(within(bar("Hidden only")).getByText("N/A")).toBeTruthy();
+});
+
+it("T68 offense score describes the actual returned cohort, not the display selection", () => {
+  for(const [type,key,label] of [["all_skaters","all_skaters","all skaters"],["deployment","L2","skaters with similar on-ice roles"],["position","F","skaters in the same position group"],["team","1","skaters on the same team"],[undefined,undefined,"an unverified comparison group"]] as const){
+    const next=structuredClone(payload);
+    Object.assign(next.rows[0].composite!,{peerGroupType:type,peerGroupKey:key});
+    const view=render(<PlayerSnapshotPanel payload={next} selectedPlayerId={1}/>);
+    expect(screen.getByText("91.4")).toBeTruthy();
+    expect(screen.getByText(new RegExp("0–100 score based on percentiles compared with "+label+" \\(not a percentile itself\\)"))).toBeTruthy();
+    view.unmount();
+  }
+});
+
+it("H672 visitor composite snapshot does not expose internal source or method identifiers", () => {
+  render(<PlayerSnapshotPanel payload={payload} selectedPlayerId={1}/>);
+  const panel=screen.getByLabelText("Player snapshot");
+  expect(panel.textContent).toContain("FHFH composite ratings");
+  expect(panel.textContent).not.toMatch(/skater_composite_ratings|contextual_composites_v1/);
 });

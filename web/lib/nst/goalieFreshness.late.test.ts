@@ -13,14 +13,14 @@ function fixture(){
     rows.wgo_goalie_stats.push(...["H","R"].map((home_road,n)=>({game_id:id,date,season_id:20262027,goalie_id:n+1,games_played:1,home_road,team_abbreviation:home_road==="H"?"AAA":"BBB"})));
   }
   for(const t of tables)rows[t]=dates.flatMap(date_scraped=>[1,2].map(player_id=>({date_scraped,player_id,season:20262027,hd_shots_against:0})));
-  const errors=new Set<string>(), calls:string[]=[];
+  const errors=new Set<string>(), calls:string[]=[], inDates:string[][]=[];
   const client={rpc:()=>({abortSignal:()=>Promise.resolve({data:{version:1,enabled:false,configurationKnown:true,reviewRequired:false,pending:0,held:0,inFlight:0,noProgressWindows:0,lastCommitAt:null,datasets:[]},error:null})}),
     from(t:string){let a=0,b=10000;const filters:Array<(x:any)=>boolean>=[];
       const c:any={select:()=>c,eq:(k:string,v:any)=>{filters.push(x=>x[k]===v);return c;},gte:(k:string,v:any)=>{filters.push(x=>x[k]>=v);return c;},lte:(k:string,v:any)=>{filters.push(x=>x[k]<=v);return c;},
-        in:(k:string,v:any[])=>{filters.push(x=>v.includes(x[k]));return c;},order:()=>c,limit:(n:number)=>{b=n;return c;},range:(x:number,y:number)=>{a=x;b=y+1;return c;},abortSignal:()=>{calls.push(t);const data=(rows[t]??[]).filter(x=>filters.every(f=>f(x)));return Promise.resolve({data:errors.has(t)?null:data.slice(a,b),count:data.length,error:errors.has(t)?{message:"offline"}:null});},then:(yes:any,no:any)=>c.abortSignal().then(yes,no)};
+        in:(k:string,v:any[])=>{if(k==="date"||k==="date_scraped")inDates.push(v);filters.push(x=>v.includes(x[k]));return c;},order:()=>c,limit:(n:number)=>{b=n;return c;},range:(x:number,y:number)=>{a=x;b=y+1;return c;},abortSignal:()=>{calls.push(t);const data=(rows[t]??[]).filter(x=>filters.every(f=>f(x)));return Promise.resolve({data:errors.has(t)?null:data.slice(a,b),count:data.length,error:errors.has(t)?{message:"offline"}:null});},then:(yes:any,no:any)=>c.abortSignal().then(yes,no)};
       return c;
     }} as unknown as SupabaseClient;
-  return {rows,client,errors,calls};
+  return {rows,client,errors,calls,inDates};
 }
 const read=(client:SupabaseClient)=>readGoalieFreshness({client,now,season:{state:"in_season",seasonId:20262027},sourceDeadlineAt:now.getTime()+15000,writerAuditPresent:true});
 describe("T48 persisted ten-table report",()=>{
@@ -39,6 +39,42 @@ describe("T48 persisted ten-table report",()=>{
     expect(warning).toContain("2027-01-02 5v5Rates");expect(warning).toContain("partial");
     expect(warning).toContain("2027-01-08 ppCounts: empty; can be correct.");
     expect(r.status).toBe("warning");expect(warning).not.toContain("2027-01-09 ppRates");
+  });
+  it("reports age 2–14 only, labels older dates unchecked and never requests or reports an age 31 hole",async()=>{
+    const f=fixture(), old="2026-12-10";
+    f.rows.games.push({...f.rows.games[0],id:2026020099,date:old,startTime:old+"T00:00:00Z",game_state_observed_at:old+"T03:00:00Z"});
+    f.rows.wgo_goalie_stats.push(...f.rows.wgo_goalie_stats.filter(x=>x.date===dates[0]).map(x=>({...x,date:old,game_id:2026020099})));
+    for(const table of tables.slice(1)) f.rows[table].push(...[1,2].map(player_id=>({date_scraped:old,player_id,season:20262027,hd_shots_against:0})));
+    // A recent legitimate core hole remains useful and must not be dropped.
+    f.rows[tables[0]]=f.rows[tables[0]].filter(row=>row.date_scraped!==dates[0]);
+    const r=await read(f.client);
+    expect(r.warnings).toContain(dates[0]+" 5v5Counts: missing; no more automatic tries.");
+    expect(r.warnings.filter(line=>line==="older than 14 days: not checked here")).toHaveLength(1);
+    expect(r.warnings.join("\n")).not.toContain(old+" 5v5Counts");
+    expect(f.inDates.flat().includes(old)).toBe(false);
+    expect(f.inDates.flat().includes("2026-12-26")).toBe(false); // age 15
+    expect(f.inDates.flat().includes("2026-12-27")).toBe(true); // age 14
+    expect(f.inDates.flat().includes("2027-01-08")).toBe(true); // age 2
+    expect(f.inDates.flat().includes("2027-01-09")).toBe(false); // native yesterday separately
+    expect(f.inDates.flat().some(date=>date>="2026-10-04"&&date<="2026-10-06")).toBe(false);
+  });
+
+  it("keeps the original single late-reader scope; age 15 is not requested even when a calendar row is absent",async()=>{
+    const f=fixture();
+    await read(f.client);
+    expect(f.inDates.flat()).not.toContain("2026-12-26");
+    expect(f.inDates.flat()).toContain("2026-12-27");
+    expect(f.inDates.flat()).toContain("2027-01-08");
+    expect(f.inDates.flat()).not.toContain("2027-01-09");
+  });
+
+  it("existing report cap does not certify the affected dataset, but other known holes remain visible",async()=>{
+    const f=fixture();
+    f.rows[tables[0]]=Array.from({length:2001},(_,i)=>({date_scraped:dates[0],player_id:i+1,season:20262027}));
+    f.rows[tables[1]]=f.rows[tables[1]].filter(row=>row.date_scraped!==dates[0]);
+    const r=await read(f.client);
+    expect(r.warnings).toContain(dates[0]+" 5v5Counts: unknown; no more automatic tries.");
+    expect(r.warnings).toContain(dates[0]+" 5v5Rates: missing; no more automatic tries.");
   });
   it("failed read is explicitly unknown, not a missing row; unknown game not falsely called played",async()=>{
     const f=fixture();f.errors.add(tables[7]);f.rows.games[0].game_state="LIVE";

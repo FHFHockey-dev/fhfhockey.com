@@ -62,6 +62,7 @@ export type RankingsFilterState = {
   displayMode: "percentile" | "raw_rank" | "both" | "metric_value";
   // Desktop matrix layout: compact heatmap cells (default) or the detailed tiles.
   density: "compact" | "detailed";
+  rankMode?: "overall" | "deployment"; // legacy callers omit the display-only mode
   metricGroups: string;
   metricColumns: string;
   page: string;
@@ -140,6 +141,7 @@ export const DEFAULT_RANKINGS_FILTERS: RankingsFilterState = {
   sourceQuality: "all",
   displayMode: "both",
   density: "compact",
+  rankMode: "overall",
   metricGroups: "",
   metricColumns: "",
   page: "1",
@@ -201,6 +203,14 @@ const DEPLOYMENT_OPTIONS = [
 function queryValue(value: QueryValue) {
   if (Array.isArray(value)) return value[0] ?? "";
   return value ?? "";
+}
+
+// Canonical URL integers, checked before the request; retain zero minima.
+function safeQueryInteger(value: QueryValue, fallback: string, min: number, max = Number.MAX_SAFE_INTEGER) {
+  const raw = queryValue(value);
+  if (!/^\d+$/.test(raw)) return fallback;
+  const number = Number(raw);
+  return Number.isSafeInteger(number) && number >= min && number <= max ? String(number) : fallback;
 }
 
 export function isValidDeploymentForPosition(
@@ -410,8 +420,8 @@ export function normalizeRankingsFilters(
     metric: getContextualRankingMetricDefinition(queryValue(query.metric))
       ? (queryValue(query.metric) as ContextualRankingMetricKey)
       : DEFAULT_RANKINGS_FILTERS.metric,
-    minGp: queryValue(query.min_gp) || defaultMinGpForWindow(window),
-    minToi: queryValue(query.min_toi) || DEFAULT_RANKINGS_FILTERS.minToi,
+    minGp: safeQueryInteger(query.min_gp, defaultMinGpForWindow(window), 0),
+    minToi: safeQueryInteger(query.min_toi, DEFAULT_RANKINGS_FILTERS.minToi, 0),
     team: queryValue(query.team),
     search: queryValue(query.search).trim().slice(0, 80),
     sort,
@@ -420,16 +430,10 @@ export function normalizeRankingsFilters(
     goalieMetric: parseGoalieMetric(queryValue(query.goalie_metric)),
     goalieRole: parseGoalieRole(queryValue(query.goalie_role)),
     goalieStrength: queryValue(query.goalie_strength) === "all" ? "all" : "5v5",
-    goalieMinStarts: /^\d+$/.test(queryValue(query.goalie_min_starts))
-      ? queryValue(query.goalie_min_starts)
-      : DEFAULT_RANKINGS_FILTERS.goalieMinStarts,
-    goalieMinShots: /^\d+$/.test(queryValue(query.goalie_min_shots))
-      ? queryValue(query.goalie_min_shots)
-      : DEFAULT_RANKINGS_FILTERS.goalieMinShots,
+    goalieMinStarts: safeQueryInteger(query.goalie_min_starts, DEFAULT_RANKINGS_FILTERS.goalieMinStarts, 0),
+    goalieMinShots: safeQueryInteger(query.goalie_min_shots, DEFAULT_RANKINGS_FILTERS.goalieMinShots, 0),
     teamMetric: parseTeamMetric(queryValue(query.team_metric)),
-    teamMinGp: /^\d+$/.test(queryValue(query.team_min_gp))
-      ? queryValue(query.team_min_gp)
-      : DEFAULT_TEAM_MIN_GP,
+    teamMinGp: safeQueryInteger(query.team_min_gp, DEFAULT_TEAM_MIN_GP, 0),
     matrixSortDirection: parseMatrixDirection(queryValue(query.sort_direction)),
     sampleConfidence: parseSampleConfidence(
       queryValue(query.sample_confidence),
@@ -437,16 +441,17 @@ export function normalizeRankingsFilters(
     sourceQuality: parseSourceQuality(queryValue(query.source_quality)),
     displayMode: parseDisplayMode(queryValue(query.display)),
     density: queryValue(query.density) === "detailed" ? "detailed" : "compact",
+    rankMode: queryValue(query.rank_mode) === "deployment" ? "deployment" : "overall",
     metricGroups: parseCsvFilter(queryValue(query.groups), (entry) =>
       MATRIX_METRIC_GROUPS.some((group) => group.key === entry),
     ),
     metricColumns: parseCsvFilter(queryValue(query.columns), (entry) =>
       Boolean(getMatrixMetricColumn(entry)),
     ),
-    page: queryValue(query.page) || DEFAULT_RANKINGS_FILTERS.page,
+    page: safeQueryInteger(query.page, DEFAULT_RANKINGS_FILTERS.page, 1, 100),
     pageSize: parsePageSize(queryValue(query.page_size)),
-    selectedPlayerId: queryValue(query.selected_player),
-    selectedGoalieId: queryValue(query.selected_goalie),
+    selectedPlayerId: safeQueryInteger(query.selected_player, "", 1),
+    selectedGoalieId: safeQueryInteger(query.selected_goalie, "", 1),
     selectedTeam: queryValue(query.selected_team).toUpperCase(),
   };
   if (!isValidDeploymentForPosition(next.deployment, next.position)) {

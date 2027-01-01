@@ -117,8 +117,18 @@ describe("the chosen plan's drop is the selected drop", () => {
     await use(); expect(shown()).toEqual(names("Weak Holder"));
     await settle(); expect(shown()).toEqual(names("Weak Holder"));
     fireEvent.click(screen.getByRole("button", { name: "Undo" })); expect(shown()).toEqual(names("Early Star"));
+    expect(screen.getByText("Last change undone.")).toBeTruthy();
     fireEvent.click(within(screen.getByRole("region", { name: "Plan details" })).getByRole("button", { name: "Remove" }));
     await settle(); expect(shown()).toEqual(["Suggested drop Early Star", ["Early Star"], "Early Star"]);
+  });
+  it("CW886 confirms removal only once the selected step is removed", async () => {
+    mount(CLASH); await plans("DROP Early Star"); await use();
+    expect(shown()).toEqual(names("Early Star"));
+    expect(screen.queryByText("Step removed.")).toBeNull();
+    fireEvent.click(within(screen.getByRole("region", { name: "Plan details" })).getByRole("button", { name: "Remove" }));
+    await settle();
+    expect(shown()).toEqual(["Suggested drop Early Star", ["Early Star"], "Early Star"]);
+    expect(screen.getByText("Step removed.")).toBeTruthy();
   });
   it("lets a Drop box ticked afterward win, and returns to the chosen plan when it is unticked", async () => {
     mount(CLASH); await plans("DROP Early Star"); await use();

@@ -214,7 +214,7 @@ export const RESULTS_LUCK_INDEX_CONTRACT = {
   centeredAt: 100,
   directionality: "higher_is_hotter_or_luckier",
   formula:
-    "100 * current_results_signal / frozen_baseline_results_signal",
+    "Ratio: 100 × current / baseline (positive baseline); signed difference: 100 + 100 × (current − baseline) / scale (positive scale). Limit each component to 0–200, then take the weighted average of available components with positive weights. A score is shown only when all required weight is present and the baseline passes its checks.",
   currentResultsSignal:
     "weighted blend of verified rolling goals_above_expected, sax_percentage, ipp, and on-ice shooting context for the selected window",
   baseline:

@@ -1,3 +1,5 @@
+import { DAILY_COVERAGE_SQL } from "./dailySourceCoverageSql";
+import { assessDailyCoverage, dayValid } from "./dailySourceCoverage";
 import { Client, type ClientConfig } from "pg";
 import { parse as parsePgConnectionString } from "pg-connection-string";
 import { assessGapAlarm, formatTotalsAlarm, unavailableSkaterAlarms, type SkaterReportAlarms } from "./skaterReportAlarms";
@@ -245,6 +247,15 @@ export async function readSkaterAlarmsWithClient(
     ));
     result.totals = formatTotalsAlarm((await select(TOTAL_SQL, [scope.seasonId, scope.firstDate, scope.today, scope.nowIso,
       scope.dailyReceipt, scope.totalsReceipt, scope.dailyCutoff])).rows);
+    // One additional counts-only SELECT, on the same read-only connection and
+    // residual 12-second budget. No retry, new connection or extra scan of the
+    // existing skater-gap family. Keep both old lines on a late failure.
+    if (dayValid(scope.firstDate) && dayValid(scope.today) && scope.firstDate < scope.today &&
+        Date.parse(scope.today) - Date.parse(scope.firstDate) <= 366 * 86_400_000) {
+      Object.assign(result, assessDailyCoverage(
+        (await select(DAILY_COVERAGE_SQL, [scope.seasonId, scope.firstDate, scope.today])).rows,
+        scope.firstDate, scope.today));
+    }
     await within(() => client.query("ROLLBACK")); // SELECT-only transaction; close also rolls back if interrupted.
   } catch {
     // Preserve a completed earlier line; do not retry an uncertain query or disclose raw PG messages.

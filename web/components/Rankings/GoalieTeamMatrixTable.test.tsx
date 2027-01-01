@@ -823,3 +823,138 @@ it("T56 gives truthful PP unit coverage, not a guarantee; leaves 5v5 wording int
   expect(screen.getByLabelText(/PP1\/PP2 Share.*Recorded PP unit usage; 20 games with a recorded share; latest 2026-06-13. Full coverage not verified\./)).toBeTruthy();
   expect(screen.getByLabelText(/Fwd Top Load.*Line usage complete; 20 resolved games/)).toBeTruthy();
 });
+
+it("T68 goalie row explanation shows only already-loaded value, rank, sample and source", () => {
+  const onSelectGoalie=vi.fn();
+  render(<GoalieMatrixTable payload={goaliePayload} isLoading={false} selectedGoalieId={31} onSelectGoalie={onSelectGoalie} onSortMetric={vi.fn()} onPageChange={vi.fn()} onPageSizeChange={vi.fn()}/>);
+  const button=screen.getByRole("button",{name:"Explain Test Goalie"});
+  fireEvent.click(button);
+  const detail=screen.getByRole("region",{name:"Explanation for Test Goalie"});
+  expect(detail.textContent).toContain(".925");
+  expect(detail.textContent).toContain("Rank 3");
+  expect(detail.textContent).toContain("88%");
+  expect(detail.textContent).toContain("Source");
+  expect(onSelectGoalie).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  expect(screen.queryByRole("region",{name:"Explanation for Test Goalie"})).toBeNull();
+});
+it("T68 team row explanation withholds small-group percentile while retaining the actual metric", () => {
+  const fixture=structuredClone(teamPayload);
+  const cell=fixture.rows[0].metrics.off_rating;
+  cell.qualifiedPeerCount=4;
+  const onSelectTeam=vi.fn();
+  render(<TeamMatrixTable payload={fixture} isLoading={false} selectedTeam="TST" onSelectTeam={onSelectTeam} onSortMetric={vi.fn()} onPageChange={vi.fn()} onPageSizeChange={vi.fn()}/>);
+  fireEvent.click(screen.getByRole("button",{name:"Explain Test Team"}));
+  const detail=screen.getByRole("region",{name:"Explanation for Test Team"});
+  expect(detail.textContent).toContain("N/A");
+  expect(detail.textContent).not.toContain("84%");
+  expect(detail.textContent).toContain(cell.formattedValue!);
+  expect(detail.textContent).toContain("Source");
+  expect(onSelectTeam).not.toHaveBeenCalled();
+});
+
+describe("T68 R2 row explanation qualification parity", () => {
+  function goalieDetails(sampleMinimumMet: boolean, percentile: number | null, stale = false) {
+    const payload = structuredClone(goaliePayload);
+    const row=payload.rows[0];
+    row.sample.minimumSampleMet=sampleMinimumMet;
+    row.metrics.save_percentage.percentile=percentile;
+    if(stale) payload.meta.latestAvailableSnapshotDate="2090-01-01";
+    render(<GoalieMatrixTable payload={payload} isLoading={false} selectedGoalieId={31} onSelectGoalie={vi.fn()} onSortMetric={vi.fn()} onPageChange={vi.fn()} onPageSizeChange={vi.fn()}/>);
+    fireEvent.click(screen.getByRole("button",{name:"Explain Test Goalie"}));
+    return screen.getByRole("region",{name:"Explanation for Test Goalie"}).textContent!;
+  }
+  it("does not expose partial goalie raw/rank when the existing tile is source pending", () => {
+    const detail=goalieDetails(true,null);
+    expect(detail).toContain("Value: N/A");
+    expect(detail).toContain("Rank N/A · Percentile N/A");
+    expect(detail).not.toContain(".925");
+    expect(detail).toContain("Source pending");
+  });
+  it("keeps the existing below-floor raw observation but no rank/percentile", () => {
+    const detail=goalieDetails(false,null);
+    expect(detail).toContain("Value: .925");
+    expect(detail).toContain("Rank N/A · Percentile N/A");
+    expect(detail).toContain("Insufficient sample");
+  });
+  it("reports the existing stale goalie snapshot source state", () => {
+    const detail=goalieDetails(true,88.4,true);
+    expect(detail).toContain("Value: .925");
+    expect(detail).toContain("Rank 3 · Percentile 88%");
+    expect(detail).toContain("Stale source");
+  });
+  it("does not expose partial team raw/rank when the existing tile is source pending", () => {
+    const payload=structuredClone(teamPayload);
+    payload.rows[0].metrics.off_rating.percentile=null;
+    render(<TeamMatrixTable payload={payload} isLoading={false} selectedTeam="TST" onSelectTeam={vi.fn()} onSortMetric={vi.fn()} onPageChange={vi.fn()} onPageSizeChange={vi.fn()}/>);
+    fireEvent.click(screen.getByRole("button",{name:"Explain Test Team"}));
+    const detail=screen.getByRole("region",{name:"Explanation for Test Team"}).textContent!;
+    expect(detail).toContain("Value: N/A");
+    expect(detail).toContain("Rank N/A · Percentile N/A");
+    expect(detail).toContain("Source pending");
+  });
+  it("reports stale style source when the team matrix itself is fresh", () => {
+    const payload=structuredClone(teamPayload);
+    const row=payload.rows[0];
+    row.sort.metricKey="shot_quality";
+    row.record.latestPowerDate="2026-06-13";
+    row.record.styleSnapshotDate="2026-06-11";
+    payload.meta.latestAvailableSnapshotDate=payload.meta.snapshotDate;
+    row.metrics.shot_quality=teamCell("shot_quality",{rawValue:0.092,formattedValue:"0.092",rank:12,percentile:58});
+    render(<TeamMatrixTable payload={payload} isLoading={false} selectedTeam="TST" onSelectTeam={vi.fn()} onSortMetric={vi.fn()} onPageChange={vi.fn()} onPageSizeChange={vi.fn()}/>);
+    fireEvent.click(screen.getByRole("button",{name:"Explain Test Team"}));
+    const detail=screen.getByRole("region",{name:"Explanation for Test Team"}).textContent!;
+    expect(detail).toContain("Value: 0.092");
+    expect(detail).toContain("Rank 12 · Percentile 58%");
+    expect(detail).toContain("Stale source");
+  });
+});
+
+describe("H672 plain source labels in row explanations", () => {
+  it("shows Natural Stat Trick 5-on-5 in goalie detail without raw schema names", () => {
+    const data=structuredClone(goaliePayload);
+    const column=data.meta.metricColumns.find(c=>c.metricKey==="save_percentage")!;
+    column.source="goalie_stats_unified.nst_5v5_counts_saves / nst_5v5_counts_shots_against";
+    render(<GoalieMatrixTable payload={data} isLoading={false} selectedGoalieId={31} onSelectGoalie={vi.fn()} onSortMetric={vi.fn()} onPageChange={vi.fn()} onPageSizeChange={vi.fn()}/>);
+    fireEvent.click(screen.getByRole("button",{name:"Explain Test Goalie"}));
+    const detail=screen.getByRole("region",{name:"Explanation for Test Goalie"});
+    expect(detail.textContent).toContain("Source: Natural Stat Trick, 5-on-5");
+    expect(detail.textContent).not.toMatch(/_|goalie_stats_unified|high sample/i);
+  });
+  it("shows verified team style date in plain source words and omits unknown source", () => {
+    const data=structuredClone(teamPayload);
+    data.rows[0].sort.metricKey="shot_quality";
+    data.rows[0].record.styleSnapshotDate="2026-12-31";
+    const column=data.meta.metricColumns.find(c=>c.metricKey==="shot_quality")!;
+    // The fixture may use a different visible metric list; use an actual column contract.
+    const props={payload:data,isLoading:false,selectedTeam:"TST",onSelectTeam:vi.fn(),onSortMetric:vi.fn(),onPageChange:vi.fn(),onPageSizeChange:vi.fn()};
+    column.source="nst_team_5v5 xgf / ff";
+    const view=render(<TeamMatrixTable {...props}/>);
+    fireEvent.click(screen.getByRole("button",{name:"Explain Test Team"}));
+    let detail=screen.getByRole("region",{name:"Explanation for Test Team"});
+    expect(detail.textContent).toContain("Source: Natural Stat Trick, 5-on-5, through Dec 31");
+    expect(detail.textContent).not.toMatch(/_|nst_team_5v5/);
+    const unknown=structuredClone(data);
+    unknown.meta.metricColumns.find(c=>c.metricKey==="shot_quality")!.source="unknown_private_pipeline";
+    view.rerender(<TeamMatrixTable {...props} payload={unknown}/>);
+    detail=screen.getByRole("region",{name:"Explanation for Test Team"});
+    expect(detail.textContent).not.toContain("Source:");
+    expect(detail.textContent).not.toContain("unknown_private_pipeline");
+  });
+});
+
+it("H672 warning source aliases retain meaning without internal names", () => {
+  const goalie=structuredClone(goaliePayload);
+  goalie.meta.sourceWarnings=["goalie_stats_unified source is incomplete"];
+  const goalieView=render(<GoalieMatrixTable payload={goalie} isLoading={false} selectedGoalieId={31} onSelectGoalie={vi.fn()} onSortMetric={vi.fn()} onPageChange={vi.fn()} onPageSizeChange={vi.fn()}/>);
+  expect(screen.getByText(/Goalie game statistics source is incomplete/)).toBeTruthy();
+  expect(goalieView.container.textContent).not.toContain("goalie_stats_unified");
+  goalieView.unmount();
+});
+it("H672 warning source aliases team retains exact caveat wording", () => {
+  const team=structuredClone(teamPayload);
+  team.meta.sourceWarnings=["team_unit_toi source rows are unavailable for team usage metrics"];
+  const teamView=render(<TeamMatrixTable payload={team} isLoading={false} selectedTeam="TST" onSelectTeam={vi.fn()} onSortMetric={vi.fn()} onPageChange={vi.fn()} onPageSizeChange={vi.fn()}/>);
+  expect(screen.getByText(/Team unit-usage data source rows are unavailable for team usage metrics/)).toBeTruthy();
+  expect(teamView.container.textContent).not.toContain("team_unit_toi");
+});

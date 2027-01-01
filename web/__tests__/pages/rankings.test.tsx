@@ -1681,6 +1681,35 @@ describe("RankingsPage interactions", () => {
     if("team_metric" in query && query.team_metric==="forward_top_load_index")expect(section.getByText("5v5",{exact:true})).toBeTruthy();
   });
 
+  it("H672 visitor team snapshot names verified source without raw table names", () => {
+    routerState.query={entity:"teams",tab:"rankings",season:"20252026",selected_team:"CAR"};
+    const next=structuredClone(teamPayload);
+    next.rows[0].style.source="nst_team_5v5";
+    next.rows[0].record.styleSnapshotDate="2026-12-31";
+    const defaultResponse=swrMock.getMockImplementation()!;
+    swrMock.mockImplementation((key:string|null,...args:unknown[])=>{
+      if(key?.startsWith("/api/v1/contextual-rankings/teams?"))return {data:next,error:null,isLoading:false};
+      if(key?.startsWith("/api/v1/contextual-rankings/snapshot?")) {
+        const result=defaultResponse(key,...args);
+        return result?.data?.row ? {...result,data:{...result.data,row:next.rows[0]}}:result;
+      }
+      return defaultResponse(key,...args);
+    });
+    render(<RankingsPage/>);
+    const snapshot=within(screen.getByLabelText("Team snapshot"));
+    expect(snapshot.getByText("Style source: Natural Stat Trick, 5-on-5, through Dec 31")).toBeTruthy();
+    expect(snapshot.queryByText(/Style source: nst_team_5v5/)).toBeNull();
+  });
+
+  it("H672 visitor methodology help shows plain published source, not developer metadata", () => {
+    vi.stubEnv("NODE_ENV","production");
+    render(<RankingsPage/>);
+    fireEvent.click(screen.getByText("Legend & Methodology"));
+    const help=within(screen.getByRole("heading",{name:"Active Metric Contract"}).parentElement!);
+    expect(help.getByText("FHFH published rankings")).toBeTruthy();
+    expect(help.queryByText("Durable snapshot: entity_metric_rankings")).toBeNull();
+  });
+
   it("CW1604 R3 withholds builder metadata outside development but retains it for developer inspection",()=>{
     vi.stubEnv("NODE_ENV","production");
     try {
@@ -1847,6 +1876,92 @@ describe("RankingsPage interactions", () => {
     expect(screen.getAllByText(/Unable to load season info right now/).length).toBeGreaterThan(0);
     seasonState.data = { seasonId: 20252026 };
     seasonState.isError = false;
+  });
+
+  // V147: actual page -> existing comparison response -> user's visible comparison card;
+  // invented rows deliberately separate values, source caveats and sample facts.
+  function comparisonCardFor(entity: "skaters" | "goalies" | "teams", response: ContextualRankingComparisonResponse, label: string) {
+    routerState.query = { entity, tab:"rankings", season:"20252026" };
+    const current = swrMock.getMockImplementation()!;
+    swrMock.mockImplementation((key: unknown, ...args: unknown[]) =>
+      typeof key === "string" && key.startsWith("/api/v1/contextual-rankings/comparison?")
+        ? { data:response, error:null, isLoading:false }
+        : current(key,...args));
+    render(<RankingsPage/>);
+    const panel=within(screen.getByRole("complementary",{name:"Comparison context"}));
+    const card=panel.getByRole("heading",{name:label}).closest("article")!;
+    expect(card).toBeTruthy();
+    expect(swrMock.mock.calls.some(([url])=>typeof url==="string" && url.includes("/comparison?"))).toBe(true);
+    return (field: string) => within(card).getByText(field,{selector:"dt"}).nextElementSibling!.textContent;
+  }
+
+  it("V147 CW3064 mounted comparison retains the actual skater raw value, team line/PP, and source quality", () => {
+    const response=structuredClone(comparisonPayloadFor("skaters"));
+    const subject=response.subjects[0],row=subject.row!;
+    if (!("deployment" in row)) throw new Error("Expected skater fixture");
+    subject.label=row.entity.name="Fixture Skater";
+    row.team.abbreviation="FIK"; row.deployment.ev="L2"; row.deployment.pp="PP2";
+    Object.assign(row.metrics.points_per_60,{rawValue:3.21,formattedValue:"3.21",rank:4,percentile:77,qualifiedPeerCount:10,sampleConfidence:"high",sourceQualityFlags:["context_influenced_unadjusted_on_ice"]});
+    const field=comparisonCardFor("skaters",response,subject.label);
+    expect(field("Peer Context")).toBe("FIK - EV L2 / PP PP2");
+    expect(field("Metric")).toBe("3.21 - 77% percentile, rank 4 of 10");
+    expect(field("Source Quality")).toBe("At least twice selected minimums, context_influenced_unadjusted_on_ice");
+  });
+
+  it("V147 CW3065 mounted goalie comparison retains actual starts and caveats", () => {
+    const response=structuredClone(comparisonPayloadFor("goalies"));
+    const subject=response.subjects[0],row=subject.row!;
+    if (!("role" in row)) throw new Error("Expected goalie fixture");
+    subject.label=row.entity.name="Fixture Goalie";
+    Object.assign(row.sample,{gamesPlayed:8,gamesStarted:6,shotsAgainst:123});
+    subject.caveats=["Fixture goalie source caveat"]; row.warnings=[];
+    const field=comparisonCardFor("goalies",response,subject.label);
+    expect(field("Sample")).toContain("8 GP, 6 starts, 123 shots");
+    expect(field("Caveats")).toBe("Fixture goalie source caveat");
+  });
+
+  it("V147 CW3065 mounted team comparison retains actual style-sample games and caveats", () => {
+    const response=structuredClone(comparisonPayloadFor("teams"));
+    const subject=response.subjects[0],row=subject.row!;
+    if (!("style" in row)) throw new Error("Expected team fixture");
+    subject.label=row.team.name="Fixture Team";
+    row.context.games=13; row.record.styleGames=7; subject.caveats=["Fixture team source caveat"]; row.warnings=[];
+    const field=comparisonCardFor("teams",response,subject.label);
+    expect(field("Sample")).toBe("13 game-context games, style sample 7 games");
+    expect(field("Caveats")).toBe("Fixture team source caveat");
+  });
+
+  it.each([false,true])("V147 CW1979 mounted comparison distinguishes absent raw value from true zero (zero: %s)", zero => {
+    const response=structuredClone(comparisonPayloadFor("skaters"));
+    const subject=response.subjects[0],row=subject.row!;
+    if (!("deployment" in row)) throw new Error("Expected skater fixture");
+    subject.label=row.entity.name="Fixture Sample";
+    Object.assign(row.sample,{gamesPlayed:2,toiSeconds:100,minimumSampleMet:false});
+    subject.caveats=[];row.warnings=[];subject.reason=null;
+    Object.assign(row.metrics.points_per_60,{rawValue:zero?0:null,formattedValue:zero?"0":null,rank:null,percentile:null,qualifiedPeerCount:0,sampleConfidence:"low"});
+    const field=comparisonCardFor("skaters",response,subject.label);
+    expect(field("Metric")).toBe(`${zero?"0":"N/A"} - no percentile, unranked`);
+    expect(field("Sample")).toContain("Below selected minimums");
+    expect(field("Caveats")).toContain("minimum sample not met");
+  });
+
+  it("T68 rank display mode roundtrips through the URL without changing matrix request identity", () => {
+    routerState.query={entity:"skaters",tab:"rankings",season:"20252026",window:"last5",window_scope:"cross_season",position:"F",deployment:"L2",strength:"all",metric:"sog_per_60",min_gp:"1",min_toi:"0",team:"BUF",search:"fixture",sort:"rank",direction:"asc",sort_metric:"points_per_60",sort_direction:"asc",goalie_metric:"save_percentage",goalie_role:"all",goalie_strength:"all",goalie_min_starts:"2",goalie_min_shots:"50",team_metric:"xgf60",team_min_gp:"2",sample_confidence:"high",source_quality:"clean_only",display:"metric_value",density:"detailed",groups:"offense",columns:"points_per_60,goals_per_60",page:"2",page_size:"25",selected_player:"1",selected_goalie:"31",selected_team:"TST",rank_mode:"deployment"};
+    const original=normalizeRankingsFilters(routerState.query);
+    const view=render(<RankingsPage/>);
+    expect(screen.getByRole("button",{name:"Deployment"}).getAttribute("aria-pressed")).toBe("true");
+    const before=swrMock.mock.calls.map(([url])=>url).filter(url=>typeof url==="string"&&url.includes("/matrix"));
+    fireEvent.click(screen.getByRole("button",{name:"Overall"}));
+    const next=replaceMock.mock.calls.at(-1)![0].query;
+    expect(next).toMatchObject({season:"20252026",window:"last5",team:"BUF",page:"2"});
+    expect(next.rank_mode??"overall").toBe("overall");
+    expect(normalizeRankingsFilters(next)).toEqual({...original,rankMode:"overall"});
+    routerState.query=next; view.rerender(<RankingsPage/>);
+    expect(screen.getByRole("button",{name:"Overall"}).getAttribute("aria-pressed")).toBe("true");
+    routerState.query={...next,rank_mode:"deployment"}; view.rerender(<RankingsPage/>);
+    expect(screen.getByRole("button",{name:"Deployment"}).getAttribute("aria-pressed")).toBe("true");
+    const after=swrMock.mock.calls.map(([url])=>url).filter(url=>typeof url==="string"&&url.includes("/matrix"));
+    expect([...new Set(after)]).toEqual([...new Set(before)]);
   });
 
   it("CW1482 holds each partial season keystroke locally and commits only eight digits", () => {
@@ -2251,7 +2366,7 @@ describe("RankingsPage interactions", () => {
         .querySelector('meta[name="description"]')
         ?.getAttribute("content"),
     ).toBe(
-      "Contextual NHL skater rankings with deployment filters, percentiles, multi-metric matrices, and player snapshots.",
+      "Compare NHL skaters by performance, role and ice time.",
     );
     expect(
       screen.getByText(/Sorted by Points\/60 percentile/),
@@ -2479,6 +2594,16 @@ describe("RankingsPage interactions", () => {
     );
   });
 
+  it.each([
+    ["skaters", "Compare NHL skaters by performance, role and ice time."],
+    ["goalies", "Compare NHL goalies by performance, workload and role."],
+    ["teams", "Compare NHL teams by performance and playing style."],
+  ])("CW1841 shows the existing %s page description in the visible header", (entity, description) => {
+    routerState.query = {entity, tab:"rankings"};
+    render(<RankingsPage />);
+    expect(screen.getByText(description).closest("header")).toBeTruthy();
+    expect(document.querySelector('meta[name="description"]')?.getAttribute("content")).toBe(description);
+  });
   it("renders skater, goalie, team, and planned states from entity URL state", () => {
     const { rerender } = render(<RankingsPage />);
 

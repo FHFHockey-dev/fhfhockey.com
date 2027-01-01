@@ -10,9 +10,10 @@ import {
   getScoreTileTone,
 } from "./matrixScoreFormatting";
 
-import { formatCaveats } from "./caveatLabels";
-import {methodologyHeaderText} from "./skaterMetricMethodology";
+import {methodologyHeaderText,formatMethodologyNotes} from "./skaterMetricMethodology";
 import {goalieMetricMethodology,goalieVisitorSampleFloor,type GoalieMethodologyFilters} from "./goalieMetricMethodology";
+import RowMetricDetails from "./RowMetricDetails";
+import { visitorSource } from "./visitorSource";
 import ScoreText from "./ScoreText";
 import ScrollRegion from "./ScrollRegion";
 
@@ -89,6 +90,26 @@ function goalieMetricState(
   return null;
 }
 
+function GoalieRowDetails({ row, payload, staleMatrixSnapshot }: { row: GoalieMatrixResponse["rows"][number]; payload: GoalieMatrixResponse; staleMatrixSnapshot: boolean }) {
+  const cell = row.metrics[row.sort.metricKey];
+  const column = payload.meta.metricColumns.find(item => item.metricKey === row.sort.metricKey);
+  const insufficientSample = !row.sample.minimumSampleMet;
+  const unavailable = !cell || cell.qualifiedPeerCount === 0 || cell.rawValue == null || cell.percentile == null;
+  const usable = !unavailable && !insufficientSample;
+  const state = cell ? goalieMetricState(cell, row, !unavailable && staleMatrixSnapshot) : null;
+  const caution = cell?.percentile != null ? qualifiedPeerCaution(cell.qualifiedPeerCount) : null;
+  const source = visitorSource(column?.source);
+  return <RowMetricDetails name={row.entity.name ?? `Goalie ${row.entity.id}`} lines={[
+    column?.label ?? "Selected metric unavailable",
+    `Value: ${insufficientSample && cell?.formattedValue ? cell.formattedValue : unavailable ? "N/A" : cell.formattedValue ?? "-"}`,
+    `Rank ${usable && cell.rank != null ? cell.rank : "N/A"} · Percentile ${usable ? formatQualifiedPercentile(cell.percentile, cell.qualifiedPeerCount) : "N/A"}`,
+    `Sample: ${row.sample.gamesPlayed} games, ${row.sample.gamesStarted} starts, ${row.sample.shotsAgainst} shots`,
+    ...(source ? [`Source: ${source}`] : []),
+    ...(state ? [state.label] : []),
+    ...(caution ? [caution] : []),
+  ]}/>;
+}
+
 function GoalieMetricCell({
   cell,
   column,
@@ -124,8 +145,8 @@ function GoalieMetricCell({
       : row.sample.confidence === "low"
         ? "Low sample"
         : null,
-    row.warnings.length ? `Caveats: ${formatCaveats(row.warnings)}` : null,
-    column.source,
+    row.warnings.length ? `Caveats: ${formatMethodologyNotes(row.warnings)}` : null,
+    visitorSource(column.source),
   ].filter(Boolean).join(" | ");
   const rankLabel = cell.rank == null ? "–" : `#${cell.rank}`;
   const primaryLabel =
@@ -307,6 +328,7 @@ export default function GoalieMatrixTable({
                         </span>
                       </span>
                     </div>
+                    <GoalieRowDetails row={row} payload={payload} staleMatrixSnapshot={Boolean(staleMatrixSnapshot)}/>
                   </td>
                   <td>{row.team.abbreviation ?? "-"}</td>
                   <td
@@ -347,7 +369,7 @@ export default function GoalieMatrixTable({
         {payload?.meta.sampleFloor && (payload.meta.strength ?? payload.request.strength) === "5v5" ? " Lower rows show Insufficient sample." : ""}
         {" Workload notes are estimates, not injury news."}
         {payload?.meta.sourceWarnings.length
-          ? ` Data notes: ${formatCaveats(payload.meta.sourceWarnings)}.`
+          ? ` Data notes: ${formatMethodologyNotes(payload.meta.sourceWarnings)}.`
           : ""}
         {payload?.meta.sourcePendingMetricContracts.length
           ? ` Not published yet: ${payload.meta.sourcePendingMetricContracts

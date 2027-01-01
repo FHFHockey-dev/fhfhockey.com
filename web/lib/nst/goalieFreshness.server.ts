@@ -50,9 +50,10 @@ export async function readGoalieFreshness(input: {
   writerAuditPresent: boolean;
 }): Promise<GoalieFreshness> {
   const cutoff = completedGoalieDate(input.now);
+  const olderScopeNote = "older than 14 days: not checked here";
   const unavailable = (reason: string, status: "unknown" | "not_due" = "unknown"): GoalieFreshness => ({
     status, checkedAt: input.now.toISOString(), cutoffDate: cutoff, expected: null, matched: null,
-    missing: [], oldestGap: null, latestExpectedDate: null, latestCompleteDate: null, perDate: [], warnings: [reason]
+    missing: [], oldestGap: null, latestExpectedDate: null, latestCompleteDate: null, perDate: [], warnings: input.season.state === "in_season" ? [reason, olderScopeNote] : [reason]
   });
   if (input.season.state === "off_season") return unavailable("Seasonal goalie freshness check is paused.", "not_due");
   if (input.season.state !== "in_season") return unavailable("Current goalie season is unknown.");
@@ -64,6 +65,7 @@ export async function readGoalieFreshness(input: {
   const withProgress = async (result: GoalieFreshness): Promise<GoalieFreshness> => {
     const checkpoint = await progress;
     result.checkpoint = checkpoint;
+    if (!result.warnings.includes(olderScopeNote)) result.warnings.push(olderScopeNote);
     if (checkpoint.status === "critical") result.status = "critical";
     else if (checkpoint.status === "warning" && ["healthy", "not_due"].includes(result.status)) result.status = "warning";
     else if (checkpoint.status === "unknown" && ["healthy", "not_due"].includes(result.status)) result.status = "unknown";

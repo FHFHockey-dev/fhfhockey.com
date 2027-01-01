@@ -1,10 +1,10 @@
+import { visitorSource } from "components/Rankings/visitorSource";
 import Head from "next/head";
 import { useRouter } from "next/router";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import useSWR, { useSWRConfig } from "swr";
 
 import ComparisonSummaryPanel from "components/Rankings/ComparisonSummaryPanel";
-import { formatCaveat, formatCaveats } from "components/Rankings/caveatLabels";
 import DeploymentTiersPanel from "components/Rankings/DeploymentTiersPanel";
 import ExperimentalToolkitPanel from "components/Rankings/ExperimentalToolkitPanel";
 import GoalieMatrixTable from "components/Rankings/GoalieMatrixTable";
@@ -168,6 +168,7 @@ function filtersToQuery(filters: RankingsFilterState) {
   if (filters.season !== "") query.season = filters.season;
   if (filters.windowScope === "cross_season") query.window_scope = "cross_season";
   if (filters.density === "detailed") query.density = "detailed";
+  if (filters.rankMode === "deployment") query.rank_mode = "deployment";
   if (filters.sampleConfidence !== "all") {
     query.sample_confidence = filters.sampleConfidence;
   }
@@ -246,7 +247,7 @@ function pageLabels(filters: RankingsFilterState) {
       headingRest: "Rankings",
       title: "Goalie Rankings | FHFHockey",
       description:
-        "Contextual NHL goalie rankings with role filters, workload context, source states, and goalie snapshots.",
+        "Compare NHL goalies by performance, workload and role.",
       snapshotLabel: "Goalie snapshot",
       quickInfoFallback: "Goalie Metric",
     };
@@ -258,7 +259,7 @@ function pageLabels(filters: RankingsFilterState) {
       headingRest: "Rankings",
       title: "Team Rankings | FHFHockey",
       description:
-        "Contextual NHL team rankings with style metrics, source states, and team snapshots.",
+        "Compare NHL teams by performance and playing style.",
       snapshotLabel: "Team snapshot",
       quickInfoFallback: "Team Metric",
     };
@@ -269,7 +270,7 @@ function pageLabels(filters: RankingsFilterState) {
     headingRest: "Rankings",
     title: "Skater Rankings | FHFHockey",
     description:
-      "Contextual NHL skater rankings with deployment filters, percentiles, multi-metric matrices, and player snapshots.",
+      "Compare NHL skaters by performance, role and ice time.",
     snapshotLabel: "Player snapshot",
     quickInfoFallback: "Skater Metric",
   };
@@ -452,6 +453,7 @@ function activeMethodologySummary({
       methodologyVersion: "Source Pending",
       sample: warData.sourcePendingReason,
       source: warData.sourceTables.join(", "),
+      visitorSource: undefined,
       sourceQualityFlags: ["source_pending"],
       sourceWarnings: [warData.sourcePendingReason],
     };
@@ -570,6 +572,7 @@ function WorkstationMethodologyPanel({
                 <span>{active.applicableStrengths}</span>
               </li>
             ) : null}
+            {active.visitorSource ? <li><strong>Source</strong><span>{active.visitorSource}</span></li> : null}
             {process.env.NODE_ENV === "development" ? <>
               {active.methodologyVersion ? <li><strong>Methodology</strong><span>{active.methodologyVersion}</span></li> : null}
               {active.source ? <li><strong>Source</strong><span>{active.source}</span></li> : null}
@@ -832,7 +835,7 @@ function GoalieSnapshotPanel({
             ? payload.meta.sourceWarnings
             : row.warnings
           ).map((warning) => (
-            <li key={warning}>{formatCaveat(warning)}</li>
+            <li key={warning}>{formatMethodologyNotes([warning])}</li>
           ))}
         </ul>
       </section>
@@ -957,7 +960,7 @@ function TeamSnapshotPanel({
       <section className={styles.snapshotCaveats}>
         <h3>Style & Source Notes</h3>
         <ul>
-          <li>Style source: {row.style.source}</li>
+          {visitorSource(row.style.source, row.style.source === "nst_team_5v5" ? row.record.styleSnapshotDate : undefined) ? <li>Style source: {visitorSource(row.style.source, row.style.source === "nst_team_5v5" ? row.record.styleSnapshotDate : undefined)}</li> : null}
           <li>{row.style.interpretation}</li>
           <li>
             Adjusted target:{" "}
@@ -1036,7 +1039,7 @@ function TeamSnapshotPanel({
             ? payload.meta.sourceWarnings
             : row.warnings
           ).map((warning) => (
-            <li key={warning}>{formatCaveat(warning)}</li>
+            <li key={warning}>{formatMethodologyNotes([warning])}</li>
           ))}
         </ul>
       </section>
@@ -1170,7 +1173,6 @@ export default function RankingsPage() {
   const pageHeadingRef = useRef<HTMLHeadingElement>(null);
   const retryButtonRef = useRef<HTMLButtonElement>(null);
   const retryFocusPathRef = useRef<string | null>(null);
-  const [rankMode, setRankMode] = useState<"overall" | "deployment">("overall");
   const [isControlShellCollapsed, setIsControlShellCollapsed] = useState(false);
   // Compact desktop matrix: the snapshot + comparison rail becomes a drawer.
   const [isSnapshotOpen, setIsSnapshotOpen] = useState(false);
@@ -1215,6 +1217,7 @@ export default function RankingsPage() {
     [router.query, currentSeasonId],
   );
   // Requests wait for a season: an explicit URL season or the resolved one.
+  const rankMode = filters.rankMode ?? "overall";
   const seasonReady = router.isReady && filters.season !== "";
   const seasonErrorMessage =
     router.isReady && !seasonReady &&
@@ -1576,6 +1579,7 @@ export default function RankingsPage() {
               <h1 ref={pageHeadingRef} tabIndex={-1}>
                 <span>{labels.headingLead}</span> {labels.headingRest}
               </h1>
+              <p>{labels.description}</p>
               <p>{filters.tab === "rankings" && filters.entity === "goalies"
                 ? goalieResultSummary(goalieMatrixData, filters)
                 : filters.tab === "rankings" && filters.entity === "teams"
@@ -1697,7 +1701,7 @@ export default function RankingsPage() {
                   <button
                     type="button"
                     aria-pressed={rankMode === "overall"}
-                    onClick={() => setRankMode("overall")}
+                    onClick={() => updateFilters({ rankMode: "overall" })}
                   >
                     <SmallIcon name="bar" />
                     Overall
@@ -1705,7 +1709,7 @@ export default function RankingsPage() {
                   <button
                     type="button"
                     aria-pressed={rankMode === "deployment"}
-                    onClick={() => setRankMode("deployment")}
+                    onClick={() => updateFilters({ rankMode: "deployment" })}
                   >
                     <SmallIcon name="user" />
                     Deployment

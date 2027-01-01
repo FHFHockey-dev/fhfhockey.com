@@ -1,3 +1,4 @@
+import {visitorSource} from "./visitorSource";
 import type {GoalieMatrixMetricKey,GoalieMatrixResponse} from "lib/rankings/goalieMatrix";
 import type {RankingsFilterState} from "lib/rankings/rankingUrlState";
 export type GoalieMethodologyFilters = Pick<RankingsFilterState,"season"|"window"|"goalieMetric"|"goalieStrength"|"goalieMinStarts"|"goalieMinShots">;
@@ -18,7 +19,7 @@ export function goalieMetricMethodology(filters:GoalieMethodologyFilters|undefin
       : "Verified starts divided by latest-team starts in the selected window."
     : undefined;
   const denominator = metric === "gsax" ? "none, this is a difference" : metric === "start_share" ? undefined : metric === "relative_save_percentage" ? (strengthLabel ? `Underlying ${strengthLabel} save percentages: saves divided by shots against. Difference from same-team other-goalie save percentage over the same window.` : undefined) : metric === "xga_per_shot_against" ? (strengthLabel ? `${strengthLabel} NST shots against` : undefined) : metric === "high_danger_save_percentage" ? (strengthLabel ? `${strengthLabel} NST high-danger shots against` : undefined) : metric === "fhfh_5v5_bad_start_rate" || metric === "quality_start_pct" || metric === "really_bad_start_rate" || metric === "steal_rate" ? "credited starts" : metric === "save_percentage" ? (strength === "all" ? "shots against" : strengthLabel ? `${strengthLabel} NST shots against` : undefined) : metric === "gsaa_per_60" ? (strengthLabel ? `60 ${strengthLabel} NST minutes` : undefined) : undefined;
-  return {label:column?.label ?? metric,denominator,metricNote:shareNote,methodologyVersion:payload?.meta.methodologyVersion,sample:floor ? goalieVisitorSampleFloor(payload) : selectedSample,applicableStrengths:metric === "start_share" ? "Role usage, not strength-specific" : column ? strengthLabel : undefined,source:column?.source ?? payload?.meta.sourceTables?.join(", ") ?? "goalie ranking snapshots",sourceQualityFlags:payload?.meta.sourceQualityFlags ?? [],sourceWarnings:payload?.meta.sourceWarnings ?? []};
+  return {label:column?.label ?? metric,denominator,metricNote:shareNote,methodologyVersion:payload?.meta.methodologyVersion,sample:floor ? goalieVisitorSampleFloor(payload) : selectedSample,applicableStrengths:metric === "start_share" ? "Role usage, not strength-specific" : column ? strengthLabel : undefined,visitorSource:visitorSource(column?.source),source:column?.source ?? payload?.meta.sourceTables?.join(", ") ?? "goalie ranking snapshots",sourceQualityFlags:payload?.meta.sourceQualityFlags ?? [],sourceWarnings:payload?.meta.sourceWarnings ?? []};
 }
 
 // The published minimum uses official all-situation shots even in the 5v5 view.

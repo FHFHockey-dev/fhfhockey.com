@@ -529,4 +529,76 @@ describe("planning search reproducibility", () => {
     expect(result.search.evaluated).toBeLessThanOrEqual(13);
     expect(result.search.limitations.some(item => item.includes("Schedule-fit analysis reached its work quota"))).toBe(true);
   }, 10_000);
+  it("bounds CW519: 35 rostered and 1,000 available across 28 days and four acquisition periods", () => {
+    const snapshot = fixture();
+    const day = (offset: number) => new Date(Date.UTC(2026, 9, 5 + offset)).toISOString().slice(0, 10);
+    const teams = Array.from({ length: 32 }, (_, index) => `T${String(index).padStart(2, "0")}`);
+    const template = snapshot.players[0];
+    snapshot.context.endDate = day(27);
+    snapshot.players = Array.from({ length: 1035 }, (_, index): PlanningPlayer => ({
+      ...template, id: `workload-${index}`, name: `Invented ${index}`,
+      teamAbbreviation: teams[index % teams.length],
+      availability: index < 35 ? "rostered" : "free_agent",
+      canDrop: index < 35,
+    }));
+    snapshot.roster = snapshot.players.slice(0, 35).map(player => ({ playerId: player.id, position: "bench" }));
+    snapshot.rules.rosterSlots = { C: 10, BN: 25 };
+    snapshot.rules.periods = Array.from({ length: 4 }, (_, index) => ({
+      id: `period-${index}`, start: day(index * 7) + "T00:00:00Z",
+      end: day((index + 1) * 7) + "T00:00:00Z", remaining: 1, source: "manager",
+    }));
+    snapshot.games = Array.from({ length: 28 }, (_, index) => teams
+      .filter((_, teamIndex) => Math.floor(teamIndex / 16) === index % 2)
+      .map(team => {
+        const teamIndex = teams.indexOf(team);
+        return { id: `${team}:${index}`, date: day(index), startsAt: day(index) + "T20:00:00Z",
+          teamAbbreviation: team, opponent: teams[teamIndex ^ 1], home: teamIndex % 2 === 0, status: "scheduled" as const };
+      })).flat();
+    // Deliberately no approved forecasts: schedules may be compared, not invented scoring gains.
+    snapshot.forecasts = [];
+    // Test all four resets with explicit manager-selected legal swaps, not vacuous zero-acquisition output.
+    const workloadIntent: PlanIntent = { ...intent, objective: "agp", steps: Array.from({ length: 4 }, (_, index) => ({
+      id: `manager-swap-${index}`, type: "add", playerId: `workload-${35 + index}`,
+      dropPlayerId: `workload-${index}`, at: day(index * 7) + "T12:00:00Z",
+      effectiveAt: day(index * 7) + "T12:00:00Z", conditional: true, dependsOn: [],
+    })) };
+    expect(snapshot.roster).toHaveLength(35);
+    expect(snapshot.players.filter(p => p.availability === "free_agent")).toHaveLength(1000);
+    expect(new Set(snapshot.games.map(g => g.date)).size).toBe(28);
+    const result = planRoster(snapshot, workloadIntent);
+    expect(result.baseline.legal).toBe(true);
+    expect(result.baseline.steps).toEqual([]);
+    expect(result.selected.legal).toBe(true);
+    expect(result.selected.budgetVerified).toBe(true);
+    expect(result.selected.steps).toEqual(workloadIntent.steps);
+    expect(result.selected.limitations.some(line => line.includes("Future availability") && line.includes("must be rechecked"))).toBe(true);
+    expect(result.noClaimContinuations).toHaveLength(4);
+    expect(result.selected.acquisitions).toMatchObject(Object.fromEntries(snapshot.rules.periods.map(p => [p.id, 1])));
+    expect(result.selected.assignments.length).toBeGreaterThan(0);
+    expect(result.selected.projectedValue).toBeNull();
+    expect(result.selected.recommendation?.eligible).toBe(false);
+    expect(result.search.evaluated).toBeLessThanOrEqual(27);
+    expect(result.search.complete).toBe(false);
+    expect(result.search.limitations.some(line => line.includes("of 1000 available players"))).toBe(true);
+    expect(result.alternatives.length).toBeGreaterThan(0);
+    for (const plan of [result.baseline, result.selected, ...result.alternatives, ...(result.streaming?.chains ?? []).map(chain => chain.evaluation)]) {
+      expect(plan.legal).toBe(true);
+      expect(plan.budgetVerified).toBe(true);
+      for (const [periodId, used] of Object.entries(plan.acquisitions)) {
+        expect(snapshot.rules.periods.some(p => p.id === periodId)).toBe(true);
+        expect(used).toBeGreaterThanOrEqual(0);
+        expect(used).toBeLessThanOrEqual(1);
+      }
+      const slots = plan.assignments.map(row => `${row.date}:${row.slotId}`);
+      expect(new Set(slots).size).toBe(slots.length);
+      const playersPerDay = plan.assignments.map(row => `${row.date}:${row.playerId}`);
+      expect(new Set(playersPerDay).size).toBe(playersPerDay.length);
+      for (const row of plan.assignments) {
+        const player = snapshot.players.find(p => p.id === row.playerId);
+        expect(snapshot.games.some(g => g.id === row.gameId && g.date === row.date
+          && g.teamAbbreviation === player?.teamAbbreviation)).toBe(true);
+      }
+    }
+  }, 60_000);
+
 });

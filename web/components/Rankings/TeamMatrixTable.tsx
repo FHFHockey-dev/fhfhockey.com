@@ -11,9 +11,10 @@ import {
   getScoreTileTone,
 } from "./matrixScoreFormatting";
 
-import { formatCaveats } from "./caveatLabels";
-import {methodologyHeaderText} from "./skaterMetricMethodology";
+import {methodologyHeaderText,formatMethodologyNotes} from "./skaterMetricMethodology";
 import {teamMetricMethodology,type TeamMethodologyFilters} from "./teamMetricMethodology";
+import RowMetricDetails from "./RowMetricDetails";
+import { visitorSource } from "./visitorSource";
 import ScoreText from "./ScoreText";
 import ScrollRegion from "./ScrollRegion";
 
@@ -173,6 +174,28 @@ function isGameContextMetric(metricKey: TeamMatrixMetricKey) {
   );
 }
 
+function TeamRowDetails({ row, payload, staleMatrixSnapshot }: { row: TeamMatrixRow; payload: TeamMatrixResponse; staleMatrixSnapshot: boolean }) {
+  const metric = row.sort.metricKey;
+  const cell = row.metrics[metric];
+  const column = payload.meta.metricColumns.find(item => item.metricKey === metric);
+  const unavailable = !cell || cell.qualifiedPeerCount === 0 || cell.rawValue == null || cell.percentile == null;
+  const staleStyleSource = isStyleDerivedMetric(metric) && row.record.styleSnapshotDate != null && row.record.styleSnapshotDate !== row.record.latestPowerDate;
+  const staleSource = !unavailable && (staleMatrixSnapshot || staleStyleSource);
+  const state = cell ? teamMetricState(cell, row, metric, staleSource) : null;
+  const caution = cell?.percentile != null ? qualifiedPeerCaution(cell.qualifiedPeerCount) : null;
+  const usable = !unavailable;
+  const source = visitorSource(column?.source, isStyleDerivedMetric(metric) ? row.record.styleSnapshotDate : undefined);
+  return <RowMetricDetails name={row.team.name ?? row.team.abbreviation} lines={[
+    column?.label ?? "Selected metric unavailable",
+    `Value: ${unavailable ? "N/A" : cell.formattedValue ?? "-"}`,
+    `Rank ${usable && cell.rank != null ? cell.rank : "N/A"} · Percentile ${usable ? formatQualifiedPercentile(cell.percentile, cell.qualifiedPeerCount) : "N/A"}`,
+    `Sample: ${row.record.styleGames} style games, ${row.context.games} game-context games`,
+    ...(source ? [`Source: ${source}`] : []),
+    ...(state ? [state.label] : []),
+    ...(caution ? [caution] : []),
+  ]}/>;
+}
+
 function TeamMetricCell({
   cell,
   column,
@@ -216,7 +239,7 @@ function TeamMetricCell({
         }; ${unitCoverage.games} resolved games; latest ${unitCoverage.latestDate ?? "none"}`
       : null,
     unitCoverage?.warnings.length
-      ? `Line-usage coverage: ${formatCaveats(unitCoverage.warnings)}`
+      ? `Line-usage coverage: ${formatMethodologyNotes(unitCoverage.warnings)}`
       : null,
     staleMatrixSnapshot ? "Snapshot is older than latest available team matrix snapshot" : null,
     staleStyleSource
@@ -225,8 +248,8 @@ function TeamMetricCell({
     isStyleDerivedMetric(column.metricKey) && row.record.styleCoverage
       ? `NST 5v5 coverage ${row.record.styleCoverage.coveredGames} of ${row.record.styleCoverage.eligibleGames} played games`
       : null,
-    row.warnings.length ? `Caveats: ${formatCaveats(row.warnings)}` : null,
-    column.source,
+    row.warnings.length ? `Caveats: ${formatMethodologyNotes(row.warnings)}` : null,
+    visitorSource(column.source),
   ].filter(Boolean).join(" | ");
   const rankLabel = cell.rank == null ? "–" : `#${cell.rank}`;
   const primaryLabel =
@@ -373,6 +396,7 @@ export default function TeamMatrixTable({
                         <span>{row.team.name ?? "Team name unavailable"}</span>
                       </span>
                     </div>
+                    <TeamRowDetails row={row} payload={payload} staleMatrixSnapshot={Boolean(staleMatrixSnapshot)}/>
                   </td>
                   <td className={styles.textCell}>
                     <TeamStyleCell row={row} />
@@ -411,7 +435,7 @@ export default function TeamMatrixTable({
         and need NST data for every game played.
         {payload?.meta.sampleFloor ? ` ${payload.meta.sampleFloor.label}.` : ""}
         {payload?.meta.sourceWarnings.length
-          ? ` Data notes: ${formatCaveats(payload.meta.sourceWarnings)}.`
+          ? ` Data notes: ${formatMethodologyNotes(payload.meta.sourceWarnings)}.`
           : ""}
         {payload?.meta.sourcePendingMetricContracts.length
           ? ` Not published yet: ${payload.meta.sourcePendingMetricContracts

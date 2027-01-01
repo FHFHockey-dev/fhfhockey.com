@@ -47,7 +47,7 @@ interface AuditEntry {
 
 interface CronAuditEmailProps {
   teamStatsWarning?: { lines: string[]; warning: boolean };
-  skaterAlarms?: { gaps: string; totals: string; gapsRecentAlarm: boolean };
+  skaterAlarms?: { gaps: string; totals: string; gapsRecentAlarm: boolean; coverage?: { warning: boolean; lines: string[]; displayLines?: string[] } };
   goalieFreshness?: GoalieFreshness;
   pollerHealth?: PollerHealth;
   tweetBacklog?: TweetBacklog;
@@ -296,6 +296,11 @@ export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDat
     {skaterAlarms ? <>
       <div data-skater-alarm="gaps" style={{ margin: "16px 0", fontSize: 13, color: skaterAlarms.gapsRecentAlarm ? red : undefined }}>{skaterAlarms.gaps}</div>
       <div data-skater-alarm="totals" style={{ margin: "16px 0", fontSize: 13 }}>{skaterAlarms.totals}</div>
+      {skaterAlarms.coverage ? <div data-daily-source-coverage="true" style={{ margin: "16px 0", fontSize: 13, color: skaterAlarms.coverage.warning ? amber : undefined }}>
+        {(skaterAlarms.coverage.displayLines??["Nightly data: could not be checked."]).map((line,index)=><div key={index}>
+          {index===0&&line.startsWith("Nightly data:")?<><strong>Nightly data:</strong>{line.slice("Nightly data:".length)}</>:line}
+        </div>)}
+      </div> : null}
     </> : null}
 
     {pollerHealth ? <PollerHealthSection health={pollerHealth} /> : null}

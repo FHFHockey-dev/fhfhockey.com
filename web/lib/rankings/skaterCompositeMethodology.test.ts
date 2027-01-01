@@ -166,3 +166,13 @@ describe("skaterCompositeMethodology", () => {
     });
   });
 });
+
+it("T68 CW2403 formula copy distinguishes ratio and signed components and weighted available blend", () => {
+  const copy=RESULTS_LUCK_INDEX_CONTRACT.formula;
+  expect(copy).toContain("100 × current / baseline");
+  expect(copy).toContain("100 + 100 × (current − baseline) / scale");
+  expect(copy).toContain("0–200");
+  expect(copy).toContain("weighted average of available components");
+  expect(copy).toContain("Limit each component to 0–200");
+  expect(copy).toContain("A score is shown only when all required weight is present and the baseline passes its checks.");
+});

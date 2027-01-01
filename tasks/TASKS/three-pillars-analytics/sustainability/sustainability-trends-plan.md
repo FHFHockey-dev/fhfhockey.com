@@ -4,7 +4,7 @@
 - Evolve `web/pages/trendsSandbox.tsx` into the primary sustainability workspace.
 - Quantify per-player volatility for key metrics (HI/MED) using single-game and rolling (3, 5, 10) windows.
 - Derive adaptive “elasticity bands” (normal ranges) per metric using historical variance blended with recent performance.
-- Visualize bands vs. actual metric values, coloring streaks red (above band), blue (below), green (within) using palette from `web/styles/vars.scss`.
+- Visualize bands vs. actual metric values: red above, blue below; within the band is white, by TJ’s later decision, using the palette from `web/styles/vars.scss`.
 - Provide a Next.js API endpoint to recompute/store band data (cron-friendly) and surface visualization-ready payloads.
 - Track auxiliary boxscore metrics & fantasy score signals to analyze correlations with streaks.
 

@@ -211,6 +211,64 @@ describe("Yahoo planning parsers", () => {
   });
 });
 
+describe("CW431 Yahoo lineup mode and specific limitations", () => {
+  async function syntheticSnapshot(rosterType: string) {
+    const db = { from(table: string) {
+      const q = {
+        select() { return q; }, order() { return q; }, eq() { return q; },
+        async maybeSingle() { return { data: table === "external_teams"
+          ? { id: "fixture-team", team_metadata: { is_owned: true }, connected_account_id: `fixture-${rosterType}`, external_league_id: "fixture-league", external_team_key: "453.l.1.t.1" }
+          : { id: "fixture-league", connected_account_id: `fixture-${rosterType}`, external_league_key: "453.l.1" }, error: null }; },
+        async range() { return { data: [{ nhl_player_id: 1, yahoo_player_id: 1 }], error: null }; },
+      };
+      return q;
+    } };
+    const now = new Date("2026-10-01T12:00:00Z"), transport = { responseDate: now.toISOString(), ageSeconds: 0 };
+    mocks.planningData.mockResolvedValue({ players: [{ id: "fixture-player", nhlId: 1, name: "Fixture Player", teamAbbreviation: "TOR", eligiblePositions: ["C"],
+      eligibilityVerified: false, playerClass: "skater", availability: "unknown", ownership: null, canDrop: null, holdValue: null, reserveEligibility: [] }],
+      games: [{ id: "fixture-game", date: "2026-10-01", startsAt: "2026-10-01T23:00:00Z", teamAbbreviation: "TOR", opponent: "OTT", home: true, status: "scheduled" }],
+      forecasts: [], evidence: { schedule: { source: "fixture", asOf: now.toISOString(), seasonId: 20262027, completeness: "complete", limitations: [] } } });
+    // Explicit daily timing must not override a present, unrecognized roster type or a weekly league.
+    mocks.settings.mockReturnValue({ rosterType, weeklyDeadline: "intraday", rosterConfig: { C: 1 }, scoringTypeRecognized: true,
+      unsupportedStatIds: [], unsupportedRosterSlots: [], leagueType: "points", scoringCategories: {}, categoryWeights: {}, minimumGoalieStarts: null });
+    mocks.draftResource.mockResolvedValue({ payload: { league_key: "453.l.1", time_zone: "UTC", draft_status: "postdraft" }, transport });
+    mocks.boardResource.mockImplementation(async ({ resource }: any) => {
+      if (resource.type !== "roster") throw new Error("Synthetic optional read unavailable");
+      return { payload: { team_key: "453.l.1.t.1", is_owned_by_current_login: "1", roster: { date: resource.date, coverage_type: "date", is_editable: "1",
+        players: { count: 1, 0: { player: [{ player_key: "453.p.1" }, { selected_position: { position: "C" } }, { eligible_positions: { position: "C" } }, { is_editable: "1" }] } } } }, transport };
+    });
+    mocks.planningResource.mockRejectedValue(new Error("Synthetic optional read unavailable"));
+    const actual = await vi.importActual<typeof import("./rosterPlanning")>("./rosterPlanning");
+    const network = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("No network in this fixture"));
+    try {
+      const { snapshot } = await actual.loadYahooPlanningSnapshot({ db: db as any, userId: "fixture-owner", teamId: "fixture-team", startDate: "2026-10-01", endDate: "2026-10-03", now });
+      expect(snapshot.roster).toEqual([{ playerId: "fixture-player", position: "active" }]);
+      expect(network).not.toHaveBeenCalled();
+      return snapshot;
+    } finally { network.mockRestore(); }
+  }
+  it("does not treat a present unrecognized Yahoo roster type as daily", async () => {
+    const snapshot = await syntheticSnapshot("fixture-unrecognized");
+    expect(snapshot.rules.lineupMode).toBe("unsupported");
+    expect(snapshot.rules.lineupMode).not.toBe("daily");
+    expect(evaluatePlan(snapshot, defaultIntent(), "agp").legal).toBe(false);
+  });
+  it("does not treat a weekly Yahoo league as daily", async () => {
+    const snapshot = await syntheticSnapshot("week");
+    expect(snapshot.rules.lineupMode).toBe("weekly");
+    expect(snapshot.rules.lineupMode).not.toBe("daily");
+    expect(evaluatePlan(snapshot, defaultIntent(), "agp").legal).toBe(false);
+  });
+  it("retains specific limitations for unsupported and unverified weekly lineup modes", async () => {
+    const unknown = await syntheticSnapshot("fixture-unrecognized");
+    expect(evaluatePlan(unknown, defaultIntent(), "agp").limitations).toContain("Lineup mode is unsupported.");
+    const weekly = await syntheticSnapshot("week");
+    const message = "Supply verified weekly lineup windows; the roster response alone does not establish their exact locks.";
+    expect(weekly.rules.unsupported).toContain(message);
+    expect(evaluatePlan(weekly, defaultIntent(), "agp").limitations).toContain(message);
+  });
+});
+
 describe("Yahoo snapshot evidence", () => {
   it.each(["deadline", "failed-next-page", "stale-next-page", "wrong-league-next-page", "repeated-next-page", "unmapped", "ambiguous", "foreign-game", "eligibility-only", "availability-only", "class-mismatch"])("keeps individually verified partial discovery facts (%s)", async mode => {
     const network = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected network request in synthetic discovery test"));

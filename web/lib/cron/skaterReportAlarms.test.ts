@@ -17,7 +17,7 @@ const gapRows = [{ checked_days: 3, unchecked_days: 0, missing: [
 const totalRows = [{ compared: 10, differences: 2, not_comparable: 3 }];
 const scope = { seasonId: 20262027, firstDate: "2026-09-01", today: "2026-10-08",
   nowIso: "2026-10-08T12:00:00Z", dailyCutoff: "2026-10-06", dailyReceipt: "2026-10-08T11:00:00Z", totalsReceipt: "2026-10-08T11:05:00Z" };
-function fixtureClient(options: { hang?: "connect" | "gap" | "totals"; fail?: "connect" | "gap" | "totals"; gapResult?: typeof gapRows } = {}) {
+function fixtureClient(options: { hang?: "connect" | "gap" | "totals" | "coverage"; fail?: "connect" | "gap" | "totals" | "coverage"; gapResult?: typeof gapRows } = {}) {
   const forever = new Promise<never>(() => {});
   const connect = vi.fn(async () => {
     if (options.hang === "connect") return forever;
@@ -25,7 +25,7 @@ function fixtureClient(options: { hang?: "connect" | "gap" | "totals"; fail?: "c
   });
   const query = vi.fn(async (sql: string) => {
     const type = sql.includes("skater_gap_alarm_v1") ? "gap" :
-      sql.includes("skater_totals_alarm_v1") ? "totals" : "control";
+      sql.includes("skater_totals_alarm_v1") ? "totals" : sql.includes("daily_source_coverage_v1") ? "coverage" : "control";
     if (type === options.hang) return forever;
     if (type === options.fail) throw new Error("fake failure");
     return { rows: type === "gap" ? options.gapResult ?? gapRows : type === "totals" ? totalRows : [] };
@@ -88,7 +88,7 @@ describe("skater report alarms", () => {
     expect(formatTotalsAlarm([{ compared: 1, differences: 2, not_comparable: 0 }])).toContain("couldn't be checked");
     expect(formatTotalsAlarm([])).toContain("couldn't be checked");
   });
-  it("makes two data SELECTs on one read-only transaction and closes; no extra reads", async () => {
+  it("makes three bounded data SELECTs on one read-only transaction and closes; no extra reads", async () => {
     const client = fixtureClient();
     const result = await readSkaterAlarmsWithClient(client, scope);
     expect(result.gaps).toContain("2026-10-04");
@@ -99,7 +99,30 @@ describe("skater report alarms", () => {
     expect(sql).toContain("SET LOCAL lock_timeout = '2s'");
     expect(sql.filter(t => t.includes("skater_gap_alarm_v1"))).toHaveLength(1);
     expect(sql.filter(t => t.includes("skater_totals_alarm_v1"))).toHaveLength(1);
+    expect(sql.filter(t => t.includes("daily_source_coverage_v1"))).toHaveLength(1);
+    expect(result.coverage?.warning).toBe(true);
     expect(sql.filter(t => t.startsWith("SET LOCAL statement_timeout")).every(t => Number(t.match(/(\d+)ms/)?.[1]) <= 8000)).toBe(true);
+    expect(client.end).toHaveBeenCalledTimes(1);
+  });
+  it("new morning coverage uses past schedule date, never stored game state or observation timestamp",async()=>{
+    const client=fixtureClient();
+    await readSkaterAlarmsWithClient(client,scope);
+    const call=client.query.mock.calls.find(([text])=>text.includes("daily_source_coverage_v1"));
+    expect(call?.[0]).not.toMatch(/\bgame_state\b/);
+    expect(call?.[0]).not.toContain("game_state_observed_at");
+    expect(client.query).toHaveBeenCalledWith(expect.stringContaining("daily_source_coverage_v1"),[scope.seasonId,scope.firstDate,scope.today]);
+  });
+  it("retains both old lines after new coverage read times out without a second connection or retry", async () => {
+    vi.useFakeTimers();
+    const client = fixtureClient({ hang: "coverage" });
+    const pending = readSkaterAlarmsWithClient(client, scope);
+    await vi.advanceTimersByTimeAsync(12000);
+    const result = await pending;
+    expect(result.gaps).toContain("2026-10-04");
+    expect(result.totals).toContain("2 of 10");
+    expect(result.coverage?.warning).toBe(true);
+    expect(client.query.mock.calls.filter(([sql]) => sql.includes("daily_source_coverage_v1"))).toHaveLength(1);
+    expect(client.connect).toHaveBeenCalledTimes(1);
     expect(client.end).toHaveBeenCalledTimes(1);
   });
   it.each(["connect", "gap", "totals"] as const)("closes and preserves verified preceding line when %s hangs, within 12s", async (phase) => {
@@ -229,7 +252,7 @@ describe("skater report alarms", () => {
     expect(client.connect).toHaveBeenCalledTimes(1);
     expect(client.end).toHaveBeenCalledTimes(1);
     const statements = client.query.mock.calls.map(([sql]) => sql);
-    expect(statements).toHaveLength(7);
+    expect(statements).toHaveLength(9);
     expect(statements.every(sql => typeof sql === "string")).toBe(true);
     expect(statements[0]).toBe("BEGIN READ ONLY");
     expect(statements[1]).toBe("SET LOCAL lock_timeout = '2s'");
@@ -237,7 +260,9 @@ describe("skater report alarms", () => {
     expect(statements[3]).toContain("skater_gap_alarm_v1");
     expect(statements[4]).toMatch(/^SET LOCAL statement_timeout = '\d+ms'$/);
     expect(statements[5]).toContain("skater_totals_alarm_v1");
-    expect(statements[6]).toBe("ROLLBACK");
+    expect(statements[6]).toMatch(/^SET LOCAL statement_timeout = '\d+ms'$/);
+    expect(statements[7]).toContain("daily_source_coverage_v1");
+    expect(statements[8]).toBe("ROLLBACK");
   });
   it("fails closed on addresses outside the established explicit host/port/database format", () => {
     for (const address of [

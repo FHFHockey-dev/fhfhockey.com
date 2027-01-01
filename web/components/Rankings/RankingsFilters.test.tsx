@@ -420,3 +420,18 @@ describe("T32 column search and chosen count", () => {
     expect(x.onChange).not.toHaveBeenCalled();
   });
 });
+
+it("T68 primary Metric and seconds label use existing active controls", () => {
+  const onChange=vi.fn();
+  render(<RankingsFilters value={{...DEFAULT_RANKINGS_FILTERS,tab:"metric_explorer"}} onChange={onChange} showMetric matrixMetricGroups={groups} matrixMetricColumns={columns}/>);
+  const metric=screen.getByRole("combobox",{name:"Metric"});
+  fireEvent.change(metric,{target:{value:"points_per_60"}});
+  expect(onChange).toHaveBeenCalledWith({metric:"points_per_60"});
+  fireEvent.click(screen.getByRole("button",{name:"More Filters"}));
+  const dialog=screen.getByRole("dialog",{name:"More ranking filters"});
+  expect(within(dialog).queryByLabelText("Metric")).toBeNull();
+  const toi=within(dialog).getByLabelText("Min TOI (seconds)");
+  fireEvent.change(toi,{target:{value:"450"}});
+  expect(onChange).toHaveBeenCalledWith({minToi:"450",page:"1"});
+  expect(screen.getAllByRole("combobox",{name:"Metric"})).toHaveLength(1);
+});

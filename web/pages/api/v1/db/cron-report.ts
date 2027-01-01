@@ -1,3 +1,5 @@
+import { reconcileTeamReportCoverage } from "lib/cron/teamReportCoverage";
+import { compactDates } from "lib/cron/dailySourceCoverage";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { createClient } from "@supabase/supabase-js";
 import { Resend } from "resend";
@@ -2074,22 +2076,46 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         seasonWindow.activeFrom, yesterday, TEAM_REPAIR_TABLES, sourceDeadlineAt);
       if (coverage.days.some(day => TEAM_REPAIR_TABLES.some(table => typeof day.complete[table] !== "boolean")))
         throw new Error("Incomplete team coverage result");
-      if (!coverage.days.length) return { warning: false, lines: ["No played dates in this season through yesterday."] };
+      const alarms = await skaterAlarmsPromise;
+      const unavailable = unavailableSkaterAlarms();
+      // An unavailable additional cross-check must not erase the independent
+      // existing four-table team report or its freeze. A present mismatching
+      // calendar still marks only affected days unverified.
+      const crossChecked = alarms.teamCalendar != null && alarms.gaps !== unavailable.gaps && alarms.totals !== unavailable.totals;
+      const reconciled = crossChecked ? reconcileTeamReportCoverage(coverage, alarms.teamCalendar) : { days: coverage.days, unknownDates: [] };
+      const days = reconciled.days;
       const lines: string[] = [];
-      let warning = false;
+      let warning = !crossChecked || reconciled.unknownDates.length > 0;
+      if (reconciled.unknownDates.length) lines.push(`Unverified played team cohort: ${compactDates(reconciled.unknownDates)}.`);
+      const age = (date: string) => (todayMs - Date.parse(`${date}T00:00:00Z`)) / 86_400_000;
+      // Freeze comes from the team's own coverage reader, never the intersection
+      // used for independent date-level report claims.
+      const recentIncomplete = coverage.days.filter(day => day.complete.nst_team_all === false && age(day.date) >= 1 && age(day.date) <= 30);
+      const recentUnknown = recentIncomplete.filter(day => day.unknown?.nst_team_all).length;
+      const recentMissing = recentIncomplete.length - recentUnknown;
+      const freezeLine = recentIncomplete.length > 10
+        ? `nst_team_all frozen; ${recentMissing} missing played days${recentUnknown ? ` and ${recentUnknown} unknown played days` : ""} in the last 30 days; newest stored day ${coverage.newestStoredDate.nst_team_all ?? "none"}.`
+        : null;
+      if (!days.length) return { warning: true, lines: crossChecked
+        ? [...lines, "No independently confirmed played team dates; coverage could not be checked.", ...(freezeLine ? [freezeLine] : [])]
+        : ["No played dates reported by the existing team reader.", "NST team coverage: not cross-checked today."] };
       for (const table of TEAM_REPAIR_TABLES) {
-        const newestComplete = coverage.days.findIndex(day => day.complete[table] === true);
-        const behind = newestComplete < 0 ? coverage.days.length : newestComplete;
-        const newest = newestComplete < 0 ? "none" : coverage.days[newestComplete]!.date;
+        const newestComplete = days.findIndex(day => day.complete[table] === true);
+        const behind = newestComplete < 0 ? days.length : newestComplete;
+        const newest = newestComplete < 0 ? "none" : days[newestComplete]!.date;
         lines.push(`${table}: newest complete played day ${newest}; ${behind} played days behind.`);
         if (behind > 2) warning = true;
-        const age = (date: string) => (todayMs - Date.parse(`${date}T00:00:00Z`)) / 86_400_000;
-        const unknown = coverage.days.filter(day => day.unknown?.[table]);
+        const unknown = days.filter(day => day.unknown?.[table]);
         if (unknown.length) {
           warning = true;
           lines.push(`${table}: unknown stored coverage for ${unknown.map(day => day.date).join(", ")}.`);
         }
-        const holes = coverage.days.filter(day => !day.unknown?.[table] && day.complete[table] === false && age(day.date) >= 15);
+        const recentHoles = days.filter(day => !day.unknown?.[table] && day.complete[table] === false && age(day.date) >= 1 && age(day.date) <= 14);
+        if (recentHoles.length) {
+          warning = true;
+          lines.push(`${table}: known incomplete recent played dates: ${compactDates(recentHoles.map(day => day.date))}.`);
+        }
+        const holes = days.filter(day => !day.unknown?.[table] && day.complete[table] === false && age(day.date) >= 15);
         if (holes.length) {
           warning = true;
           const dates = holes.map(day => day.date);
@@ -2111,14 +2137,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             ? `${table}: older repair frozen on purpose, fill only with the study owner's conditions and TJ's yes; missing dates: ${description}.`
             : `${table}: manual fill needed for ${description}.`);
         }
-        if (table === "nst_team_all") {
-          const recentMissing = coverage.days.filter(day => day.complete[table] === false && age(day.date) >= 1 && age(day.date) <= 30).length;
-          if (recentMissing > 10) {
-            warning = true;
-            lines.push(`${table} frozen; ${recentMissing} missing played days in the last 30 days; newest stored day ${coverage.newestStoredDate[table] ?? "none"}.`);
-          }
+        if (table === "nst_team_all" && freezeLine) {
+          warning = true;
+          lines.push(freezeLine);
         }
       }
+      if (!crossChecked) lines.push("NST team coverage: not cross-checked today.");
       return { warning, lines };
     } catch {
       return { warning: true, lines: ["NST team coverage could not be checked."] };
@@ -2240,7 +2264,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
   const [pollerHealth, tweetBacklog] = await Promise.all([pollerHealthPromise, tweetBacklogPromise]);
   const forgeServing = await forgeServingPromise;
-  const skaterAlarms = await skaterAlarmsPromise;
+  const { teamCalendar, ...skaterAlarms } = await skaterAlarmsPromise;
+  // Digest is transient reconciliation evidence, never in email/JSON.
+  void teamCalendar;
   const sourceElapsedMs = Date.now() - now.getTime();
   const auditGapGraceStartedAt =
     auditRows
@@ -2966,7 +2992,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                     // A planned continuation is not a completion, so it gets no check mark.
                     : counts.jobsContinuedLast > 0
                       ? `⏳ Daily Cron Report — ${counts.jobsContinuedLast} continued / partial, ${counts.jobsOkLast}/${counts.scheduledJobs} jobs ok`
-                    : `✅ Daily Cron Report — ${counts.jobsOkLast}/${counts.scheduledJobs} jobs ok`,
+                    : seasonWindow.state === "in_season" && (skaterAlarms.coverage?.warning || teamStatsWarning?.warning)
+                      ? "⚠️ Daily Cron Report — source coverage needs attention"
+                      : `✅ Daily Cron Report — ${counts.jobsOkLast}/${counts.scheduledJobs} jobs ok`,
           forgeServing),
         react: CronAuditEmail({
           skaterAlarms,

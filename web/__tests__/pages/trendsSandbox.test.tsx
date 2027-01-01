@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { compileString } from "sass";
+import sandboxStyles from "../../pages/trends/sandbox.module.scss";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { hydrateRoot } from "react-dom/client";
@@ -431,6 +434,36 @@ describe("sandbox expectation presentation", () => {
       expect(chart.getAttribute("aria-label")).toContain("L5 Avg 1.50 · 2 of 5 games");
       expect(screen.getByText("2 paired games")).toBeTruthy();
     });
+  });
+
+  it("CW9843 renders above, below and within-band dots with the exact approved red, blue and white palette", async () => {
+    mockScoreResponse(legacyRow);
+    const baseFetch = fetch as unknown as ReturnType<typeof vi.fn>;
+    const historyRows = ([
+      ["2026-10-10", "hot", 2.3],
+      ["2026-10-11", "cold", 0.2],
+      ["2026-10-12", "neutral", 1.4],
+    ] as const).map(([snapshotDate, status, observed]) => ({
+      entityType: "skater", entityId: 1, entityName: "Test Skater", metricKey: "ixg_per_60",
+      metricLabel: "ixG / 60", windowCode: "l5", snapshotDate, seasonId: null,
+      distribution: { usualRange: { status, lower: 0.5, upper: 2, observed, baseline: 1.2 } },
+      gameContext: null,
+    }));
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => String(input).includes("/entity-bands")
+      ? { ok: true, json: async () => ({ success: true, snapshotDate: "2026-10-19", windowCode: "l5", currentRows: [], historyRows }) }
+      : baseFetch(input)));
+    render(<TrendsSandboxPage />);
+    const chart = await screen.findByRole("img", { name: /ixG \/ 60 usual-range chart, 3 games/ });
+    const dots = [...chart.querySelectorAll("circle")].filter(dot => dot.classList.contains(sandboxStyles.bandChartDot));
+    expect(dots).toHaveLength(3);
+    expect(dots.map(dot => [sandboxStyles.bandChartDotHot, sandboxStyles.bandChartDotCold, sandboxStyles.bandChartDotNeutral].map(cls => dot.classList.contains(cls)))).toEqual([
+      [true, false, false], [false, true, false], [false, false, true],
+    ]);
+    const css = compileString(readFileSync("pages/trends/sandbox.module.scss", "utf8"), { loadPaths: [".", "styles"] }).css;
+    const rule = (name: string) => css.match(new RegExp("[.]" + name + "\\s*[{]([^}]+)[}]"))?.[1];
+    expect(rule("bandChartDotHot")).toContain("fill: rgba(255, 99, 132, 0.92);");
+    expect(rule("bandChartDotCold")).toContain("fill: rgba(20, 162, 210, 0.92);");
+    expect(rule("bandChartDotNeutral")).toContain("fill: #ffffff;");
   });
 
   it("names the band chart and reads games with the arrow keys", async () => {

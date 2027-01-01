@@ -403,3 +403,11 @@ describe("rankingUrlState", () => {
     expect(buildMatrixRequestPath(season)).not.toContain("window_scope");
   });
 });
+
+it("T68 invalid numeric URL filters are normalized before the request and valid zero/IDs survive", () => {
+  for(const malformed of ["nope","-1","1.5","Infinity","9007199254740992","1e5"]){
+    expect(normalizeRankingsFilters({window:"last5",min_gp:malformed,min_toi:malformed,page:malformed,selected_player:malformed,selected_goalie:malformed})).toMatchObject({minGp:"2",minToi:"300",page:"1",selectedPlayerId:"",selectedGoalieId:""});
+  }
+  expect(normalizeRankingsFilters({page:"101",selected_player:"0",selected_goalie:"0"})).toMatchObject({page:"1",selectedPlayerId:"",selectedGoalieId:""});
+  expect(normalizeRankingsFilters({min_gp:"0",min_toi:"0",page:"100",selected_player:"123",selected_goalie:"456"})).toMatchObject({minGp:"0",minToi:"0",page:"100",selectedPlayerId:"123",selectedGoalieId:"456"});
+});

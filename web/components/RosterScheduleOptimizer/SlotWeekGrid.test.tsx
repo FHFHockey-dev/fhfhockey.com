@@ -25,6 +25,47 @@ const assignments: PlanningAssignment[] = [
 const forecasts = [{ playerId: "g", gameId: "1", confirmedStart: true, startProbability: 1 } as GameForecast];
 
 describe("SlotWeekGrid", () => {
+  it.each([19, 20, 21, 29])("CW748 R4 folded summaries do not count or cap based on their short heights (%i slots)", count => {
+    vi.stubGlobal("innerWidth", 1440);
+    const measured: number[] = [];
+    const geometry = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const summary = this.tagName === "TR" && (this.querySelector('[aria-label="Show bench and reserves"]') || this.textContent?.includes("in reserve:"));
+      const height = this.tagName === "TR" ? summary ? 22 : (this as HTMLTableRowElement).rowIndex % 2 ? 38 : 42 : this.tagName === "THEAD" ? 68 : 1000;
+      if (this.tagName === "TR") measured.push(height);
+      return { x: 0, y: 0, top: 0, left: 0, bottom: height, right: 100, width: 100, height, toJSON: () => ({}) };
+    });
+    try {
+      const many: ActiveSlotInstance[] = Array.from({ length: count }, (_, index) => ({ id: "C" + (index + 1), type: "C", index }));
+      render(<SlotWeekGrid dates={dates} slots={many} assignments={[]} games={games} players={players} roster={roster} benchCapacity={2} fit />);
+      const scroll = screen.getByRole("region", { name: "Position schedule scroll area" });
+      expect(scroll.querySelectorAll("tbody tr")).toHaveLength(count + 2);
+      expect(scroll.style.maxHeight).toBe(count > 20 ? "828px" : "");
+      expect(measured).toContain(38); expect(measured).toContain(42);
+      fireEvent.click(screen.getByRole("button", { name: "Show bench and reserves" }));
+      expect(scroll.querySelectorAll("tbody tr").length).toBeGreaterThan(count + 2);
+      expect(scroll.style.maxHeight).toBe("828px");
+      fireEvent.click(screen.getByRole("button", { name: "Fold bench and reserves" }));
+      expect(scroll.style.maxHeight).toBe(count > 20 ? "828px" : "");
+    } finally { geometry.mockRestore(); vi.unstubAllGlobals(); }
+  });
+
+  it.each([19, 20, 29])("CW748 caps the position viewport without deleting any of %i slot rows", count => {
+    vi.stubGlobal("innerWidth", 1440);
+    const geometry = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const height = this.tagName === "TR" ? 38 : this.tagName === "THEAD" ? 68 : 1000;
+      return { x: 0, y: 0, top: 0, left: 0, bottom: height, right: 100, width: 100, height, toJSON: () => ({}) };
+    });
+    try {
+      const many: ActiveSlotInstance[] = Array.from({ length: count }, (_, index) => ({ id: `C${index + 1}`, type: "C", index }));
+      render(<SlotWeekGrid dates={dates} slots={many} assignments={[]} games={[]} players={[]} roster={[]} fit />);
+      const scroll = screen.getByRole("region", { name: "Position schedule scroll area" });
+      expect(scroll.querySelectorAll("tbody tr")).toHaveLength(count);
+      expect(scroll.querySelectorAll("tbody tr td")).toHaveLength(count * dates.length);
+      expect(scroll.style.maxHeight).toBe(count > 20 ? "828px" : "");
+      expect(scroll.tabIndex).toBe(0);
+    } finally { geometry.mockRestore(); vi.unstubAllGlobals(); }
+  });
+
   it("shows an elapsed day as the recorded lineup with actual points", () => {
     // Today is 10-21: 10-19 is elapsed and recorded; the planner's 10-19 assignments are not shown for it.
     const pastLineups = [{ date: "2026-10-19", source: "yahoo" as const, entries: [
