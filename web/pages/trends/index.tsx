@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { GetServerSideProps, NextPage } from "next";
 import Head from "next/head";
 import Image from "next/image";
@@ -7,7 +7,7 @@ import DashboardPillarHero from "components/dashboard/DashboardPillarHero";
 import GoalieShareChart from "components/GoalieShareChart";
 import { useDashboardData } from "hooks/useDashboardData";
 import TopMovers from "components/TopMovers/TopMovers";
-import { getTeamMetaById } from "lib/dashboard/teamMetadata";
+import { getTeamMetaById, getTeamMetaByAbbr } from "lib/dashboard/teamMetadata";
 import {
   TEAM_TREND_CATEGORIES,
   type TrendCategoryId
@@ -38,7 +38,7 @@ import {
 import { useRouter } from "next/router";
 import { hasTrendsView, readTrendsView, trendsViewQueryKey, writeTrendsView, type TrendsTab, type TrendsView } from "lib/trends/trendsUrlState";
 import supabase from "lib/supabase";
-import { getTeamAbbreviationById } from "lib/teamsInfo";
+import { getTeamAbbreviationById, teamsInfo } from "lib/teamsInfo";
 import { fallbackTeamLogo } from "lib/images";
 import type { DashboardSection } from "lib/dashboard/dataFetchers";
 import {
@@ -211,7 +211,8 @@ const TrendLineChart = ({
   ariaLabel,
   className,
   selectedKey,
-  onSelectKey
+  onSelectKey,
+  suppressMissingSelection = false
 }: {
   data: Array<Record<string, number>>;
   keys: Array<string | number>;
@@ -220,13 +221,14 @@ const TrendLineChart = ({
   className: string;
   selectedKey?: string | null;
   onSelectKey?: (key: string) => void;
+  suppressMissingSelection?: boolean;
 }) => {
   const [focused, setFocused] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const keyList = keys.map(String);
   const selection = onSelectKey ? selectedKey : focused;
   const active =
-    preview ?? (selection && keyList.includes(selection) ? selection : keyList[0]);
+    preview ?? (suppressMissingSelection ? null : selection && keyList.includes(selection) ? selection : keyList[0]);
 
   const renderTooltip = ({
     active: isActive,
@@ -352,8 +354,39 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate, initialVi
   const [suggestions, setSuggestions] = useState<PlayerSearchRow[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
-  const [results, setResults] = useState<PlayerSearchRow[]>([]);
+  const [unresolvedTeam, setUnresolvedTeam] = useState<{ entity: string; category: TrendCategoryId } | null>(null);
+  const searchIntent = useRef(0);
+  const teamSuggestions = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    if (term.length < 2) return [];
+    return Object.keys(teamsInfo).map(getTeamMetaByAbbr).filter((team): team is NonNullable<typeof team> =>
+      team != null && [team.abbr, team.name, team.shortName].some((value) => value.toLowerCase().includes(term))
+    ).sort((a, b) => Number(b.abbr.toLowerCase() === term || b.name.toLowerCase() === term) -
+      Number(a.abbr.toLowerCase() === term || a.name.toLowerCase() === term) || a.name.localeCompare(b.name));
+  }, [query]);
+  const searchChoices = [
+    ...teamSuggestions.map((team) => ({ type: "Team" as const, team })),
+    ...suggestions.map((player) => ({ type: "Player" as const, player }))
+  ];
+  const searchExpanded = showSuggestions && searchChoices.length > 0;
+  const choiceId = (idx: number) => `trends-search-option-${idx}`;
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const searchFormRef = useRef<HTMLFormElement | null>(null);
+  // Closing an interaction also invalidates its pending async replies, without modifying the requests.
+  const abandonSearch = useCallback(() => {
+    searchIntent.current += 1;
+    setSearchLoading(false);
+    setShowSuggestions(false);
+    setActiveIndex(-1);
+  }, []);
+  useEffect(() => {
+    const closeOutside = (event: PointerEvent) => {
+      const form = searchFormRef.current;
+      if (form && event.target instanceof Node && !form.contains(event.target)) abandonSearch();
+    };
+    document.addEventListener("pointerdown", closeOutside, true);
+    return () => document.removeEventListener("pointerdown", closeOutside, true);
+  }, [abandonSearch]);
   const goalieShareRef = useRef<HTMLElement | null>(null);
   const [showGoalieShare, setShowGoalieShare] = useState(false);
   const {
@@ -612,6 +645,10 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate, initialVi
     const topTeams = rankings.slice(0, TREND_LINE_LIMIT).map((row) => row.team);
 
     const series = category.series ?? {};
+    // Deliberate team search or shared address may add a ninth line, never drop a ranked line.
+    if (teamEntity && !topTeams.includes(teamEntity) && (series[teamEntity]?.length ?? 0) > 0) {
+      topTeams.push(teamEntity);
+    }
     const gpMap = new Map<number, Record<string, number>>();
 
     topTeams.forEach((team) => {
@@ -627,7 +664,7 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate, initialVi
       .sort((a, b) => a.gp - b.gp);
 
     return { series: chartData, teams: topTeams };
-  }, [data, teamCategory]);
+  }, [data, teamCategory, teamEntity]);
 
   const normalizeName = (value: string) =>
     value
@@ -645,6 +682,8 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate, initialVi
       return;
     }
 
+    let cancelled = false;
+    const intent = searchIntent.current;
     const handle = setTimeout(async () => {
       try {
         const normalized = normalizeName(q);
@@ -667,18 +706,16 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate, initialVi
               : null
         })) as PlayerSearchRow[];
 
+        if (cancelled || intent !== searchIntent.current) return;
         setSuggestions(mapped);
-        setShowSuggestions(mapped.length > 0);
-        setActiveIndex(-1);
       } catch (err) {
+        if (cancelled || intent !== searchIntent.current) return;
         console.error(err);
         setSuggestions([]);
-        setShowSuggestions(false);
-        setActiveIndex(-1);
       }
     }, 200);
 
-    return () => clearTimeout(handle);
+    return () => { cancelled = true; clearTimeout(handle); };
   }, [query]);
 
   const handleSearch = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -687,7 +724,9 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate, initialVi
     if (trimmedQuery.length < 2) return;
     setSearchLoading(true);
     setSearchError(null);
-    setResults([]);
+    setSuggestions([]);
+    const intent = ++searchIntent.current;
+    setUnresolvedTeam(null);
 
     try {
       const normalized = normalizeName(trimmedQuery);
@@ -710,47 +749,80 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate, initialVi
             : null
       })) as PlayerSearchRow[];
 
-      if (mapped.length === 1) {
+      if (intent !== searchIntent.current) return;
+      if (mapped.length === 1 && teamSuggestions.length === 0) {
         router.push(`/trends/player/${mapped[0].id}`);
         return;
       }
 
-      if (mapped.length === 0) {
+      if (mapped.length === 0 && teamSuggestions.length === 0) {
         setSearchError("No players found. Try another name.");
         return;
       }
 
-      setResults(mapped);
+      setSuggestions(mapped);
+      setShowSuggestions(true);
+      setActiveIndex(-1);
     } catch (err: any) {
       console.error(err);
-      setSearchError(err?.message ?? "Unexpected error searching players.");
+      if (intent === searchIntent.current) setSearchError(err?.message ?? "Unexpected error searching players.");
     } finally {
-      setSearchLoading(false);
+      if (intent === searchIntent.current) setSearchLoading(false);
     }
   };
 
-  const handleSearchKeyDown = (
-    event: React.KeyboardEvent<HTMLInputElement>
-  ) => {
-    if (!showSuggestions || suggestions.length === 0) return;
-    if (event.key === "ArrowDown") {
+  const selectSearchChoice = (choice: (typeof searchChoices)[number]) => {
+    searchIntent.current += 1;
+    setSearchLoading(false);
+    setShowSuggestions(false);
+    setActiveIndex(-1);
+    setSearchError(null);
+    setUnresolvedTeam(null);
+    if (choice.type === "Player") {
+      void router.push(`/trends/player/${choice.player.id}`);
+      return;
+    }
+    const entity = choice.team.abbr;
+    if (!(data?.teamTrends?.categories?.[teamCategory]?.series?.[entity]?.length)) {
+      setUnresolvedTeam({ entity, category: teamCategory });
+      return;
+    }
+    chooseMovementView({ tab: "teams", category: teamCategory, entity });
+  };
+
+  const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && searchChoices.length > 0) {
       event.preventDefault();
-      setActiveIndex((idx) => Math.min(idx + 1, suggestions.length - 1));
-    } else if (event.key === "ArrowUp") {
+      setShowSuggestions(true);
+      setActiveIndex((idx) => event.key === "ArrowDown"
+        ? Math.min(idx + 1, searchChoices.length - 1)
+        : Math.max(idx - 1, 0));
+    } else if (event.key === "Enter" && searchExpanded && activeIndex >= 0 && activeIndex < searchChoices.length) {
       event.preventDefault();
-      setActiveIndex((idx) => Math.max(idx - 1, 0));
-    } else if (event.key === "Enter") {
-      if (activeIndex >= 0 && activeIndex < suggestions.length) {
-        event.preventDefault();
-        const chosen = suggestions[activeIndex];
-        router.push(`/trends/player/${chosen.id}`);
-        setShowSuggestions(false);
-      }
-    } else if (event.key === "Escape") {
-      setShowSuggestions(false);
-      setActiveIndex(-1);
+      selectSearchChoice(searchChoices[activeIndex]);
     }
   };
+
+  useEffect(() => {
+    if (searchExpanded && activeIndex >= 0) {
+      document.getElementById(choiceId(activeIndex))?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [activeIndex, searchExpanded]);
+
+  const absentTeamMessage = (entity: string, category: TrendCategoryId): string | null => {
+    if (data?.teamTrends?.categories?.[category]?.series?.[entity]?.length) return null;
+    if (loadingSections.includes("team")) return "Loading teams...";
+    if (sectionErrors.team) return "Teams couldn't be loaded.";
+    // The hook starts at null and can merge placeholder team data while other sections finish.
+    // Only its successful team-section receipt for this request proves an empty category.
+    const teamReady = data?.sectionUpdatedAt?.team && data?.sectionResolvedFor?.team === date;
+    if (!teamReady) return error ? "Teams couldn't be loaded." : "Loading teams...";
+    return "No trend for this team yet.";
+  };
+  const requestedTeamMessage = teamEntity != null && getTeamMetaByAbbr(teamEntity) != null
+    ? absentTeamMessage(teamEntity, teamCategory) : null;
+  const searchTeamMessage = unresolvedTeam
+    ? absentTeamMessage(unresolvedTeam.entity, unresolvedTeam.category) : null;
 
   const skaterCategoryData = useMemo(() => {
     const categories = data?.skaterTrends?.categories ?? {};
@@ -1150,43 +1222,67 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate, initialVi
               // empty band beside the hero (pass 6, 2026-11-06).
               actions={
                 <div className={styles.searchPanel}>
-                  <h2 className={styles.srOnly}>Player Search</h2>
+                  <h2 className={styles.srOnly}>Player and Team Search</h2>
                   <div className={styles.searchBoxButton}>
-                    <form onSubmit={handleSearch} className={styles.searchForm}>
+                    <form
+                      ref={searchFormRef}
+                      onSubmit={handleSearch}
+                      className={styles.searchForm}
+                      onBlur={(event) => {
+                        // Tab/click within the same search form is not leaving the search.
+                        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+                        abandonSearch();
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape") { event.preventDefault(); abandonSearch(); }
+                      }}
+                    >
                       <div className={styles.searchInputWrap}>
                         <input
                           ref={inputRef}
                           type="text"
-                          aria-label="Search players"
-                          placeholder="Player name"
+                          role="combobox"
+                          aria-label="Search players and teams"
+                          aria-autocomplete="list"
+                          aria-expanded={searchExpanded}
+                          aria-controls={searchExpanded ? "trends-search-choices" : undefined}
+                          aria-activedescendant={searchExpanded && activeIndex >= 0 && activeIndex < searchChoices.length ? choiceId(activeIndex) : undefined}
+                          placeholder="Player or team name"
                           value={query}
-                          onChange={(event) => setQuery(event.target.value)}
+                          onChange={(event) => {
+                            searchIntent.current += 1;
+                            setQuery(event.target.value);
+                            setSuggestions([]);
+                            setSearchError(null);
+                            setSearchLoading(false);
+                            setUnresolvedTeam(null);
+                            setActiveIndex(-1);
+                            setShowSuggestions(event.target.value.trim().length >= 2);
+                          }}
                           onKeyDown={handleSearchKeyDown}
                           onFocus={() =>
-                            setShowSuggestions(suggestions.length > 0)
-                          }
-                          onBlur={() =>
-                            setTimeout(() => setShowSuggestions(false), 120)
+                            setShowSuggestions(searchChoices.length > 0)
                           }
                           className={styles.searchInput}
                         />
-                        {showSuggestions && suggestions.length > 0 && (
-                          <div className={styles.suggestionPanel}>
-                            {suggestions.map((player, idx) => (
+                        {searchExpanded && (
+                          <div className={styles.suggestionPanel} id="trends-search-choices" role="listbox" aria-label="Player and team results">
+                            {searchChoices.map((choice, idx) => (
                               <button
-                                key={player.id}
+                                key={choice.type === "Team" ? `team-${choice.team.abbr}` : `player-${choice.player.id}`}
+                                id={choiceId(idx)}
+                                role="option"
+                                aria-selected={idx === activeIndex}
+                                tabIndex={-1}
                                 type="button"
-                                className={`${styles.suggestionItem} ${
-                                  idx === activeIndex ? styles.suggestionActive : ""
-                                }`}
-                                onMouseDown={(event) => {
-                                  event.preventDefault();
-                                  router.push(`/trends/player/${player.id}`);
-                                  setShowSuggestions(false);
-                                }}
+                                className={`${styles.suggestionItem} ${idx === activeIndex ? styles.suggestionActive : ""}`}
+                                onPointerDown={(event) => event.preventDefault()}
+                                onMouseDown={(event) => event.preventDefault()}
+                                onClick={() => selectSearchChoice(choice)}
                               >
-                                {player.fullName} · {player.teamAbbrev ?? "FA"} ·{" "}
-                                {player.position ?? "—"}
+                                {choice.type === "Team"
+                                  ? `${choice.team.name} · ${choice.team.abbr} · Team`
+                                  : `${choice.player.fullName} · ${choice.player.teamAbbrev ?? "FA"} · ${choice.player.position ?? "—"} · Player`}
                               </button>
                             ))}
                           </div>
@@ -1194,8 +1290,10 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate, initialVi
                       </div>
                       <button
                         type="submit"
+                        onPointerDown={(event) => event.preventDefault()}
+                        onMouseDown={(event) => event.preventDefault()}
                         className={`${styles.primaryButton} ${styles.iconButton}`}
-                        title="Find player"
+                        title="Find player or team"
                         aria-busy={searchLoading || undefined}
                       >
                         <svg
@@ -1212,30 +1310,14 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate, initialVi
                           <path d="M15.5 15.5 20 20" />
                         </svg>
                         <span className={styles.srOnly}>
-                          {searchLoading ? "Searching…" : "Find player"}
+                          {searchLoading ? "Searching…" : "Find player or team"}
                         </span>
                       </button>
                     </form>
                     {searchError && (
                       <p className={styles.errorText}>{searchError}</p>
                     )}
-                    {!searchError && results.length > 0 && (
-                      <div className={styles.searchResults}>
-                        {results.map((player) => (
-                          <button
-                            key={player.id}
-                            type="button"
-                            onClick={() =>
-                              router.push(`/trends/player/${player.id}`)
-                            }
-                            className={styles.resultButton}
-                          >
-                            {player.fullName} · {player.teamAbbrev ?? "FA"} ·{" "}
-                            {player.position ?? "—"}
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                    {searchTeamMessage && <p className={styles.errorText} role="status">{searchTeamMessage}</p>}
                   </div>
                 </div>
               }
@@ -1415,7 +1497,11 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate, initialVi
                   </div>
 
                   {renderSectionNotice("team", "Team trends")}
-                  {sectionErrors.team && teamTrendSeries.series.length === 0 ? (
+                  {requestedTeamMessage && <p className={styles.emptyText} role="status">{requestedTeamMessage}</p>}
+                  {teamTrendSeries.series.length === 0 && requestedTeamMessage != null ? (
+                    // The requested team already has an explicit loading, failed or empty state.
+                    null
+                  ) : sectionErrors.team && teamTrendSeries.series.length === 0 ? (
                     // The section notice above already explains the failure and offers a retry.
                     null
                   ) : teamTrendSeries.series.length === 0 &&
@@ -1465,6 +1551,7 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate, initialVi
                           data={teamTrendSeries.series}
                           keys={teamTrendSeries.teams}
                           selectedKey={teamEntity}
+                          suppressMissingSelection={requestedTeamMessage != null}
                           onSelectKey={(entity) => chooseMovementView({ tab: "teams", category: teamCategory, entity })}
                           labelFor={(team) => team}
                         />

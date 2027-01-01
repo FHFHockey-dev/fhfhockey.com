@@ -149,7 +149,8 @@
   border: 1px solid v.$border-secondary;
   border-radius: v.$border-radius-sm;
   z-index: 10;
-  overflow: hidden;
+  max-height: 18rem;
+  overflow-y: auto;
 }
 
 .suggestionItem {

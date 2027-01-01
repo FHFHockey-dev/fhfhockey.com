@@ -9,6 +9,11 @@ const routerFixture = vi.hoisted(() => ({
   isReady: true,
 }));
 const loadView = vi.hoisted(() => vi.fn());
+const searchFixture = vi.hoisted(() => ({
+  players: [] as Array<Record<string, unknown>>,
+  calls: [] as Array<unknown[]>,
+  reply: null as null | ((limit: number) => Promise<{data: Array<Record<string, unknown>>; error: null}>)
+}));
 
 const teamTrendsFixture = vi.hoisted(() => ({
   value: { generatedAt: "", categories: {} } as any
@@ -16,6 +21,7 @@ const teamTrendsFixture = vi.hoisted(() => ({
 
 const dashboardStateFixture = vi.hoisted(() => ({
   sectionErrors: {} as Record<string, string>,
+  noData: false,
   loadingSections: [] as string[],
   sectionUpdatedAt: {} as Record<string, string>,
   sectionResolvedFor: {} as Record<string, string>,
@@ -82,7 +88,7 @@ vi.mock("hooks/useDashboardData", () => ({
     loadingSections: dashboardStateFixture.loadingSections,
     sectionErrors: dashboardStateFixture.sectionErrors,
     retrySection: dashboardStateFixture.retrySection,
-    data: {
+    data: dashboardStateFixture.noData ? null : {
       teamRatings: [],
       teamCtpi: { teams: [] },
       teamSos: { teams: [] },
@@ -207,11 +213,14 @@ vi.mock("lib/dashboard/teamContext", () => ({
 
 vi.mock("lib/supabase", () => ({
   default: {
-    from: vi.fn(() => ({
-      select: vi.fn(() => ({
-        ilike: vi.fn(() => ({
-          order: vi.fn(() => ({
-            limit: vi.fn(async () => ({ data: [], error: null }))
+    from: vi.fn((table: string) => ({
+      select: vi.fn((fields: string) => ({
+        ilike: vi.fn((column: string, pattern: string) => ({
+          order: vi.fn((sort: string, options: unknown) => ({
+            limit: vi.fn(async (limit: number) => {
+              searchFixture.calls.push([table, fields, column, pattern, sort, options, limit]);
+              return searchFixture.reply ? searchFixture.reply(limit) : { data: searchFixture.players, error: null };
+            })
           }))
         }))
       }))
@@ -232,9 +241,13 @@ describe("Trends dashboard", () => {
     routerFixture.replace.mockClear();
     routerFixture.isReady = true;
     loadView.mockClear();
+    searchFixture.players = [];
+    searchFixture.calls = [];
+    searchFixture.reply = null;
     vi.stubGlobal("ResizeObserver", ResizeObserverMock);
     teamTrendsFixture.value = { generatedAt: "", categories: {} };
     dashboardStateFixture.sectionErrors = {};
+    dashboardStateFixture.noData = false;
     dashboardStateFixture.loadingSections = [];
     dashboardStateFixture.sectionUpdatedAt = {};
     dashboardStateFixture.sectionResolvedFor = {};
@@ -249,6 +262,7 @@ describe("Trends dashboard", () => {
 
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
@@ -260,6 +274,260 @@ describe("Trends dashboard", () => {
     ], series: { CAR: [{ gp: 10, percentile: 80 }], ANA: [{ gp: 10, percentile: 40 }] } };
     teamTrendsFixture.value = { generatedAt: "2026-04-08", categories: { offense: category, defense: category } };
   };
+  // T30: the source data is synthetic, and the existing request is recorded verbatim.
+  const fixtureNineTeams = () => {
+    const names = ["CAR", "ANA", "TOR", "MTL", "BUF", "DET", "OTT", "NJD", "SJS"];
+    const category = {
+      rankings: names.map((team, i) => ({ team, percentile: 90-i*5, gp: 10, rank: i+1 })),
+      series: Object.fromEntries(names.map((team, i) => [team, [{gp: 9, percentile: 89-i*5}, {gp: 10, percentile: 90-i*5}]]))
+    };
+    teamTrendsFixture.value = {generatedAt: "2026-04-08", categories: {offense: category, defense: category}};
+    dashboardStateFixture.sectionUpdatedAt = {team:"2026-04-08T12:00:00Z"};
+    dashboardStateFixture.sectionResolvedFor = {team:"2026-04-08"};
+    return names;
+  };
+  const enterSearch = async (name: string) => {
+    const field = screen.getByRole("combobox", {name: "Search players and teams"});
+    fireEvent.change(field, {target: {value: name}});
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 240)); });
+    return field;
+  };
+  it("T30 lists team and player name collisions in one accessible list, team first; exact player lookup retained", async () => {
+    fixtureNineTeams();
+    searchFixture.players = [{id: 99801, fullName:"San Jose Sample", position:"C", team_id:null}];
+    render(<TrendsDashboardPage initialDate="2026-04-08" />);
+    const field = await enterSearch("san jose");
+    const list = screen.getByRole("listbox");
+    const options = within(list).getAllByRole("option");
+    expect(options).toHaveLength(2);
+    expect(options[0].textContent).toMatch(/San Jose Sharks.*Team|Team.*San Jose Sharks/i);
+    expect(options[1].textContent).toMatch(/San Jose Sample.*Player|Player.*San Jose Sample/i);
+    expect(searchFixture.calls).toEqual([["players", "id, fullName, position, team_id", "fullName", "%San Jose%", "fullName", {ascending:true},8]]);
+    fireEvent.keyDown(field, {key: "ArrowDown"});
+    expect(field.getAttribute("aria-activedescendant")).toBe(options[0].id);
+    expect(options[0].getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(field, {key: "ArrowDown"});
+    expect(field.getAttribute("aria-activedescendant")).toBe(options[1].id);
+    fireEvent.keyDown(field, {key: "Enter"});
+    expect(routerFixture.push).toHaveBeenCalledExactlyOnceWith("/trends/player/99801");
+  });
+  it("T30 selecting a team from a name or abbreviation opens current Teams category once and retains the top eight plus selected ninth", async () => {
+    const names = fixtureNineTeams();
+    routerFixture.query = {date:"2026-04-08",tab:"teams",category:"defense"};
+    const mounted = render(<TrendsDashboardPage initialDate="2026-04-08" />);
+    fireEvent.click(screen.getByRole("tab", {name:"Skaters"}));
+    routerFixture.query = {date:"2026-04-08",tab:"skaters",category:"shotsPer60",position:"forward",window:"3"};
+    mounted.rerender(<TrendsDashboardPage initialDate="2026-04-08" />);
+    routerFixture.push.mockClear();
+    const field = await enterSearch("sjs");
+    fireEvent.keyDown(field, {key:"ArrowDown"});
+    fireEvent.keyDown(field, {key:"Enter"});
+    expect(routerFixture.push).toHaveBeenCalledExactlyOnceWith({pathname:"/trends",query:{date:"2026-04-08",tab:"teams",category:"defense",entity:"SJS"}},undefined,{shallow:true,scroll:false});
+    const legend = screen.getByRole("group", {name:"Highlight a line"});
+    expect(within(legend).getAllByRole("button").map(node=>node.textContent)).toEqual(names);
+    pressed(within(legend).getByRole("button",{name:"SJS"}));
+    expect(searchFixture.calls).toHaveLength(1);
+  });
+  it("T30 reload/shared off-top team retains nine lines and native Back restores existing first eight without navigation", () => {
+    const names = fixtureNineTeams();
+    routerFixture.query = {date:"2026-04-08",tab:"teams",category:"offense",entity:"SJS"};
+    const mounted = render(<TrendsDashboardPage initialDate="2026-04-08" />);
+    const getLegend = () => screen.getByRole("group",{name:"Highlight a line"});
+    expect(within(getLegend()).getAllByRole("button").map(node=>node.textContent)).toEqual(names);
+    pressed(within(getLegend()).getByRole("button",{name:"SJS"}));
+    routerFixture.query = {date:"2026-04-08",tab:"teams",category:"offense"};
+    mounted.rerender(<TrendsDashboardPage initialDate="2026-04-08" />);
+    expect(within(getLegend()).getAllByRole("button").map(node=>node.textContent)).toEqual(names.slice(0,8));
+    expect(routerFixture.push).not.toHaveBeenCalled();
+  });
+  it("T30 known team without category data does not navigate to another team; unknown query does not become a team", async () => {
+    fixtureNineTeams();
+    render(<TrendsDashboardPage initialDate="2026-04-08" />);
+    let field = await enterSearch("Boston Bruins");
+    fireEvent.keyDown(field,{key:"ArrowDown"});
+    fireEvent.keyDown(field,{key:"Enter"});
+    expect(screen.getByText("No trend for this team yet.")).toBeTruthy();
+    expect(routerFixture.push).not.toHaveBeenCalled();
+    field = await enterSearch("qzx unknown");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    fireEvent.submit(field.closest("form")!);
+    await act(async () => {});
+    expect(routerFixture.push).not.toHaveBeenCalled();
+    expect(screen.getByText("No players found. Try another name.")).toBeTruthy();
+    expect(searchFixture.calls.at(-1)?.at(-1)).toBe(20);
+  });
+  it("T30 distinguishes a known shared missing team from T5 unknown fallback, without false highlight or URL rewrite", () => {
+    fixtureNineTeams();
+    routerFixture.query = {date:"2026-04-08",tab:"teams",category:"offense",entity:"BOS"};
+    render(<TrendsDashboardPage initialDate="2026-04-08" />);
+    expect(screen.getByText("No trend for this team yet.")).toBeTruthy();
+    const legend=screen.getByRole("group",{name:"Highlight a line"});
+    expect(within(legend).getAllByRole("button").filter(x=>x.getAttribute("aria-pressed")==="true")).toHaveLength(0);
+    expect(routerFixture.push).not.toHaveBeenCalled();
+  });
+  it("T30 preserves player-only form's single-result navigation and exact limit20 request", async () => {
+    fixtureNineTeams();
+    searchFixture.players = [{id:99802,fullName:"Synthetic Example",position:"C",team_id:null}];
+    render(<TrendsDashboardPage initialDate="2026-04-08" />);
+    const field = await enterSearch("synthetic example");
+    fireEvent.submit(field.closest("form")!);
+    await act(async () => {});
+    expect(routerFixture.push).toHaveBeenCalledExactlyOnceWith("/trends/player/99802");
+    expect(searchFixture.calls).toEqual([8,20].map(limit=>["players","id, fullName, position, team_id","fullName","%Synthetic Example%","fullName",{ascending:true},limit]));
+  });
+  it("T30 Escape closes the unified list; native click selects an explicit team rather than its collision", async () => {
+    fixtureNineTeams();
+    searchFixture.players = [{id:99801,fullName:"San Jose Sample",position:"C",team_id:null}];
+    render(<TrendsDashboardPage initialDate="2026-04-08" />);
+    const field=await enterSearch("san jose");
+    fireEvent.keyDown(field,{key:"Escape"});
+    expect(screen.queryByRole("listbox")).toBeNull();
+    fireEvent.focus(field);
+    fireEvent.click(within(screen.getByRole("listbox")).getByRole("option",{name:/San Jose Sharks.*Team/}));
+    expect(routerFixture.push).toHaveBeenCalledExactlyOnceWith({pathname:"/trends",query:{date:"2026-04-08",tab:"teams",category:"offense",entity:"SJS"}},undefined,{shallow:true,scroll:false});
+  });
+  const deferredPlayerReply = () => {
+    let resolve!: (data: {data: Array<Record<string, unknown>>; error: null}) => void;
+    const promise = new Promise<{data: Array<Record<string, unknown>>; error: null}>(r => {resolve = r;});
+    return {promise, resolve};
+  };
+  const fakePlayer = (id: number, fullName: string) => ({id,fullName,position:"C",team_id:null});
+  const startButtonSearch = async (term: string, reply: ReturnType<typeof deferredPlayerReply>) => {
+    const field=screen.getByRole("combobox",{name:"Search players and teams"});
+    const submit=screen.getByRole("button",{name:"Find player or team"});
+    act(()=>field.focus());
+    fireEvent.change(field,{target:{value:term}});
+    await act(async()=>{await vi.advanceTimersByTimeAsync(200);});
+    searchFixture.reply = limit => limit === 20 ? reply.promise : Promise.resolve({data:[],error:null});
+    act(()=>submit.focus());
+    fireEvent.click(submit);
+    expect(searchFixture.calls.map(call=>call[6])).toEqual([8,20]);
+    return {field,submit};
+  };
+  it.each(["fast","late"])("T30 R2 native button interaction keeps %s submitted collision list past former blur window", async timing => {
+    vi.useFakeTimers();fixtureNineTeams();
+    render(<TrendsDashboardPage initialDate="2026-04-08" />);
+    const reply=deferredPlayerReply();
+    const {submit}=await startButtonSearch("san jose",reply);
+    if(timing==="late")await act(async()=>{await vi.advanceTimersByTimeAsync(200);});
+    await act(async()=>{reply.resolve({data:[fakePlayer(99801,"San Jose Sample"),fakePlayer(99802,"San Jose Beta")],error:null});});
+    await act(async()=>{await vi.advanceTimersByTimeAsync(200);});
+    expect(document.activeElement).toBe(submit);
+    const items=within(screen.getByRole("listbox")).getAllByRole("option");
+    expect(items.map(x=>x.textContent)).toEqual(["San Jose Sharks · SJS · Team","San Jose Sample · FA · C · Player","San Jose Beta · FA · C · Player"]);
+    expect(routerFixture.push).not.toHaveBeenCalled();
+  });
+  it.each(["escape-input","escape-button","outside-focus","outside-click"])("T30 R2 %s abandons pending submit and cannot reopen or navigate", async exit => {
+    vi.useFakeTimers();fixtureNineTeams();
+    render(<TrendsDashboardPage initialDate="2026-04-08" />);
+    const reply=deferredPlayerReply();
+    const {field,submit}=await startButtonSearch("synthetic",reply);
+    if(exit==="escape-input"){act(()=>field.focus());fireEvent.keyDown(field,{key:"Escape"});}
+    else if(exit==="escape-button")fireEvent.keyDown(submit,{key:"Escape"});
+    else if(exit==="outside-focus")act(()=>screen.getByRole("tab",{name:"Skaters"}).focus());
+    else fireEvent.pointerDown(document.body);
+    await act(async()=>{reply.resolve({data:[fakePlayer(99801,"Synthetic One")],error:null});await vi.advanceTimersByTimeAsync(200);});
+    expect(routerFixture.push).not.toHaveBeenCalled();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(field.getAttribute("aria-expanded")).toBe("false");
+  });
+  it("T30 R2 abandoned multi-result reply cannot reopen or replace a newer search", async () => {
+    vi.useFakeTimers();fixtureNineTeams();
+    render(<TrendsDashboardPage initialDate="2026-04-08" />);
+    const reply=deferredPlayerReply();
+    const {field,submit}=await startButtonSearch("synthetic",reply);
+    fireEvent.keyDown(submit,{key:"Escape"});
+    await act(async()=>{reply.resolve({data:[fakePlayer(99801,"Synthetic One"),fakePlayer(99802,"Synthetic Two")],error:null});});
+    expect(screen.queryByRole("listbox")).toBeNull();
+    act(()=>field.focus());
+    fireEvent.change(field,{target:{value:"sjs"}});
+    await act(async()=>{await vi.advanceTimersByTimeAsync(200);});
+    expect(within(screen.getByRole("listbox")).getAllByRole("option").map(x=>x.textContent)).toEqual(["San Jose Sharks · SJS · Team"]);
+    expect(routerFixture.push).not.toHaveBeenCalled();
+  });
+  it("T30 R2 late old suggestion reply cannot affect newer team choice after Escape", async () => {
+    vi.useFakeTimers();fixtureNineTeams();
+    render(<TrendsDashboardPage initialDate="2026-04-08" />);
+    const field=screen.getByRole("combobox",{name:"Search players and teams"});
+    const old=deferredPlayerReply();
+    searchFixture.reply=()=>old.promise;
+    act(()=>field.focus());
+    fireEvent.change(field,{target:{value:"synthetic"}});
+    await act(async()=>{await vi.advanceTimersByTimeAsync(200);});
+    fireEvent.keyDown(field,{key:"Escape"});
+    searchFixture.reply=()=>Promise.resolve({data:[],error:null});
+    fireEvent.change(field,{target:{value:"sjs"}});
+    await act(async()=>{await vi.advanceTimersByTimeAsync(200);});
+    const option=screen.getByRole("option",{name:/San Jose Sharks.*Team/});
+    fireEvent.pointerDown(option);
+    fireEvent.click(option);
+    await act(async()=>{old.resolve({data:[fakePlayer(99801,"Synthetic Old")],error:null});});
+    expect(routerFixture.push).toHaveBeenCalledExactlyOnceWith({pathname:"/trends",query:{date:"2026-04-08",tab:"teams",category:"offense",entity:"SJS"}},undefined,{shallow:true,scroll:false});
+    expect(screen.queryByRole("listbox")).toBeNull();
+    pressed(within(screen.getByRole("group",{name:"Highlight a line"})).getByRole("button",{name:"SJS"}));
+    expect(searchFixture.calls.map(call=>call[6])).toEqual([8,8]);
+  });
+  it("T30 R2 late abandoned submit cannot reopen after newer successful team choice", async () => {
+    vi.useFakeTimers();fixtureNineTeams();
+    render(<TrendsDashboardPage initialDate="2026-04-08" />);
+    const old=deferredPlayerReply();
+    const {field,submit}=await startButtonSearch("synthetic",old);
+    fireEvent.keyDown(submit,{key:"Escape"});
+    act(()=>field.focus());
+    fireEvent.change(field,{target:{value:"sjs"}});
+    await act(async()=>{await vi.advanceTimersByTimeAsync(200);});
+    fireEvent.keyDown(field,{key:"ArrowDown"});fireEvent.keyDown(field,{key:"Enter"});
+    await act(async()=>{old.resolve({data:[fakePlayer(99801,"Synthetic One"),fakePlayer(99802,"Synthetic Two")],error:null});});
+    expect(routerFixture.push).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    pressed(within(screen.getByRole("group",{name:"Highlight a line"})).getByRole("button",{name:"SJS"}));
+  });
+  it("T30 R2 a missing team selected while loading resolves without automatic navigation", async () => {
+    fixtureNineTeams();dashboardStateFixture.loadingSections=["team"];
+    const mounted=render(<TrendsDashboardPage initialDate="2026-04-08" />);
+    const field=await enterSearch("Boston Bruins");
+    fireEvent.keyDown(field,{key:"ArrowDown"});fireEvent.keyDown(field,{key:"Enter"});
+    expect(screen.getByText("Loading teams...",{exact:true})).toBeTruthy();
+    dashboardStateFixture.loadingSections=[];
+    teamTrendsFixture.value.categories.offense.series.BOS=[{gp:10,percentile:31}];
+    mounted.rerender(<TrendsDashboardPage initialDate="2026-04-08" />);
+    expect(screen.queryByText("Loading teams...",{exact:true})).toBeNull();
+    expect(routerFixture.push).not.toHaveBeenCalled();
+  });
+  it.each([["loading","Loading teams..."],["error","Teams couldn't be loaded."],["empty","No trend for this team yet."]])("T30 R2 explicit %s team is honest and does not jump", async (mode,message) => {
+    fixtureNineTeams();
+    if(mode==="loading")dashboardStateFixture.loadingSections=["team"];
+    if(mode==="error")dashboardStateFixture.sectionErrors={team:"offline synthetic"};
+    render(<TrendsDashboardPage initialDate="2026-04-08" />);
+    const field=await enterSearch("Boston Bruins");
+    fireEvent.keyDown(field,{key:"ArrowDown"});fireEvent.keyDown(field,{key:"Enter"});
+    expect(screen.getByText(message,{exact:true})).toBeTruthy();
+    expect(routerFixture.push).not.toHaveBeenCalled();
+  });
+  it.each([["loading","Loading teams..."],["error","Teams couldn't be loaded."],["empty","No trend for this team yet."]])("T30 R2 shared %s known team has no false highlight", (mode,message) => {
+    fixtureNineTeams();
+    routerFixture.query={date:"2026-04-08",tab:"teams",category:"offense",entity:"BOS"};
+    if(mode==="loading")dashboardStateFixture.loadingSections=["team"];
+    if(mode==="error")dashboardStateFixture.sectionErrors={team:"offline synthetic"};
+    render(<TrendsDashboardPage initialDate="2026-04-08" />);
+    expect(screen.getByText(message,{exact:true})).toBeTruthy();
+    const legend=screen.getByRole("group",{name:"Highlight a line"});
+    expect(within(legend).getAllByRole("button").filter(x=>x.getAttribute("aria-pressed")==="true")).toHaveLength(0);
+    expect(routerFixture.push).not.toHaveBeenCalled();
+  });
+  it.each(["null","placeholder"])("T30 R2 initial %s team state is loading until actual team-section receipt", (initial) => {
+    routerFixture.query={date:"2026-04-08",tab:"teams",category:"offense",entity:"BOS"};
+    dashboardStateFixture.noData=initial==="null";
+    const mounted=render(<TrendsDashboardPage initialDate="2026-04-08" />);
+    expect(screen.getByText("Loading teams...",{exact:true})).toBeTruthy();
+    expect(screen.queryByText("No trend for this team yet.",{exact:true})).toBeNull();
+    expect(screen.queryByText("No team trend history yet.",{exact:true})).toBeNull();
+    dashboardStateFixture.noData=false;
+    fixtureNineTeams(); // same team lacks data, but the team section now completed this request.
+    mounted.rerender(<TrendsDashboardPage initialDate="2026-04-08" />);
+    expect(screen.getByText("No trend for this team yet.",{exact:true})).toBeTruthy();
+    expect(routerFixture.push).not.toHaveBeenCalled();
+  });
   it("restores a shared team metric and highlighted team, including hydration", async () => {
     fixtureTeams();
     routerFixture.query = { date: "2026-04-08", tab: "teams", category: "defense", entity: "ANA" };
