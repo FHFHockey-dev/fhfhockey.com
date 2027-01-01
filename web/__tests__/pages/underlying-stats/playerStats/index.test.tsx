@@ -1204,6 +1204,7 @@ describe("PlayerUnderlyingStatsLandingPage", () => {
     routerMock.query = { statMode: "goalies", displayMode: "counts", sortKey: "goalieRating", sortDirection: "desc" };
     t12Fixture(true);
     render(<PlayerUnderlyingStatsLandingPage variant="goalie" />);
+    expect(screen.getByText("Compare goalies across seasons, teams and game situations.")).toBeTruthy();
     await screen.findByText("Invented Alpha");
     const table = screen.getByRole("table");
     expect(within(table).getByRole("button", { name: /Sort by Goalie Rating/ })).toBeTruthy();

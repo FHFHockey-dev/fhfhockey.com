@@ -424,10 +424,12 @@ describe("PlayerUnderlyingStatsDetailPage", () => {
 
     expect(screen.getByText("Goalie Stats")).toBeTruthy();
     expect(screen.getAllByText("Goalie 8475883").length).toBeGreaterThan(0);
-    expect(screen.getByText("Route Goalie")).toBeTruthy();
-    expect(screen.getByText("Initial Goalie Table")).toBeTruthy();
-    expect(screen.getByText("Goalie Detail Controls")).toBeTruthy();
+    expect(screen.getByText("Goalie ID")).toBeTruthy();
+    expect(screen.getByText("Stats shown")).toBeTruthy();
+    expect(screen.getByText("Filters")).toBeTruthy();
     expect(screen.getByText("2025-26 · Igor Shesterkin")).toBeTruthy();
+    expect(screen.getByText("Explore this goalie’s season stats. Choose a season, game situation or opponent to narrow the results.")).toBeTruthy();
+    expect(screen.queryByText("Server query ready")).toBeNull();
 
     fireEvent.click(
       screen.getByRole("button", { name: "Show advanced filters" })

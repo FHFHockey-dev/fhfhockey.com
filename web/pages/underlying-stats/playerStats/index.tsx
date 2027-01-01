@@ -203,18 +203,18 @@ function getLandingPageShell(variant: LandingPageVariant): LandingPageShell {
     return {
       title: "Goalie Underlying Stats | FHFHockey",
       description:
-        "Dedicated goalie underlying stats with goalie-first defaults, sortable tables, and staged loading.",
+        "Compare goalie season stats with sortable tables and detailed logs.",
       breadcrumbLabel: "Goalie Stats",
       heroTitle: "Goalie Underlying Stats",
       heroLead:
-        "Dedicated goalie landing state on top of the shared summary pipeline, with goalie-first defaults and dedicated route contracts.",
-      defaultSpanLabel: "Default Goalie Span",
-      activeFamilyLabel: "Active Goalie Table",
-      preparingFiltersMessage: "Preparing goalie underlying stats filters...",
+        "Compare goalies across seasons, teams and game situations.",
+      defaultSpanLabel: "Season range",
+      activeFamilyLabel: "Stats shown",
+      preparingFiltersMessage: "Preparing goalie filters...",
       emptyRowsMessage:
         "No goalies matched the current filter combination. Widen the scope or reset filters.",
       placeholderMessage:
-        "The goalie landing page is using the dedicated route contract, but native aggregated goalie rows are still pending implementation.",
+        "Goalie stats are not available yet.",
     };
   }
 
@@ -852,15 +852,15 @@ export default function PlayerUnderlyingStatsLandingPage({
             : tableState.kind === "warning"
               ? (tableState.title ?? "Invalid filter combination")
               : tableState.kind === "error"
-                ? variant === "goalie" ? "Query error" : "Unable to load stats"
+                ? "Unable to load stats"
                 : tableState.kind === "empty"
                   ? recalculatingMessage
                     ? recalculatingTitle
                     : variant === "goalie"
-                      ? "No goalie rows"
+                      ? "No goalies found"
                       : "No players found"
                   : variant === "goalie"
-                    ? "Loading goalie rows"
+                    ? "Loading goalie stats"
                     : "Loading player stats",
         message: tableState.message,
         tone: tableState.kind,
@@ -869,7 +869,7 @@ export default function PlayerUnderlyingStatsLandingPage({
       ? {
           title:
             variant === "goalie"
-              ? "Using cached goalie rows"
+              ? "Showing the last loaded goalie stats"
               : "Showing the last loaded stats",
           message: `${tableError} Showing the last successful result while the refresh failed.`,
           tone: "warning" as const,
@@ -884,7 +884,7 @@ export default function PlayerUnderlyingStatsLandingPage({
         ? {
             title:
               variant === "goalie"
-                ? "Refreshing goalie rows"
+                ? "Refreshing goalie stats"
                 : "Refreshing player stats",
             message:
               "Updating the current table in the background while preserving the last loaded result.",
@@ -1051,7 +1051,7 @@ export default function PlayerUnderlyingStatsLandingPage({
           hideTradeModeControl={variant === "goalie"}
           headerHintOverride={
             variant === "goalie"
-              ? "Goalie controls drive the canonical goalie landing query."
+              ? "Choose which goalies and stats to display."
               : "Choose which players and stats to display."
           }
           gameRangeLabel={variant === "goalie" ? "# of Goalie GP" : undefined}

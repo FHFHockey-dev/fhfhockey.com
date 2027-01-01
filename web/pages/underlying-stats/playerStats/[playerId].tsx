@@ -71,37 +71,37 @@ function getDetailPageShell(variant: DetailPageVariant): DetailPageShell {
     return {
       title: "Goalie Underlying Detail | FHFHockey",
       metaDescription:
-        "Review one goalie through the dedicated goalie underlying route contract with live season-level detail aggregation.",
-      loadingFiltersMessage: "Preparing goalie detail filters...",
-      invalidRouteTitle: "Invalid goalie route",
+        "Explore a goalie’s season stats by season, situation and opponent.",
+      loadingFiltersMessage: "Preparing goalie filters...",
+      invalidRouteTitle: "Invalid goalie ID",
       invalidRouteMessage:
-        "A numeric playerId is required in the goalie detail route before the season-log query can run.",
-      loadingRowsMessage: "Loading goalie detail underlying stats...",
+        "Choose a goalie from the goalie stats list.",
+      loadingRowsMessage: "Loading goalie stats...",
       apiErrorFallback:
-        "Unable to load goalie detail underlying stats from the server.",
+        "Unable to load goalie stats.",
       emptyRowsMessage:
-        "No goalie seasons matched the current detail filter combination.",
+        "No goalie season stats match these filters.",
       breadcrumbLabel: "Underlying Stats",
       landingPath: "/underlying-stats/goalieStats",
       landingLabel: "Goalie Stats",
-      heroEyebrow: "Goalie Season Log Route",
+      heroEyebrow: "Season stats",
       heroTitle: "Goalie Detail",
       heroDescription:
-        "This goalie drill-down route preserves the dedicated goalie landing context, keeps the current Against Specific Team detail filter semantics, and loads season-level goalie rows from the goalie API namespace.",
-      routePlayerLabel: "Route Goalie",
+        "Explore this goalie’s season stats. Choose a season, game situation or opponent to narrow the results.",
+      routePlayerLabel: "Goalie ID",
       routePlayerHint:
-        "The goalie detail route reads the dynamic player id from the URL and hydrates goalie-first detail filters from shared query-state parsing.",
-      initialFamilyLabel: "Initial Goalie Table",
+        "",
+      initialFamilyLabel: "Stats shown",
       initialFamilyHint:
-        "The goalie detail route reuses the shared family resolution contract while constraining the surface to goalie-only families.",
-      sectionTitle: "Goalie Detail Controls",
+        "",
+      sectionTitle: "Filters",
       sectionCopy:
-        "Goalie detail defaults hydrate from the canonical goalie detail filter model. The current detail route keeps the Against Specific Team pattern because it already matches the shared opponent-team query semantics.",
+        "Change filters to explore this goalie’s stats.",
       headerHintOverride:
-        "Goalie detail controls drive the canonical goalie season-log query.",
+        "Choose which stats to display.",
       surfaceLabel: "Goalie detail",
       footnote:
-        "The goalie detail route reconstructs carried goalie query state for one player and resolves season-level rows through the dedicated goalie API wrapper over the shared summary contract."
+        ""
     };
   }
 
@@ -309,8 +309,7 @@ export default function PlayerUnderlyingStatsDetailPage({
     formatScoreState(filterState.primary.scoreState),
     formatMode(filterState.primary.statMode, filterState.primary.displayMode),
     formatAgainstTeam(filterState.expandable.againstTeamId),
-    formatTradeMode(filterState.expandable.tradeMode, variant),
-    ...(variant === "goalie" ? [isLoading ? "Server query loading" : "Server query ready"] : [])
+    formatTradeMode(filterState.expandable.tradeMode, variant)
   ];
 
   useEffect(() => {
@@ -451,7 +450,7 @@ export default function PlayerUnderlyingStatsDetailPage({
           tableState.kind === "warning"
             ? (tableState.title ?? "Invalid filter combination")
             : tableState.kind === "error"
-              ? variant === "goalie" ? "Query error" : "Unable to load stats"
+              ? "Unable to load stats"
               : tableState.kind === "empty"
                 ? variant === "goalie"
                   ? "No goalie seasons"
@@ -538,7 +537,7 @@ export default function PlayerUnderlyingStatsDetailPage({
                     {pageShell.routePlayerLabel}
                   </p>
                   <p className={styles.metaValue}>
-                    {playerId != null ? playerId : variant === "goalie" ? "Invalid route" : "Unavailable"}
+                    {playerId != null ? playerId : "Unavailable"}
                   </p>
                   {pageShell.routePlayerHint ? <p className={styles.metaHint}>{pageShell.routePlayerHint}</p> : null}
                 </div>

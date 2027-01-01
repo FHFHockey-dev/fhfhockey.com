@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
 import UlsStatusPanel from "./UlsStatusPanel";
 import type { UlsRouteStatus } from "lib/underlying-stats/ulsRouteStatus";
 
@@ -9,6 +9,7 @@ const status = { teamRatings: ready, skaterOffenseRatings: ready, skaterDefenseR
   goalieRatings: ready, playerPredictions: pending, gamePredictions: pending, modelMarketFlags: pending } as UlsRouteStatus;
 
 describe("B88 status copy", () => {
+  afterEach(cleanup);
   it("explains skater snapshot dates without promising data or changing the cards", () => {
     render(<UlsStatusPanel status={status} variant="skater" />);
     expect(screen.getByText("The dates above identify the latest available ratings and model snapshots.")).toBeTruthy();
@@ -16,6 +17,12 @@ describe("B88 status copy", () => {
     expect(screen.getByText("12")).toBeTruthy();
     expect(screen.getAllByText("Awaiting first snapshot")).toHaveLength(2);
     expect(screen.queryByText(/route family is wired/)).toBeNull();
+  });
+  it("explains goalie snapshot dates without changing cards", () => {
+    render(<UlsStatusPanel status={status} variant="goalie" />);
+    expect(screen.getByText("The dates above identify the latest available ratings and model snapshots.")).toBeTruthy();
+    expect(screen.getByText("Goalie ratings")).toBeTruthy();
+    expect(screen.getByText("12")).toBeTruthy();
   });
   it("preserves the team branch and null status behavior", () => {
     const { rerender, container } = render(<UlsStatusPanel status={status} variant="team" />);
