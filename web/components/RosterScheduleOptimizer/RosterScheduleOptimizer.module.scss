@@ -190,6 +190,7 @@
 .itineraryLegs h3, .panelBody h3 { margin: v.$space-sm 0; color: s.$accent; font-size: s.$text-md; text-transform: uppercase; }
 .itineraryLegs p, .panelBody p { margin: v.$space-sm 0; color: s.$ink-muted; }
 .selectedStep { display: grid !important; align-items: start !important; }
+.selectedStep > button { justify-self: start; width: auto; max-width: 100%; }
 .selectedStep > span, .selectedStep > small { color: s.$ink-muted; }
 .stepControls { display: flex; gap: v.$space-xs; flex-wrap: wrap; }
 .stepControls label { display: grid; gap: v.$space-xs; color: s.$ink-muted; font-size: s.$text-sm; }
