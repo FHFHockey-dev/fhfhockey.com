@@ -81,3 +81,14 @@ it("does not expose an old cached shot percentile comparison in text or hover wh
   expect(signal.textContent).not.toMatch(/20\.0|60\.0%|80\.0%/);
   expect(signal.getAttribute("title")).toBe("–");
 });
+
+it("qualifies a mixed score only when a small group actually contributes a finite difference",()=>{
+  const payload=fixture();
+  const missing=payload.rows[0];
+  missing.metrics=[metric("points_per_60",12,12,20),{...metric("goals_per_60",null,null,10),last5:null,last20:null,deltaLast5VsLast20:null}];
+  const finite=payload.rows[1];
+  finite.metrics=[metric("points_per_60",12,12,20),metric("goals_per_60",4,12,10)];
+  render(<TrendingPanel payload={payload} isLoading={false}/>);
+  expect(row(0)[3].textContent).toBe("+15.0");
+  expect(row(1)[3].textContent).toContain("includes small groups");
+});

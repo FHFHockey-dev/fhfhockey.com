@@ -77,7 +77,8 @@ function Row({ row, skater }: { row: TrendingRow; skater: boolean }) {
   const primaryHidden = skater && (!primary || !enoughPeers(primary));
   const noEligibleScore = skater && !row.metrics.some(metric =>
     enoughPeers(metric) && metric.deltaLast5VsLast20 != null && Number.isFinite(metric.deltaLast5VsLast20));
-  const mixedScore = skater && !noEligibleScore && row.metrics.some(metric => !enoughPeers(metric));
+  const mixedScore = skater && !noEligibleScore && row.metrics.some(metric =>
+    metric.deltaLast5VsLast20 != null && Number.isFinite(metric.deltaLast5VsLast20) && !enoughPeers(metric));
   const supportingMetrics = row.metrics
     .filter((metric) => metric.metricKey !== row.primaryMetricKey)
     .slice(0, 3);
