@@ -95,7 +95,7 @@ function answer(path: string, query: URLSearchParams): object | null {
     meta: { ...dates, rowCount: 3, totalRankedRows: 32, page: 1, pageSize: 10, pageCount: 4, styleSnapshotDate: DATE, sourceTables: ["made_up"], sourceWarnings: [],
       teamStyleContract: { label: "Raw team style", status: "live", methodologyVersion: "made_up", description: "Made up." }, sourcePendingMetricContracts: [], metricColumns: columns(TEAM_METRICS) } };
   if (path === "trending") {
-    const point = { value: 2, formattedValue: "2.00", percentile: 60, rank: 5 };
+    const point = { value: 2, formattedValue: "2.00", percentile: 60, rank: 5, qualifiedPeerCount: 100 };
     return { success: true, request: { ...base, entity: "skaters", metricKeys: ["points_per_60"], sortDirection: "desc", limit: 25 },
       rows: SKATERS.slice(0, 3).map((_, i) => { const row = skaterRow(i, "points_per_60"); return { entity: row.entity, team: row.team, deployment: row.deployment, sample: row.sample,
         trendScore: 18 - i, primaryMetricKey: "points_per_60", primaryDeltaLast5VsLast20: 20, toiTrend: { seasonSeconds: 700, last20Seconds: 710, last10Seconds: 730, last5Seconds: 760, deltaLast5VsLast20Seconds: 50 },
