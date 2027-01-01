@@ -19,8 +19,8 @@ export default function VarianceLandingPage() {
           <p className={styles.eyebrow}>Variance</p>
           <h1 className={styles.title}>Goalie and Skater Variance Hub</h1>
           <p className={styles.description}>
-            Use this section to move into goalie variance analysis or the first
-            live skater variance MVP.
+            Explore goalie and skater variance leaderboards. Choose either view
+            to investigate the numbers behind recent performance.
           </p>
         </header>
 
