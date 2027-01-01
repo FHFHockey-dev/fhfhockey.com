@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -34,6 +35,9 @@ const accountState = vi.hoisted(() => ({
   savedTeamsCountEq: vi.fn(),
   savedTeamsInsert: vi.fn(),
   savedTeamsUpdate: vi.fn(),
+  importedUpdateResponse: undefined as Array<{id: string; user_id: string}> | null | undefined,
+  importedUpdateSelect: vi.fn(),
+  savedTeamsReads: vi.fn(),
   savedTeamsDelete: vi.fn(),
   authGetSession: vi.fn(),
   draftProEligible: true,
@@ -163,13 +167,14 @@ vi.mock("lib/supabase/client", () => ({
               ? { eq: accountState.savedTeamsCountEq }
               : {
                   eq: () => ({
-                    order: () =>
-                      Promise.resolve({
+                    order: () => {
+                      accountState.savedTeamsReads();
+                      return Promise.resolve({
                         data: [...accountState.savedTeamsRows].sort((a, b) =>
                           a.created_at < b.created_at ? 1 : -1,
                         ),
                         error: null,
-                      }),
+                      }); },
                   }),
                 },
           insert: (payload: any) => {
@@ -188,6 +193,9 @@ vi.mock("lib/supabase/client", () => ({
             const filters: Record<string, string> = {};
             const run = () => {
               accountState.savedTeamsUpdate(payload, "id", filters.id);
+              if (payload.provider === "yahoo" && accountState.importedUpdateResponse !== undefined) {
+                return { data: accountState.importedUpdateResponse, error: null };
+              }
               const changed = accountState.savedTeamsRows.filter((row) =>
                 Object.entries(filters).every(([field, value]) => row[field] === value),
               );
@@ -201,7 +209,10 @@ vi.mock("lib/supabase/client", () => ({
                 filters[field] = value;
                 return query;
               },
-              select: run,
+              select(columns: string) {
+                if (payload.provider === "yahoo") accountState.importedUpdateSelect(columns, {...filters});
+                return run();
+              },
               then: (resolve: (value: ReturnType<typeof run>) => void) => resolve(run()),
             };
             return query;
@@ -254,6 +265,9 @@ describe("AccountSettingsPage profile section", () => {
     accountState.savedTeamsCountEq.mockReset();
     accountState.savedTeamsInsert.mockReset();
     accountState.savedTeamsUpdate.mockReset();
+    accountState.importedUpdateResponse = undefined;
+    accountState.importedUpdateSelect.mockReset();
+    accountState.savedTeamsReads.mockReset();
     accountState.savedTeamsDelete.mockReset();
     accountState.authGetSession.mockReset();
     accountState.settingsMaybeSingle.mockResolvedValue({
@@ -1563,6 +1577,98 @@ describe("AccountSettingsPage profile section", () => {
     expect(
       await screen.findByText('"Tim\'s Test Team" was saved from Yahoo.'),
     ).toBeTruthy();
+  });
+
+  const importedSaveError = "This team wasn't saved. Reload the page and try again.";
+  const importedOldSuccess = '"New Fixture Team" was updated from the latest Yahoo roster snapshot.';
+  function importedFixtureOuterPanel() {
+    const panel = document.getElementById("account-section-panel");
+    if (!panel || panel.getAttribute("role") !== "tabpanel") throw new Error("Missing outer account section panel");
+    return panel;
+  }
+  async function switchImportedFixtureSection(mounted: ReturnType<typeof render>, section: "saved-teams" | "connected-accounts", label: "Saved Teams" | "Connected Accounts") {
+    fireEvent.click(screen.getByRole("tab", {name: label}));
+    expect(accountState.replace).toHaveBeenLastCalledWith(
+      {pathname: "/account", query: {section}}, undefined, {shallow: true},
+    );
+    // This fixture's fake router does not deliver Next's shallow transition by itself.
+    // Deliver the exact recorded query while retaining the same mounted page state.
+    accountState.routerQuery = {section};
+    mounted.rerender(<AccountSettingsPage />);
+    await waitFor(() => {
+      expect(importedFixtureOuterPanel().getAttribute("aria-labelledby")).toBe("account-tab-" + section);
+      expect(screen.getByRole("tab", {name: label}).getAttribute("aria-selected")).toBe("true");
+    });
+    return within(importedFixtureOuterPanel());
+  }
+  async function confirmImportedUpdateAttempt(button: HTMLElement) {
+    await waitFor(() => expect(accountState.savedTeamsUpdate).toHaveBeenCalledTimes(1));
+    expect(accountState.savedTeamsUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({user_id:"user-1",name:"New Fixture Team",provider:"yahoo",external_team_key:"fixture.team"}),
+      "id", "fixture-saved",
+    );
+    expect(accountState.savedTeamsInsert).not.toHaveBeenCalled();
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    expect(accountState.savedTeamsRows[0].name).toBe("Old Fixture Team");
+  }
+  function assertUnconfirmedFeedback(panel: ReturnType<typeof within>) {
+    // Before the repair the wrong outcome is observable: oldSuccess=true, error=false.
+    expect({oldSuccess: Boolean(panel.queryByText(importedOldSuccess, {exact:true})),
+      error: Boolean(panel.queryByText(importedSaveError, {exact:true}))}).toEqual({oldSuccess:false,error:true});
+  }
+  function prepareImportedUpdate() {
+    accountState.routerQuery = { section: "saved-teams" };
+    accountState.profileMaybeSingle.mockResolvedValue({data: {display_name: "Fixture Manager", avatar_url: null, timezone: "America/New_York"}, error: null});
+    accountState.connectedAccountMaybeSingle.mockResolvedValue({data: {id:"fixture-account", user_id:"user-1", provider:"yahoo", provider_user_id:"fixture-guid", account_label:"Fixture Yahoo", status:"connected", scopes:[], metadata:{}, last_synced_at:"2026-03-27T12:00:00.000Z"}, error:null});
+    accountState.externalLeaguesOrder.mockResolvedValue({data:[{id:"fixture-league", connected_account_id:"fixture-account", user_id:"user-1", provider:"yahoo", external_league_key:"fixture.league", league_name:"Fixture League", season_key:"2026", league_metadata:{}, scoring_settings:{}, roster_settings:{}}],error:null});
+    accountState.externalTeamsOrder.mockResolvedValue({data:[{id:"fixture-external-team", external_league_id:"fixture-league", connected_account_id:"fixture-account", user_id:"user-1", provider:"yahoo", external_team_key:"fixture.team", team_name:"New Fixture Team",team_metadata:{is_owned:true},roster_snapshot:{players:[]},imported_at:"2026-03-27T12:00:00.000Z"}],error:null});
+    accountState.providerPreferencesMaybeSingle.mockResolvedValue({data:{id:"fixture-pref",user_id:"user-1",provider:"yahoo",connected_account_id:"fixture-account",default_external_league_id:"fixture-league",default_external_team_id:"fixture-external-team",refresh_on_login:false,active_context:{}},error:null});
+    accountState.savedTeamsRows=[{id:"fixture-saved",user_id:"user-1",name:"Old Fixture Team",source_type:"external-provider",provider:"yahoo",external_team_key:"fixture.team",external_league_key:"fixture.league",roster_json:{players:[]},settings_snapshot:{},is_default:true,created_at:"2026-03-27T12:00:00.000Z",updated_at:"2026-03-27T12:00:00.000Z"}];
+  }
+  it.each([
+    ["none", []],
+    ["null", null],
+    ["multiple", [{id:"fixture-saved",user_id:"user-1"}, {id:"fixture-other",user_id:"user-1"}]],
+    ["wrong id", [{id:"fixture-other",user_id:"user-1"}]],
+    ["wrong user", [{id:"fixture-saved",user_id:"user-2"}]],
+  ] as const)("T20 imported update rejects %s returned row and reloads both feedback surfaces", async (_label,response) => {
+    prepareImportedUpdate();
+    accountState.importedUpdateResponse = response === null ? null : [...response];
+    const mounted = render(<AccountSettingsPage />);
+    expect(await within(importedFixtureOuterPanel()).findByText("Old Fixture Team", {exact:true})).toBeTruthy();
+    const connected = await switchImportedFixtureSection(mounted, "connected-accounts", "Connected Accounts");
+    expect((await connected.findAllByText("New Fixture Team", {exact:true})).length).toBeGreaterThan(0);
+    const button = await connected.findByRole("button", {name:"Update Saved Team"});
+    const readsBefore = accountState.savedTeamsReads.mock.calls.length;
+    fireEvent.click(button);
+    await confirmImportedUpdateAttempt(button);
+    assertUnconfirmedFeedback(connected);
+    expect(accountState.savedTeamsUpdate).toHaveBeenCalledTimes(1);
+    expect(accountState.importedUpdateSelect).toHaveBeenCalledWith("id, user_id", {id:"fixture-saved",user_id:"user-1"});
+    expect(accountState.savedTeamsReads.mock.calls.length).toBeGreaterThanOrEqual(readsBefore+2);
+    expect(accountState.savedTeamsInsert).not.toHaveBeenCalled();
+    expect(accountState.savedTeamsRows[0].name).toBe("Old Fixture Team");
+    const saved = await switchImportedFixtureSection(mounted, "saved-teams", "Saved Teams");
+    expect(await saved.findByText(importedSaveError, {exact:true})).toBeTruthy();
+  });
+
+  it("T20 imported update accepts exactly one matching returned row and permits retry", async () => {
+    prepareImportedUpdate();
+    accountState.importedUpdateResponse = [];
+    const mounted = render(<AccountSettingsPage />);
+    expect(await within(importedFixtureOuterPanel()).findByText("Old Fixture Team", {exact:true})).toBeTruthy();
+    const connected = await switchImportedFixtureSection(mounted, "connected-accounts", "Connected Accounts");
+    expect((await connected.findAllByText("New Fixture Team", {exact:true})).length).toBeGreaterThan(0);
+    const button = await connected.findByRole("button",{name:"Update Saved Team"});
+    fireEvent.click(button);
+    await confirmImportedUpdateAttempt(button);
+    assertUnconfirmedFeedback(connected);
+    accountState.importedUpdateResponse = undefined;
+    fireEvent.click(button);
+    expect(await screen.findByText('"New Fixture Team" was updated from the latest Yahoo roster snapshot.')).toBeTruthy();
+    expect(accountState.savedTeamsRows[0]).toMatchObject({id:"fixture-saved",user_id:"user-1",name:"New Fixture Team",is_default:true});
+    expect(accountState.savedTeamsUpdate).toHaveBeenCalledTimes(2);
+    expect(accountState.savedTeamsInsert).not.toHaveBeenCalled();
   });
 
   it("shows Patreon membership controls without developer notes", async () => {

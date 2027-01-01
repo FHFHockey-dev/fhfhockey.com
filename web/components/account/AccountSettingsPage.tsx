@@ -1975,19 +1975,35 @@ function AccountSettings({ accountId }: { accountId: string }) {
       if (cleared) await confirmAccount(user.id);
       else await requireAccountSession(user.id);
       if (!isCurrent()) return;
-      const { error } = existingSavedTeam
-        ? await supabase
-            .from("user_saved_teams")
-            .update(payload)
-            .eq("id", existingSavedTeam.id)
-        : await supabase.from("user_saved_teams").insert(payload);
-
-      if (error) {
-        throw error;
+      let unconfirmedUpdate = false;
+      if (existingSavedTeam) {
+        const { data, error } = await supabase
+          .from("user_saved_teams")
+          .update(payload)
+          .eq("id", existingSavedTeam.id)
+          .eq("user_id", user.id)
+          .select("id, user_id");
+        if (error) throw error;
+        unconfirmedUpdate =
+          !Array.isArray(data) ||
+          data.length !== 1 ||
+          data[0]?.id !== existingSavedTeam.id ||
+          data[0]?.user_id !== user.id;
+      } else {
+        const { error } = await supabase.from("user_saved_teams").insert(payload);
+        if (error) throw error;
       }
 
-      await refreshTeamsForAction();
+      try {
+        await refreshTeamsForAction();
+      } catch (error) {
+        // Keep the unconfirmed-update error even if the usual list reload failed.
+        if (!unconfirmedUpdate) throw error;
+      }
       if (!isCurrent()) return;
+      if (unconfirmedUpdate) {
+        throw new Error("This team wasn't saved. Reload the page and try again.");
+      }
       const message = existingSavedTeam
         ? `"${payload.name}" was updated from the latest Yahoo roster snapshot.`
         : `"${payload.name}" was saved from Yahoo.`;
