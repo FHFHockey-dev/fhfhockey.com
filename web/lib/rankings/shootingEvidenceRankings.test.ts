@@ -269,13 +269,23 @@ describe("the scores", () => {
     expect(moved).toHaveLength(IDS.length);
   });
 
-  // Taken before the evidence existed; only the version labels and the two shooting metrics' wording may differ.
+  // Taken before the evidence existed; only the version labels, the two shooting metrics' wording,
+  // and the explicitly approved Results Luck formula description may differ.
   it("without evidence, every number is what it was", async () => {
     lastSkater(null);
     const scores = (await composites()).map((row) => {
       const { methodology_version: _label, provenance, ...rest } = row;
       const { methodologyVersion: _same, ...kept } = provenance;
-      return { ...rest, provenance: kept };
+      const resultsLuck = rest.components_json.resultsLuck;
+      expect(resultsLuck.formula).toBe("Ratio: 100 × current / baseline (positive baseline); signed difference: 100 + 100 × (current − baseline) / scale (positive scale). Limit each component to 0–200, then take the weighted average of available components with positive weights. A score is shown only when all required weight is present and the baseline passes its checks.");
+      return {
+        ...rest,
+        components_json: {
+          ...rest.components_json,
+          resultsLuck: { ...resultsLuck, formula: "100 * current_results_signal / frozen_baseline_results_signal" }
+        },
+        provenance: kept
+      };
     });
     const rows = (await rankings()).rows.map((row: Row) => {
       if (!SHOOTING.includes(row.metric_key)) return row;
