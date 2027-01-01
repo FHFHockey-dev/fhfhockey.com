@@ -6,6 +6,20 @@ import { describe, expect, it } from "vitest";
 import { CronAuditEmail } from "components/CronReportEmail/CronAuditEmail";
 
 describe("CronAuditEmail", () => {
+  it("renders independent team coverage without changing any other report content", () => {
+    const props = { audits: [], sinceDate: "2026-11-01T13:00:00Z",
+      summary: { auditRuns: 1, auditSuccesses: 1, auditFailures: 0, auditUnknown: 0,
+        totalRowsUpserted: 0, totalFailedRows: 0 } };
+    const before = renderToStaticMarkup(<CronAuditEmail {...props} />);
+    const html = renderToStaticMarkup(<CronAuditEmail {...props}
+      teamStatsWarning={{ lines: ["nst_team_all: newest complete played day 2026-10-20; 11 played days behind.", "nst_team_all frozen; newest stored day 2026-10-21.", "nst_team_pp: manual fill needed for 2026-10-01."], warning: true }} />);
+    expect(html).toContain("2026-10-21");
+    expect(html).toContain("manual fill needed");
+    const inserted = html.match(/<div data-team-stats-warning="true"[^>]*>.*?<\/div><\/div>/)?.[0];
+    expect(inserted).toBeDefined();
+    expect(html.replace(inserted!, "")).toBe(before);
+  });
+
   it("adds only the two skater alarm lines to existing report HTML", () => {
     const props = { audits: [], sinceDate: "2026-11-01T13:00:00Z",
       summary: { auditRuns: 0, auditSuccesses: 0, auditFailures: 0, auditUnknown: 0,

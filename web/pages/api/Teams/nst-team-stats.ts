@@ -1,6 +1,6 @@
-import { currentNstJob, withNstJobLifecycle } from "lib/nst/jobLifecycle.server";
+import { currentNstJob, withNstJobDispatch, assertNstJobActive, NstJobLifecycleError, withNstJobLifecycle } from "lib/nst/jobLifecycle.server";
 import { NextApiResponse } from "next";
-import { addDays, format, isAfter, parseISO } from "date-fns";
+
 import { formatInTimeZone } from "date-fns-tz";
 import { withCronJobAudit } from "lib/cron/withCronJobAudit";
 import { withNhlOffSeasonSkip } from "lib/cron/nhlOffSeason";
@@ -16,6 +16,8 @@ import {
 import adminOnly from "utils/adminOnlyMiddleware";
 import { getCurrentSeason } from "lib/NHL/server";
 import { teamsInfo, teamNameToAbbreviationMap } from "lib/teamsInfo";
+import { assessNstRequestPlan } from "lib/cron/nstRateLimitPolicy";
+import { TEAM_REPAIR_TABLES, readTeamRepairCoverage, readTeamRepairMissing, readTeamRepairSpecialDay, repairDateIsValid, type TeamRepairTable, type TeamRepairDay } from "lib/nst/teamRepairCoverage.server";
 
 const teamTableFunctionUrl =
   "https://functions-fhfhockey.vercel.app/api/fetch_team_table";
@@ -23,24 +25,15 @@ const TIME_ZONE = "America/New_York";
 
 const MAX_DURATION_MS = 285_000;
 const MIN_REQUEST_BUDGET_MS = 55_000;
-const MAX_DATE_BASED_DATES_PER_RUN = 1;
+const MAX_NIGHTLY_DAILY_REQUESTS=8;
+const DAY_MS=86_400_000;
 
 export const config = {
   maxDuration: 300,
 };
 
-/**
- * Query params:
- * - date: optional YYYY-MM-DD or "all"; defaults to "all".
- * - startDate: optional YYYY-MM-DD. Manual backfill mode; processes one date
- *   per request and returns the next date to run.
- * - endDate: optional YYYY-MM-DD. When paired with startDate, runs a
- *   season-aware backward backfill from endDate down to startDate.
- *
- * Cron-safe default:
- * - no params => date=all, resumable incremental mode
- */
-
+/** Nightly: no params or date=all. Manual: explicit tables, from, to;
+ * current regular season through yesterday ET. No legacy unselected range. */
 const dateBasedResponseKeys: {
   [key: string]: { situation: string; rate: string; table: string };
 } = {
@@ -103,21 +96,9 @@ interface TeamStat {
   PDO: string | null;
 }
 
-interface DateTarget {
-  date: string;
-  seasonId: number;
-}
-
-interface SeasonWindow {
-  seasonId: number;
-  startDate: string;
-  endDate: string;
-}
-
-let lastNstRequestCompletedAt = 0;
-let nstRequestSequence = 0;
-let currentNstRequestIntervalMs = NST_TEAM_STATS_SAFE_INTERVAL_MS;
-
+type NstPace={lastCompletedAt:number;sequence:number};
+type RepairPair={date:string;table:TeamRepairTable;expected:string[];opponents:Record<string,string>};
+type OpenPair={date:string;table:TeamRepairTable;remainingTeams:number;reason:string};
 const normalizedTeamLookup = new Map<string, string>();
 
 Object.entries(
@@ -274,14 +255,14 @@ function mapStatToRow(
   };
 }
 
-async function waitForNextNstRequestSlot(): Promise<number> {
-  if (lastNstRequestCompletedAt === 0) {
+async function waitForNextNstRequestSlot(pace:NstPace): Promise<number> {
+  if (pace.lastCompletedAt === 0) {
     return 0;
   }
 
-  const elapsed = Date.now() - lastNstRequestCompletedAt;
-  if (elapsed < currentNstRequestIntervalMs) {
-    const waitMs = currentNstRequestIntervalMs - elapsed;
+  const elapsed = Date.now() - pace.lastCompletedAt;
+  if (elapsed < NST_TEAM_STATS_SAFE_INTERVAL_MS) {
+    const waitMs = NST_TEAM_STATS_SAFE_INTERVAL_MS - elapsed;
     await delay(waitMs);
     return waitMs;
   }
@@ -289,14 +270,14 @@ async function waitForNextNstRequestSlot(): Promise<number> {
   return 0;
 }
 
-function getRemainingNstWaitMs(): number {
-  if (lastNstRequestCompletedAt === 0) {
+function getRemainingNstWaitMs(pace:NstPace): number {
+  if (pace.lastCompletedAt === 0) {
     return 0;
   }
 
-  const elapsed = Date.now() - lastNstRequestCompletedAt;
-  return elapsed < currentNstRequestIntervalMs
-    ? currentNstRequestIntervalMs - elapsed
+  const elapsed = Date.now() - pace.lastCompletedAt;
+  return elapsed < NST_TEAM_STATS_SAFE_INTERVAL_MS
+    ? NST_TEAM_STATS_SAFE_INTERVAL_MS - elapsed
     : 0;
 }
 
@@ -312,7 +293,7 @@ async function fetchTeamTable(
     table: string;
     situation: string;
     plannedRequestCount: number;
-  }
+  }, pace:NstPace
 ): Promise<
   PythonScriptOutput & {
     requestSequence: number;
@@ -324,14 +305,14 @@ async function fetchTeamTable(
   if (!callerSecret) {
     throw new Error('Team table caller authentication unavailable: {"code":"caller_auth_unavailable"}');
   }
-  const requestSequence = ++nstRequestSequence;
-  const waitMs = getRemainingNstWaitMs();
+  const requestSequence = ++pace.sequence;
+  const waitMs = getRemainingNstWaitMs(pace);
   logNst(
     `${context.label} | request ${requestSequence} | table=${context.table} | situation=${context.situation} | next fetch in ${formatRemainingWait(
       waitMs
     )}`
   );
-  const actualWaitMs = await waitForNextNstRequestSlot();
+  const actualWaitMs = await waitForNextNstRequestSlot(pace);
   logNst(
     `${context.label} | request ${requestSequence} | starting fetch after waiting ${formatDuration(
       actualWaitMs
@@ -344,15 +325,16 @@ async function fetchTeamTable(
   const fetchStartedAt = Date.now();
 
   try {
+    return await withNstJobDispatch(async()=>{
     const response = await fetch(fullUrl, {
       signal: controller.signal,
       headers: { Authorization: `Bearer ${callerSecret}`,
-        "X-NST-Planned-Requests": String(currentNstRequestIntervalMs === 0 ? context.plannedRequestCount : 0),
+        "X-NST-Planned-Requests": "0",
         "X-NST-Admission-Budget-Ms": "7000",
         ...(currentNstJob() ? { "X-NST-Job-Token": currentNstJob()!.token } : {}) },
     });
     const responseText = await response.text();
-    lastNstRequestCompletedAt = Date.now();
+    pace.lastCompletedAt = Date.now();
 
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}: ${responseText.slice(0, 300)}`);
@@ -377,467 +359,101 @@ async function fetchTeamTable(
       waitMs: actualWaitMs,
       fetchDurationMs,
     };
+    });
   } finally {
+    pace.lastCompletedAt=Date.now();
     clearTimeout(timeout);
   }
 }
 
-async function getLatestDate(
-  supabase: any,
-  table: string
-): Promise<string | null> {
-  const { data, error } = await supabase
-    .from(table)
-    .select("date")
-    .order("date", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (error) {
-    console.error(`Error fetching latest date from ${table}:`, error.message);
-    return null;
-  }
-
-  return data?.date || null;
+const previousDate=(date:string,days:number)=>new Date(Date.parse(date+"T00:00:00Z")-days*DAY_MS).toISOString().slice(0,10);
+const maxDate=(a:string,b:string)=>a>b?a:b;
+const minDate=(a:string,b:string)=>a<b?a:b;
+const dayAge=(today:string,date:string)=>(Date.parse(today+"T00:00:00Z")-Date.parse(date+"T00:00:00Z"))/DAY_MS;
+function budgetLimit(startedAt:number){
+  // The enclosing optional lease is 240s, shorter than the Vercel function.
+  // Leave settlement headroom even if the route was manually invoked.
+  return startedAt+(process.env.NST_JOB_LIFECYCLE_ENABLED==="true"?225_000:MAX_DURATION_MS);
 }
-
-function maxDate(a: string, b: string): string {
-  return a > b ? a : b;
+function hasBudgetForRequests(startedAt:number,requestCount:number){
+  return budgetLimit(startedAt)-Date.now()>=requestCount*MIN_REQUEST_BUDGET_MS;
 }
-
-function minDate(a: string, b: string): string {
-  return a < b ? a : b;
+function selectedManual(query:Record<string,unknown>,seasonStart:string,cutoff:string,today:string):{manual:boolean;tables:TeamRepairTable[];from:string;to:string}|null{
+  const keys=Object.keys(query);
+  if(!keys.length||keys.length===1&&query.date==="all")return {manual:false,tables:[...TEAM_REPAIR_TABLES],from:maxDate(seasonStart,previousDate(today,30)),to:cutoff};
+  if(keys.length!==3||!keys.every(k=>["tables","from","to"].includes(k))||typeof query.tables!=="string"||!repairDateIsValid(query.from)||!repairDateIsValid(query.to))return null;
+  const tables=query.tables.split(",") as TeamRepairTable[];
+  if(!tables.length||new Set(tables).size!==tables.length||tables.some(t=>!TEAM_REPAIR_TABLES.includes(t))||tables.includes("nst_team_all")&&tables.length!==1||query.from<seasonStart||query.to>cutoff||query.from>query.to)return null;
+  return {manual:true,tables,from:query.from,to:query.to};
 }
-
-async function getSeasonWindows(
-  supabase: any,
-  startDate: string,
-  endDate: string
-): Promise<SeasonWindow[]> {
-  const { data, error } = await supabase
-    .from("seasons")
-    .select("id, startDate, endDate")
-    .lte("startDate", endDate)
-    .gte("endDate", startDate)
-    .order("startDate", { ascending: true });
-
-  if (error) {
-    throw new Error(`Failed to load season windows: ${error.message}`);
-  }
-
-  return (data ?? []).map((row: any) => ({
-    seasonId: Number(row.id),
-    startDate: String(row.startDate).slice(0, 10),
-    endDate: String(row.endDate).slice(0, 10),
-  }));
-}
-
-function buildSeasonDateTargets(
-  seasonWindows: SeasonWindow[],
-  startDate: string,
-  endDate: string,
-  direction: "forward" | "backward"
-): DateTarget[] {
-  const targets: DateTarget[] = [];
-
-  for (const seasonWindow of seasonWindows) {
-    const rangeStart = maxDate(startDate, seasonWindow.startDate);
-    const rangeEnd = minDate(endDate, seasonWindow.endDate);
-
-    if (rangeStart > rangeEnd) {
-      continue;
+function mapRepairPage(raw:unknown,pair:RepairPair,situation:string):Record<string,unknown>[]|null{
+  if(!Array.isArray(raw))return null;
+  const rows:Record<string,unknown>[]=[];const seen=new Set<string>();
+  try{
+    for(const item of raw){
+      if(!item||typeof item!=="object"||typeof item.Team!=="string"||item.date!==pair.date||item.situation!==situation||String(item.GP)!=="1"||typeof item.TOI!=="string"||!/^\d+:\d{2}$/.test(item.TOI)||Number(item.TOI.split(":")[1])>=60)return null;
+      const seconds=convertToSeconds(item.TOI);
+      if(seconds===null||!Number.isFinite(seconds)||seconds<=0)return null;
+      const numeric=["W","L","OTL","Points","CF","CA","FF","FA","SF","SA","GF","GA","xGF","xGA","SCF","SCA","HDCF","HDCA","HDSF","HDSA","HDGF","HDGA"];
+      const numberText=/^-?(?:\d+(?:\.\d+)?|\.\d+)$/;
+      if(numeric.some(k=>item[k]!==null&&(typeof item[k]!=="string"||item[k]!=="-"&&(!numberText.test(item[k])||!Number.isFinite(Number(item[k]))))))return null;
+      const pct=["CFPct","FFPct","SFPct","GFPct","xGFPct","SCFPct","HDCFPct","HDSFPct","HDGFPct","SHPct","SVPct"];
+      if(pct.some(k=>item[k]!==null&&(typeof item[k]!=="number"||!Number.isFinite(item[k])))||item.PDO!==null&&(typeof item.PDO!=="string"||!numberText.test(item.PDO)||!Number.isFinite(Number(item.PDO))))return null;
+      // The Python proxy converts '-' to explicit null. The existing mapper's
+      // '-' marker preserves SQL null without coercing missing metrics to zero.
+      const normalized=Object.fromEntries(numeric.map(k=>[k,item[k]===null?"-":item[k]]));
+      const row=mapStatToRow({...item,...normalized,GP:"1"},{date:pair.date});
+      if(!row||row.gp!==1||!pair.expected.includes(row.team_abbreviation)||seen.has(row.team_abbreviation))return null;
+      seen.add(row.team_abbreviation);rows.push(row);
     }
-
-    for (const date of buildDateRange(
-      parseISO(rangeStart),
-      parseISO(rangeEnd)
-    )) {
-      targets.push({
-        date,
-        seasonId: seasonWindow.seasonId,
-      });
+  }catch{return null;}
+  return rows;
+}
+async function insertAbsentTeams(client:any,table:TeamRepairTable,rows:Record<string,unknown>[],deadlineAt:number){
+  const c=new AbortController(),remaining=Math.min(15000,deadlineAt-Date.now());
+  if(remaining<=0)throw Error("Write deadline exceeded");
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  try{
+    assertNstJobActive();
+    const reply=await Promise.race([
+      client.from(table).upsert(rows,{onConflict:"team_abbreviation,date",ignoreDuplicates:true}).select("team_abbreviation,date").abortSignal(c.signal),
+      new Promise<never>((_,reject)=>{timer=setTimeout(()=>{c.abort();reject(Error("Write acknowledgement unknown"));},remaining);})
+    ]);
+    if(reply.error||!Array.isArray(reply.data)||new Set(reply.data.map((r:any)=>r.team_abbreviation)).size!==reply.data.length||reply.data.some((r:any)=>!rows.some(x=>x.team_abbreviation===r.team_abbreviation&&x.date===r.date)))throw Error("Write acknowledgement unknown");
+    return reply.data.length as number;
+  }finally{clearTimeout(timer);}
+}
+const workHandler=withNhlOffSeasonSkip(async(req:any,res:NextApiResponse)=>{
+  const scriptStartTime=Date.now(),pace:NstPace={lastCompletedAt:0,sequence:0};
+  const {supabase}=req;
+  try{
+    const currentSeason=await getCurrentSeason();
+    const {seasonId,lastSeasonId,regularSeasonStartDate,regularSeasonEndDate}=currentSeason;
+    const today=getTodayEstString(),cutoff=minDate(previousDate(today,1),String(regularSeasonEndDate).slice(0,10));
+    const scope=selectedManual(req.query??{},regularSeasonStartDate,cutoff,today);
+    if(!scope||scope.manual&&req.method!=="POST")return res.status(400).json({success:false,message:"Use POST with tables=nst_team_5v5 (one or more explicit names; nst_team_all alone), from=YYYY-MM-DD and to=YYYY-MM-DD through yesterday ET. For nightly mode use date=all."});
+    const fetchIssues:string[]=[],skippedRequests:NstTeamStatsSkip[]=[],processedTables:string[]=[],processedDates:string[]=[];
+    const openPairs:OpenPair[]=[];
+    let fatalNstConfigurationFailure=false,ranSeasonTables=false,seasonFailure=false,unknownWrite=false,coverageUnknown=false;
+    const seasonBasedConfigs=Object.entries(seasonBasedResponseKeys);
+    let coverage;
+    try{
+      coverage=scope.from>scope.to?{days:[],newestStoredDate:{}}:await readTeamRepairCoverage(supabase,seasonId,scope.from,scope.to,scope.tables,Math.min(budgetLimit(scriptStartTime)-MIN_REQUEST_BUDGET_MS,Date.now()+20000));
+    }catch(e){
+      return res.status(207).json({teamAllFreeze:null,success:false,complete:false,repairSettled:true,message:"Team repair coverage unreadable or incomplete; no work started. "+(e instanceof Error?e.message:"Unknown read failure"),processedDates:[],processedTables:[],remainingDates:[],remainingDatesCount:null,remainingPairsCount:null});
     }
-  }
-
-  return direction === "backward" ? targets.reverse() : targets;
-}
-
-async function getSeasonAwareDateTargets(
-  supabase: any,
-  startDate: string,
-  endDate: string,
-  direction: "forward" | "backward"
-): Promise<DateTarget[]> {
-  const seasonWindows = await getSeasonWindows(supabase, startDate, endDate);
-
-  if (seasonWindows.length === 0) {
-    logNst(
-      `No overlapping season windows found for ${startDate} through ${endDate}; skipping date processing.`
-    );
-    return [];
-  }
-
-  return buildSeasonDateTargets(seasonWindows, startDate, endDate, direction);
-}
-
-async function resolveSeasonIdForDate(
-  supabase: any,
-  formattedDate: string
-): Promise<number | null> {
-  const { data, error } = await supabase
-    .from("seasons")
-    .select("id")
-    .lte("startDate", formattedDate)
-    .gte("endDate", formattedDate)
-    .order("startDate", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (error) {
-    throw new Error(
-      `Failed to resolve season for ${formattedDate}: ${error.message}`
-    );
-  }
-
-  return data?.id ? Number(data.id) : null;
-}
-
-async function getEarliestIncompleteDate(
-  supabase: any,
-  tables: string[],
-  startDate: string,
-  endDate: string
-): Promise<string | null> {
-  const dateResults = await Promise.all(
-    tables.map(async (table) => {
-      const { data, error } = await supabase
-        .from(table)
-        .select("date")
-        .gte("date", startDate)
-        .lte("date", endDate)
-        .order("date", { ascending: true });
-
-      if (error) {
-        throw new Error(
-          `Failed to scan existing dates for ${table}: ${error.message}`
-        );
-      }
-
-      return {
-        table,
-        dates: new Set(
-          (data ?? [])
-            .map((row: { date?: string | null }) => row.date)
-            .filter((value: string | null | undefined): value is string =>
-              Boolean(value)
-            )
-        ),
-      };
-    })
-  );
-
-  const dateRange = buildDateRange(parseISO(startDate), parseISO(endDate));
-  for (const date of dateRange) {
-    const missingTables = dateResults
-      .filter(({ dates }) => !dates.has(date))
-      .map(({ table }) => table);
-
-    if (missingTables.length > 0) {
-      logNst(
-        `Found incomplete date ${date} | missing tables=${missingTables.join(", ")}`
-      );
-      return date;
-    }
-  }
-
-  return null;
-}
-
-function buildDateRange(startDate: Date, endDate: Date): string[] {
-  const dates: string[] = [];
-  let currentDate = startDate;
-
-  while (!isAfter(currentDate, endDate)) {
-    dates.push(format(currentDate, "yyyy-MM-dd"));
-    currentDate = addDays(currentDate, 1);
-  }
-
-  return dates;
-}
-
-function hasBudgetForRequests(startedAt: number, requestCount: number) {
-  const elapsed = Date.now() - startedAt;
-  const remainingBudget = MAX_DURATION_MS - elapsed;
-  return remainingBudget >= requestCount * MIN_REQUEST_BUDGET_MS;
-}
-
-const workHandler = withNhlOffSeasonSkip(async (req: any, res: NextApiResponse) => {
-  const scriptStartTime = Date.now();
-  const { supabase } = req;
-  lastNstRequestCompletedAt = 0;
-  nstRequestSequence = 0;
-  currentNstRequestIntervalMs = NST_TEAM_STATS_SAFE_INTERVAL_MS;
-
-  try {
-    const rawDate = Array.isArray(req.query.date)
-      ? req.query.date[0]
-      : req.query.date;
-    const rawStartDate = Array.isArray(req.query.startDate)
-      ? req.query.startDate[0]
-      : req.query.startDate;
-    const rawEndDate = Array.isArray(req.query.endDate)
-      ? req.query.endDate[0]
-      : req.query.endDate;
-    const date =
-      typeof rawDate === "string" && rawDate.trim() ? rawDate.trim() : "all";
-    const startDateParam =
-      typeof rawStartDate === "string" && rawStartDate.trim()
-        ? rawStartDate.trim()
-        : null;
-    const endDateParam =
-      typeof rawEndDate === "string" && rawEndDate.trim()
-        ? rawEndDate.trim()
-        : null;
-
-    if ((startDateParam || endDateParam) && date !== "all") {
-      return res.status(400).json({
-        message:
-          "Use either 'date' or the startDate/endDate backfill params, not both.",
-        success: false,
-      });
-    }
-
-    if (endDateParam && !startDateParam) {
-      return res.status(400).json({
-        message: "The 'endDate' query parameter requires 'startDate'.",
-        success: false,
-      });
-    }
-
-    const currentSeason = await getCurrentSeason();
-    const { seasonId, lastSeasonId, regularSeasonStartDate, seasonEndDate } =
-      currentSeason;
-
-    const today = parseISO(getTodayEstString());
-    const todayString = format(today, "yyyy-MM-dd");
-    const seasonEndDateString = String(seasonEndDate).slice(0, 10);
-    const currentProcessingEndDate = minDate(todayString, seasonEndDateString);
-    const latestCompleteCheckDate = minDate(
-      format(addDays(today, -1), "yyyy-MM-dd"),
-      currentProcessingEndDate
-    );
-    const fetchIssues: string[] = [];
-    const skippedRequests: NstTeamStatsSkip[] = [];
-    const processedDates: string[] = [];
-    const processedTables: string[] = [];
-    const dateBasedConfigs = Object.values(dateBasedResponseKeys);
-    const seasonBasedConfigs = Object.entries(seasonBasedResponseKeys);
-    let remainingDates: string[] = [];
-    let remainingTargets: DateTarget[] = [];
-    let fatalNstConfigurationFailure = false;
-    let ranSeasonTables = false;
-    let totalDateCount = 0;
-    const isManualStartDateMode = Boolean(startDateParam && !endDateParam);
-    const isBackwardRangeMode = Boolean(startDateParam && endDateParam);
-
-    let targetDateObjects: DateTarget[] = [];
-    if (isBackwardRangeMode) {
-      const parsedStartDate = parseISO(startDateParam!);
-      const parsedEndDate = parseISO(endDateParam!);
-      if (
-        Number.isNaN(parsedStartDate.getTime()) ||
-        Number.isNaN(parsedEndDate.getTime())
-      ) {
-        return res.status(400).json({
-          message:
-            "Invalid 'startDate' or 'endDate' query parameter. Use YYYY-MM-DD.",
-          success: false,
-        });
-      }
-
-      if (startDateParam! > endDateParam!) {
-        return res.status(400).json({
-          message: "'startDate' must be on or before 'endDate'.",
-          success: false,
-        });
-      }
-
-      targetDateObjects = await getSeasonAwareDateTargets(
-        supabase,
-        startDateParam!,
-        endDateParam!,
-        "backward"
-      );
-
-      if (targetDateObjects.length === 0) {
-        return res.status(200).json({
-          message:
-            "No in-season dates were found in the requested backward range.",
-          success: true,
-          complete: true,
-          processedDates: [],
-          remainingDates: [],
-          nextStartDate: null,
-          nextEndDate: null,
-        });
-      }
-
-      totalDateCount = targetDateObjects.length;
-      remainingTargets = targetDateObjects.slice(MAX_DATE_BASED_DATES_PER_RUN);
-      targetDateObjects = targetDateObjects.slice(
-        0,
-        MAX_DATE_BASED_DATES_PER_RUN
-      );
-    } else if (isManualStartDateMode) {
-      const forwardStartDate = startDateParam!;
-      const parsedStartDate = parseISO(forwardStartDate);
-      if (Number.isNaN(parsedStartDate.getTime())) {
-        return res.status(400).json({
-          message: "Invalid 'startDate' query parameter. Use YYYY-MM-DD.",
-          success: false,
-        });
-      }
-
-      if (isAfter(parsedStartDate, today)) {
-        return res.status(200).json({
-          message: "NST team stats startDate is already past today.",
-          success: true,
-          complete: true,
-          processedDates: [],
-          remainingDates: [],
-          nextStartDate: null,
-          nextEndDate: null,
-        });
-      }
-
-      targetDateObjects = await getSeasonAwareDateTargets(
-        supabase,
-        forwardStartDate,
-        todayString,
-        "forward"
-      );
-
-      if (targetDateObjects.length === 0) {
-        return res.status(200).json({
-          message:
-            "No in-season dates were found between the requested startDate and today.",
-          success: true,
-          complete: true,
-          processedDates: [],
-          remainingDates: [],
-          nextStartDate: null,
-          nextEndDate: null,
-        });
-      }
-
-      totalDateCount = targetDateObjects.length;
-      remainingTargets = targetDateObjects.slice(MAX_DATE_BASED_DATES_PER_RUN);
-      targetDateObjects = targetDateObjects.slice(
-        0,
-        MAX_DATE_BASED_DATES_PER_RUN
-      );
-    } else if (date === "all") {
-      const earliestIncompleteDate =
-        latestCompleteCheckDate >= regularSeasonStartDate
-          ? await getEarliestIncompleteDate(
-              supabase,
-              dateBasedConfigs.map(({ table }) => table),
-              regularSeasonStartDate,
-              latestCompleteCheckDate
-            )
-          : null;
-
-      if (!earliestIncompleteDate) {
-        const latestDates = await Promise.all(
-          dateBasedConfigs.map(({ table }) => getLatestDate(supabase, table))
-        );
-        const validDates = latestDates.filter((value): value is string =>
-          Boolean(value)
-        );
-        const resumeFromDate =
-          validDates.length > 0
-            ? addDays(parseISO(validDates.reduce((a, b) => (a < b ? a : b))), 1)
-            : parseISO(regularSeasonStartDate);
-
-        targetDateObjects = buildDateRange(
-          resumeFromDate,
-          parseISO(currentProcessingEndDate)
-        ).map((formattedDate) => ({
-          date: formattedDate,
-          seasonId,
-        }));
-      } else {
-        targetDateObjects = buildDateRange(
-          parseISO(earliestIncompleteDate),
-          parseISO(currentProcessingEndDate)
-        ).map((formattedDate) => ({
-          date: formattedDate,
-          seasonId,
-        }));
-      }
-
-      totalDateCount = targetDateObjects.length;
-      remainingTargets = targetDateObjects.slice(MAX_DATE_BASED_DATES_PER_RUN);
-      targetDateObjects = targetDateObjects.slice(
-        0,
-        MAX_DATE_BASED_DATES_PER_RUN
-      );
-    } else {
-      const parsedDate = parseISO(date);
-      if (Number.isNaN(parsedDate.getTime())) {
-        return res.status(400).json({
-          message: "Invalid 'date' query parameter. Use YYYY-MM-DD or 'all'.",
-          success: false,
-        });
-      }
-
-      const formattedDate = format(parsedDate, "yyyy-MM-dd");
-      const resolvedSeasonId = await resolveSeasonIdForDate(
-        supabase,
-        formattedDate
-      );
-      if (!resolvedSeasonId) {
-        return res.status(200).json({
-          message: `No active season window contains ${formattedDate}; skipping NST team stats fetch.`,
-          success: true,
-          complete: true,
-          processedDates: [],
-          remainingDates: [],
-          nextStartDate: null,
-          nextEndDate: null,
-        });
-      }
-
-      targetDateObjects = [{ date: formattedDate, seasonId: resolvedSeasonId }];
-      totalDateCount = 1;
-    }
-
-    remainingDates = remainingTargets.map((target) => target.date);
-    const seasonConfigsForRun =
-      isManualStartDateMode || isBackwardRangeMode
-        ? []
-        : seasonBasedConfigs.filter(
-            ([key]) => key === "seasonStats" || remainingDates.length === 0
-          );
-    const nstRequestPlan = resolveNstTeamStatsRequestPlan({
-      queuedDates: totalDateCount,
-      dateRequestCount: totalDateCount * dateBasedConfigs.length,
-      seasonRequestCount: seasonConfigsForRun.length,
-    });
-    currentNstRequestIntervalMs = nstRequestPlan.requestIntervalMs;
-
-    logNst(
-      `Starting run | mode=${
-        isBackwardRangeMode
-          ? "end-date-backfill"
-          : startDateParam
-            ? "start-date-backfill"
-            : date === "all"
-              ? "incremental"
-              : "single-date"
-      } | requested date=${date} | startDate=${startDateParam ?? "n/a"} | endDate=${endDateParam ?? "n/a"} | dates this run=${targetDateObjects.length}/${totalDateCount} | remaining after slice=${remainingDates.length}`
-    );
-
+    const missingAll=scope.manual?0:coverage.days.filter(d=>d.complete.nst_team_all===false).length;
+    const teamAllFreeze=missingAll>10?{frozen:true,missingPlayedDays:missingAll,newestDay:coverage.newestStoredDate.nst_team_all??null}:null;
+    const activeDays=coverage.days.filter(d=>scope.manual||dayAge(today,d.date)<=14);
+    const allPairs:RepairPair[]=activeDays.flatMap(day=>[...TEAM_REPAIR_TABLES].filter(table=>scope.tables.includes(table)&&day.complete[table]===false).map(table=>({date:day.date,table,expected:day.expected,opponents:day.opponents})));
+    const queue=allPairs.filter(pair=>!teamAllFreeze||pair.table!=="nst_team_all");
+    const pending=new Map(allPairs.map(pair=>[pair.date+"/"+pair.table,activeDays.find(d=>d.date===pair.date)!.physicalMissing[pair.table]!.length]));
+    const dailyLimit=scope.manual?Math.ceil(MAX_DURATION_MS/NST_TEAM_STATS_SAFE_INTERVAL_MS):MAX_NIGHTLY_DAILY_REQUESTS;
+    const seasonConfigsForRun=scope.manual?[]:seasonBasedConfigs.filter(([key])=>key==="seasonStats"||queue.length<=dailyLimit&&!teamAllFreeze);
+    const selectedPlan=resolveNstTeamStatsRequestPlan({queuedDates:new Set(queue.map(p=>p.date)).size,dateRequestCount:queue.length,seasonRequestCount:seasonConfigsForRun.length});
+    // Always use the hard 21s pace even when the shared planner permits a burst.
+    const nstRequestPlan={...selectedPlan,requestIntervalMs:NST_TEAM_STATS_SAFE_INTERVAL_MS,burstAllowed:false,
+      assessment:assessNstRequestPlan({requestCount:selectedPlan.requestCount,intervalMs:NST_TEAM_STATS_SAFE_INTERVAL_MS})};
     const refreshSeasonTable = async (
       [key, { situation, rate, table }]: (typeof seasonBasedConfigs)[number],
       seasonIndex: number
@@ -869,7 +485,7 @@ const workHandler = withNhlOffSeasonSkip(async (req: any, res: NextApiResponse) 
           table,
           situation,
           plannedRequestCount: nstRequestPlan.requestCount,
-        });
+        },pace);
         if (!scriptOutput.data || scriptOutput.data.length === 0) {
           logNst(
             `${runLabel} | request ${scriptOutput.requestSequence} | table=${table} | situation=${situation} | raw rows=0 | skipping upsert`
@@ -903,6 +519,7 @@ const workHandler = withNhlOffSeasonSkip(async (req: any, res: NextApiResponse) 
         logNst(
           `${runLabel} | request ${scriptOutput.requestSequence} | table=${table} | situation=${situation} | raw rows=${scriptOutput.data.length} | mapped rows=${upsertData.length} | upserting=${upsertData.length}`
         );
+        assertNstJobActive();
         const { error } = await supabase.from(table).upsert(upsertData, {
           onConflict: "team_abbreviation,season",
         });
@@ -928,222 +545,125 @@ const workHandler = withNhlOffSeasonSkip(async (req: any, res: NextApiResponse) 
         const message = `Failed for ${table}: ${failureReason}`;
         console.error(message);
         fetchIssues.push(message);
-        if (isNstConfigurationFailure(failureReason)) {
+        if (isNstConfigurationFailure(failureReason)||error instanceof NstJobLifecycleError) {
           fatalNstConfigurationFailure = true;
         }
       }
     };
 
-    // Refresh current totals first, then budget daily work using actual elapsed time.
-    const currentSeasonConfig = seasonConfigsForRun.find(
-      ([key]) => key === "seasonStats"
-    );
-    if (currentSeasonConfig) {
-      await refreshSeasonTable(currentSeasonConfig, 0);
-    }
-
-    for (const [dateIndex, target] of targetDateObjects.entries()) {
-      const formattedDate = target.date;
-      if (
-        fatalNstConfigurationFailure ||
-        !hasBudgetForRequests(scriptStartTime, dateBasedConfigs.length)
-      ) {
-        logNst(
-          fatalNstConfigurationFailure
-            ? `Stopping before date ${formattedDate} | fatal NST configuration failure`
-            : `Stopping before date ${formattedDate} | insufficient runtime budget for ${dateBasedConfigs.length} date-based requests`
-        );
-        remainingTargets = [target, ...remainingTargets];
-        remainingDates = remainingTargets.map(
-          (remainingTarget) => remainingTarget.date
-        );
-        break;
+    const currentSeasonConfig=seasonConfigsForRun.find(([key])=>key==="seasonStats");
+    if(currentSeasonConfig){await refreshSeasonTable(currentSeasonConfig,0);seasonFailure=fetchIssues.length>0;}
+    const touched=new Set<string>();let dailyStarted=0;
+    const special=(table:TeamRepairTable)=>table==="nst_team_pp"||table==="nst_team_pk";
+    const syncSpecial=(day:TeamRepairDay)=>{
+      for(const table of ["nst_team_pp","nst_team_pk"] as const){
+        if(!scope.tables.includes(table))continue;
+        const k=day.date+"/"+table;
+        if(day.complete[table]){if(pending.delete(k)&&!processedTables.includes(table+":"+day.date))processedTables.push(table+":"+day.date);}
+        else pending.set(k,day.physicalMissing[table]!.length);
       }
-
-      logNst(
-        `Date ${dateIndex + 1}/${totalDateCount} | processing ${formattedDate} | season=${target.seasonId} | strengths=${dateBasedConfigs.length}`
-      );
-
-      for (const [
-        strengthIndex,
-        { situation, rate, table },
-      ] of dateBasedConfigs.entries()) {
-        const queryParams = new URLSearchParams({
-          sit: situation,
-          rate,
-          fd: formattedDate,
-          td: formattedDate,
-          from_season: target.seasonId.toString(),
-          thru_season: target.seasonId.toString(),
-          stype: "2",
-          score: "all",
-          team: "all",
-          loc: "B",
-          gpf: "410",
-        });
-        const runLabel = `Date ${dateIndex + 1}/${totalDateCount} ${formattedDate} | season ${target.seasonId} | strength ${strengthIndex + 1}/${dateBasedConfigs.length}`;
-
-        try {
-          const scriptOutput = await fetchTeamTable(queryParams, {
-            label: runLabel,
-            table,
-            situation,
-            plannedRequestCount: nstRequestPlan.requestCount,
-          });
-          if (!scriptOutput.data || scriptOutput.data.length === 0) {
-            logNst(
-              `${runLabel} | request ${scriptOutput.requestSequence} | table=${table} | situation=${situation} | raw rows=0 | skipping upsert`
-            );
-            skippedRequests.push({
-              scope: "date",
-              table,
-              date: formattedDate,
-              reason: "empty_source",
-            });
+    };
+    for(let index=0;index<queue.length;index++){
+      const pair=queue[index],pairKey=pair.date+"/"+pair.table;
+      if(!pending.has(pairKey))continue;
+      if(fatalNstConfigurationFailure||unknownWrite||coverageUnknown||dailyStarted>=dailyLimit||!hasBudgetForRequests(scriptStartTime,1))break;
+      touched.add(pair.date);
+      const cfg=Object.values(dateBasedResponseKeys).find(c=>c.table===pair.table)!;
+      const queryParams=new URLSearchParams({sit:cfg.situation,rate:cfg.rate,fd:pair.date,td:pair.date,from_season:String(seasonId),thru_season:String(seasonId),stype:"2",score:"all",team:"all",loc:"B",gpf:"410"});
+      let startedWrite=false,reading=false;
+      try{
+        const deadline=budgetLimit(scriptStartTime)-5000;
+        reading=true;
+        let beforeRequest:string[];
+        if(special(pair.table)){
+          const check=await readTeamRepairSpecialDay(supabase,pair.date,pair.expected,pair.opponents,deadline);
+          syncSpecial(check);reading=false;
+          if(check.complete[pair.table])continue;
+          if(!check.complete.nst_team_5v5){openPairs.push({date:pair.date,table:pair.table,remainingTeams:pending.get(pairKey)??0,reason:"waiting_5v5"});continue;}
+          beforeRequest=check.physicalMissing[pair.table]!;
+          if(!beforeRequest.length){openPairs.push({date:pair.date,table:pair.table,remainingTeams:0,reason:"opponent_counterpart_open"});continue;}
+        }else{
+          beforeRequest=await readTeamRepairMissing(supabase,pair.table,pair.date,pair.expected,deadline);
+          reading=false;
+          if(!beforeRequest.length){
+            pending.delete(pairKey);processedTables.push(pair.table+":"+pair.date);
+            if(pair.table==="nst_team_5v5"&&scope.tables.some(special)){reading=true;syncSpecial(await readTeamRepairSpecialDay(supabase,pair.date,pair.expected,pair.opponents,deadline));reading=false;}
             continue;
-          }
-
-          const upsertData = scriptOutput.data
-            .map((stat) => mapStatToRow(stat, { date: formattedDate }))
-            .filter(
-              (entry): entry is NonNullable<typeof entry> => entry !== null
-            );
-
-          if (upsertData.length === 0) {
-            logNst(
-              `${runLabel} | request ${scriptOutput.requestSequence} | table=${table} | situation=${situation} | raw rows=${scriptOutput.data.length} | mapped rows=0 | skipping upsert`
-            );
-            fetchIssues.push(
-              `Transform produced no rows for ${table} on ${formattedDate} from ${scriptOutput.data.length} source rows.`
-            );
-            continue;
-          }
-
-          const upsertStartedAt = Date.now();
-          logNst(
-            `${runLabel} | request ${scriptOutput.requestSequence} | table=${table} | situation=${situation} | raw rows=${scriptOutput.data.length} | mapped rows=${upsertData.length} | upserting=${upsertData.length}`
-          );
-          const { error } = await supabase.from(table).upsert(upsertData, {
-            onConflict: "team_abbreviation,date",
-          });
-
-          if (error) {
-            throw new Error(
-              `Supabase upsert error for ${table}: ${error.message}`
-            );
-          }
-
-          logNst(
-            `${runLabel} | request ${scriptOutput.requestSequence} | table=${table} | situation=${situation} | upsert complete in ${formatDuration(
-              Date.now() - upsertStartedAt
-            )} | request cycle=${formatDuration(
-              scriptOutput.waitMs +
-                scriptOutput.fetchDurationMs +
-                (Date.now() - upsertStartedAt)
-            )}`
-          );
-          processedTables.push(`${table}:${formattedDate}`);
-        } catch (error: any) {
-          const failureReason = error?.message ?? String(error);
-          const message = `Failed for ${table} on ${formattedDate}: ${
-            failureReason
-          }`;
-          console.error(message);
-          fetchIssues.push(message);
-          if (isNstConfigurationFailure(failureReason)) {
-            fatalNstConfigurationFailure = true;
-            break;
           }
         }
+        if(!hasBudgetForRequests(scriptStartTime,1))break;
+        dailyStarted++;
+        const output=await fetchTeamTable(queryParams,{label:"Repair "+pair.date,table:pair.table,situation:cfg.situation,plannedRequestCount:nstRequestPlan.requestCount},pace);
+        const parsed=mapRepairPage(output.data,pair,cfg.situation);
+        if(parsed===null){fetchIssues.push("page_format: "+pair.table+" "+pair.date);openPairs.push({date:pair.date,table:pair.table,remainingTeams:pending.get(pairKey)!,reason:"page_format"});continue;}
+        reading=true;
+        let before:string[];
+        if(special(pair.table)){
+          const check=await readTeamRepairSpecialDay(supabase,pair.date,pair.expected,pair.opponents,deadline);
+          syncSpecial(check);reading=false;
+          if(check.complete[pair.table])continue;
+          if(!check.complete.nst_team_5v5){openPairs.push({date:pair.date,table:pair.table,remainingTeams:pending.get(pairKey)??0,reason:"waiting_5v5"});continue;}
+          before=check.physicalMissing[pair.table]!;
+        }else{
+          before=await readTeamRepairMissing(supabase,pair.table,pair.date,pair.expected,deadline);
+          reading=false;
+        }
+        const absent=new Set(before),rows=parsed.filter(r=>absent.has(String(r.team_abbreviation)));
+        if(rows.length){
+          if(Date.now()+20000>=deadline){openPairs.push({date:pair.date,table:pair.table,remainingTeams:before.length,reason:"time_budget"});break;}
+          startedWrite=true;
+          await insertAbsentTeams(supabase,pair.table,rows,deadline);
+          startedWrite=false;
+        }
+        reading=rows.length>0||special(pair.table);
+        if(special(pair.table)){
+          const after=await readTeamRepairSpecialDay(supabase,pair.date,pair.expected,pair.opponents,deadline);
+          syncSpecial(after);reading=false;
+          if(!after.complete[pair.table])openPairs.push({date:pair.date,table:pair.table,remainingTeams:after.physicalMissing[pair.table]!.length,reason:!parsed.length?"empty_source":"partial_source"});
+        }else{
+          const after=rows.length?await readTeamRepairMissing(supabase,pair.table,pair.date,pair.expected,deadline):before;
+          reading=false;
+          if(after.length){pending.set(pairKey,after.length);openPairs.push({date:pair.date,table:pair.table,remainingTeams:after.length,reason:!parsed.length?"empty_source":"partial_source"});}
+          else {
+            pending.delete(pairKey);processedTables.push(pair.table+":"+pair.date);
+            if(pair.table==="nst_team_5v5"&&scope.tables.some(special)){reading=true;syncSpecial(await readTeamRepairSpecialDay(supabase,pair.date,pair.expected,pair.opponents,deadline));reading=false;}
+          }
+        }
+      }catch(error){
+        if(startedWrite){unknownWrite=true;fetchIssues.push("write_unknown: "+pair.table+" "+pair.date);openPairs.push({date:pair.date,table:pair.table,remainingTeams:pending.get(pairKey)!,reason:"write_unknown"});break;}
+        const reason=error instanceof Error?error.message:"Unknown team repair request";
+        fetchIssues.push("Failed for "+pair.table+" on "+pair.date+": "+reason);
+        if(isNstConfigurationFailure(reason)||error instanceof NstJobLifecycleError){fatalNstConfigurationFailure=true;break;}
+        if(reading){coverageUnknown=true;openPairs.push({date:pair.date,table:pair.table,remainingTeams:pending.get(pairKey)!,reason:"coverage_unknown"});break;}
+        openPairs.push({date:pair.date,table:pair.table,remainingTeams:pending.get(pairKey)!,reason:"request_or_coverage_unknown"});
       }
-
-      if (fatalNstConfigurationFailure) {
-        remainingTargets = [target, ...remainingTargets];
-        remainingDates = remainingTargets.map(
-          (remainingTarget) => remainingTarget.date
-        );
-        break;
-      }
-
-      processedDates.push(formattedDate);
     }
-
-    const lastSeasonConfig = seasonConfigsForRun.find(
-      ([key]) => key === "lastSeasonStats"
-    );
-    if (
-      !fatalNstConfigurationFailure &&
-      lastSeasonConfig &&
-      remainingDates.length === 0
-    ) {
-      await refreshSeasonTable(lastSeasonConfig, 1);
-    } else if (isManualStartDateMode || isBackwardRangeMode) {
-      logNst(
-        "Skipping season-based refresh because manual date-range backfill mode is date-only."
-      );
-    } else if (fatalNstConfigurationFailure) {
-      logNst(
-        "Skipping remaining requests after a fatal NST configuration failure."
-      );
+    const remainingDates=[...new Set([...pending.keys()].map(k=>k.split("/")[0]))].sort().reverse();
+    for(const date of touched)if(!remainingDates.includes(date))processedDates.push(date);
+    const lastSeasonConfig=seasonConfigsForRun.find(([key])=>key==="lastSeasonStats");
+    if(!fatalNstConfigurationFailure&&!unknownWrite&&!coverageUnknown&&lastSeasonConfig&&!remainingDates.length&&!teamAllFreeze){
+      const failuresBefore=fetchIssues.length;await refreshSeasonTable(lastSeasonConfig,1);seasonFailure ||= fetchIssues.length>failuresBefore;
     }
-
-    const complete = remainingDates.length === 0;
-    const diagnostics = buildNstTeamStatsDiagnostics({
-      failures: fetchIssues,
-      skips: skippedRequests,
-      deferredDates: remainingDates,
+    const complete=remainingDates.length===0&&!teamAllFreeze,success=fetchIssues.length===0;
+    const diagnostics=buildNstTeamStatsDiagnostics({failures:fetchIssues,skips:skippedRequests,deferredDates:remainingDates});
+    const status=success?200:fatalNstConfigurationFailure?503:207;
+    return res.status(status).json({
+      teamAllFreeze,
+      openPairs:openPairs.filter(p=>pending.has(p.date+"/"+p.table)).slice(0,14),openPairsCount:openPairs.filter(p=>pending.has(p.date+"/"+p.table)).length,
+      message:!success?"NST team stats encountered "+fetchIssues.length+" issue(s): "+fetchIssues[0]:complete?"NST team stats complete.":"NST team stats open: "+pending.size+" date/table pairs remain"+(teamAllFreeze?"; nst_team_all frozen.":"."),
+      success,complete,repairSettled:!fatalNstConfigurationFailure&&!seasonFailure,requiresReview:false,
+      ranSeasonTables,nstRequestPlan,...diagnostics,processedDates,remainingDatesCount:remainingDates.length,remainingPairsCount:pending.size,remainingDates:remainingDates.slice(0,10),
+      nextStartDate:remainingDates[0]??null,nextEndDate:null,processedTables,issues:fetchIssues.slice(0,10)
     });
-    const success = fetchIssues.length === 0;
-    const responseStatus = success
-      ? 200
-      : fatalNstConfigurationFailure
-        ? 503
-        : 207;
-    const primaryFailure = diagnostics.failures[0]?.reason ?? null;
-    const durationSeconds = (Date.now() - scriptStartTime) / 1000;
-    logNst(
-      `Run finished in ${durationSeconds.toFixed(1)}s | processed dates=${processedDates.length} | processed tables=${processedTables.length} | issues=${fetchIssues.length} | remaining dates=${remainingDates.length}`
-    );
-
-    return res.status(responseStatus).json({
-      message: !success
-        ? `NST team stats encountered ${fetchIssues.length} request failure(s): ${primaryFailure}`
-        : complete
-          ? `NST team stats completed in ${durationSeconds.toFixed(1)} seconds.`
-          : isBackwardRangeMode
-            ? `NST team stats processed ${processedDates.length} date(s) in ${durationSeconds.toFixed(
-                1
-              )} seconds. Continue with endDate=${remainingDates[0]}.`
-            : isManualStartDateMode
-              ? `NST team stats processed ${processedDates.length} date(s) in ${durationSeconds.toFixed(
-                  1
-                )} seconds. Continue with startDate=${remainingDates[0]}.`
-              : `NST team stats processed ${processedDates.length} date(s) in ${durationSeconds.toFixed(
-                  1
-                )} seconds and stopped before the Vercel timeout.`,
-      success,
-      complete,
-      ranSeasonTables,
-      nstRequestPlan,
-      ...diagnostics,
-      processedDates,
-      remainingDatesCount: remainingDates.length,
-      remainingDates: remainingDates.slice(0, 10),
-      nextStartDate: !isBackwardRangeMode ? (remainingDates[0] ?? null) : null,
-      nextEndDate: isBackwardRangeMode ? (remainingDates[0] ?? null) : null,
-      processedTables,
-      issues: fetchIssues.slice(0, 10),
-    });
-  } catch (error: any) {
-    console.error("Error in nst-team-stats API:", error.message);
-    return res.status(500).json({
-      message: "Failed to upsert team statistics: " + error.message,
-      success: false,
-    });
+  }catch(error){
+    const text=error instanceof Error?error.message:String(error);
+    console.error("Error in nst-team-stats API:",text);
+    return res.status(500).json({success:false,message:"Failed to upsert team statistics: "+text});
   }
 });
 
 async function handler(req: any, res: NextApiResponse) {
+  if(req.method!=="GET"&&req.method!=="POST")return res.status(405).json({success:false,message:"Use GET or POST for NST team stats."});
   // Check before the off-season wrapper can perform season/database lookups.
   if (!teamTableCallerSecret()) {
     return res.status(503).json({
@@ -1155,5 +675,6 @@ async function handler(req: any, res: NextApiResponse) {
   return workHandler(req, res);
 }
 
-export default adminOnly(withNstJobLifecycle(withCronJobAudit(handler), "nst-team-stats", req => req.method !== "GET",
-  { auditUnadmitted: respond => withCronJobAudit(respond) }));
+export default adminOnly(withNstJobLifecycle(withCronJobAudit(handler), "nst-team-stats", req => req.method !== "GET" && req.method !== "POST",
+  { lazy:true,auditUnadmitted: respond => withCronJobAudit(respond),
+    settled: body=>body?.repairSettled===true||body?.success!==false&&body?.retrySafe!==false }));

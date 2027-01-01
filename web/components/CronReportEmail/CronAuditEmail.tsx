@@ -46,6 +46,7 @@ interface AuditEntry {
 }
 
 interface CronAuditEmailProps {
+  teamStatsWarning?: { lines: string[]; warning: boolean };
   skaterAlarms?: { gaps: string; totals: string; gapsRecentAlarm: boolean };
   goalieFreshness?: GoalieFreshness;
   pollerHealth?: PollerHealth;
@@ -119,7 +120,7 @@ const LABEL_ORDER = ["MISSING", "PARTIAL", "NEAR LIMIT", "NEAR BUDGET", "CONTINU
 
 type FailureGroup = { jobName: string; rows: AuditEntry[]; latest: AuditEntry; lastSuccess: string | null; recovered: boolean };
 
-export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDate, untilDate, totalsComplete = true, fetchErrors = [], successHistory, summary, configuredVercelSchedules = [], edgeFunctionDispatches = [], goalieFreshness, pollerHealth, tweetBacklog, forgeServing, rollingCatchup = [], skaterAlarms }) => {
+export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDate, untilDate, totalsComplete = true, fetchErrors = [], successHistory, summary, configuredVercelSchedules = [], edgeFunctionDispatches = [], goalieFreshness, pollerHealth, tweetBacklog, forgeServing, rollingCatchup = [], skaterAlarms, teamStatsWarning }) => {
   const globalWarnings = Array.from(new Set([
     ...fetchErrors,
     ...audits.flatMap((row) => row.missingObservationWarnings ?? []).filter((warning) => warning.includes("Telemetry source unavailable")),
@@ -283,6 +284,11 @@ export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDat
           <div key={dataset.dataset}>{dataset.dataset}: {dataset.pending} pending, {dataset.inFlight} in flight, {dataset.held} held.</div>)}
       </div> : null}
       {goalieFreshness.warnings.map((warning, index) => <div key={index} style={muted}>{warning}</div>)}
+    </div> : null}
+
+    {teamStatsWarning ? <div data-team-stats-warning="true" style={{ margin: "16px 0", fontSize: 13, color: teamStatsWarning.warning ? amber : undefined }}>
+      <strong>NST team coverage</strong>
+      {teamStatsWarning.lines.map((line, index) => <div key={index}>{line}</div>)}
     </div> : null}
 
     {rollingCatchup.map((entry) => <div key={entry.day} style={{ margin: "16px 0", fontSize: 13, color: entry.result === "alarm" ? red : undefined }}>{entry.text}</div>)}

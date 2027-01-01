@@ -4,6 +4,7 @@ import { Resend } from "resend";
 import vercelConfiguration from "../../../../vercel.json";
 
 import { CronAuditEmail } from "components/CronReportEmail/CronAuditEmail";
+import { readTeamRepairCoverage, TEAM_REPAIR_TABLES } from "lib/nst/teamRepairCoverage.server";
 import { readGoalieFreshness } from "lib/nst/goalieFreshness.server";
 import { lateGoalieAuditWarnings } from "lib/nst/goalieLateCoverage.server";
 import { assessCatchupDays, isRollingCatchup } from "lib/cron/rollingCatchupReport";
@@ -2063,6 +2064,45 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         }, sourceDeadlineAt);
       })()
     : Promise.resolve(unavailableSkaterAlarms());
+  // Independent persisted coverage, not a claim about a writer's success or failure.
+  const teamStatsWarningPromise = seasonWindow.state === "in_season" ? (async () => {
+    try {
+      const todayMs = Date.parse(`${seasonWindow.today}T00:00:00Z`);
+      const yesterday = new Date(todayMs - 86_400_000).toISOString().slice(0, 10);
+      if (yesterday < seasonWindow.activeFrom) return { warning: false, lines: ["No played dates in this season through yesterday."] };
+      const coverage = await readTeamRepairCoverage(supabase, seasonWindow.seasonId,
+        seasonWindow.activeFrom, yesterday, TEAM_REPAIR_TABLES, sourceDeadlineAt);
+      if (coverage.days.some(day => TEAM_REPAIR_TABLES.some(table => typeof day.complete[table] !== "boolean")))
+        throw new Error("Incomplete team coverage result");
+      if (!coverage.days.length) return { warning: false, lines: ["No played dates in this season through yesterday."] };
+      const lines: string[] = [];
+      let warning = false;
+      for (const table of TEAM_REPAIR_TABLES) {
+        const newestComplete = coverage.days.findIndex(day => day.complete[table] === true);
+        const behind = newestComplete < 0 ? coverage.days.length : newestComplete;
+        const newest = newestComplete < 0 ? "none" : coverage.days[newestComplete]!.date;
+        lines.push(`${table}: newest complete played day ${newest}; ${behind} played days behind.`);
+        if (behind > 2) warning = true;
+        const age = (date: string) => (todayMs - Date.parse(`${date}T00:00:00Z`)) / 86_400_000;
+        const holes = coverage.days.filter(day => day.complete[table] === false && age(day.date) >= 15 && age(day.date) <= 30);
+        if (holes.length) {
+          warning = true;
+          lines.push(`${table}: manual fill needed for ${holes.map(day => day.date).join(", ")}.`);
+        }
+        if (table === "nst_team_all") {
+          const recentMissing = coverage.days.filter(day => day.complete[table] === false && age(day.date) >= 1 && age(day.date) <= 30).length;
+          if (recentMissing > 10) {
+            warning = true;
+            lines.push(`${table} frozen; ${recentMissing} missing played days in the last 30 days; newest stored day ${coverage.newestStoredDate[table] ?? "none"}.`);
+          }
+        }
+      }
+      return { warning, lines };
+    } catch {
+      return { warning: true, lines: ["NST team coverage could not be checked."] };
+    }
+  })() : Promise.resolve(seasonWindow.state === "unknown"
+    ? { warning: true, lines: ["NST team coverage could not be checked."] } : undefined);
   const catchupDays = assessCatchupDays(auditRows.filter(isCatchupRow).map((row) => {
     const status = classifyAuditStatus(row);
     return { time: row.time, outcome: row.continued ? "continued" as const : status === "disabled" ? "unknown" as const : status, telemetry: catchupTelemetry(row) };
@@ -2165,6 +2205,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       ? lastNormalSkipMap.get(auditSuccessKey(run)) : undefined;
     return lastNormalSkip ? { ...run, lastNormalSkip } : run;
   };
+  const teamStatsWarning = await teamStatsWarningPromise;
   const goalieFreshness = await goalieFreshnessPromise;
   // Separate uncertain late write/deferral receipts from the persisted
   // coverage assessment; a subsequent successful write cannot erase the event.
@@ -2907,6 +2948,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           forgeServing),
         react: CronAuditEmail({
           skaterAlarms,
+          teamStatsWarning,
           forgeServing,
           goalieFreshness,
           pollerHealth,
@@ -3036,6 +3078,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     tweetBacklog,
     rollingCatchup: catchupDays,
     skaterAlarms,
+    teamStatsWarning,
     forgeServing,
     countScope: "observed",
     scheduleInventory: { denominatorScope: "pg_cron entries enabled in repository inventory and due in this window; hosted activation separately reconciled",

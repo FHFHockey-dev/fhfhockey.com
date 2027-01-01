@@ -7,7 +7,7 @@ import {
   CardActions,
   CardContent,
   Typography,
-  TextField
+  TextField, Checkbox, FormControlLabel, FormGroup
 } from "@mui/material";
 import Link from "next/link";
 import { useAuth } from "contexts/AuthProviderContext";
@@ -24,63 +24,8 @@ import styles from "./db-index.module.scss";
 import { formatSeason } from "utils/stats/formatters";
 import CronRouteRunner from "components/Admin/CronRouteRunner";
 
-const NST_MANUAL_BACKFILL_DELAY_MS = 21_000;
-const NST_TEAM_STATS_BACKFILL_STORAGE_KEY = "nst-team-stats-backfill";
-
-function delay(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-type PendingNstBackfill =
-  | {
-      mode: "forward";
-      startDate: string;
-      cursor: string;
-      requestsRun: number;
-    }
-  | {
-      mode: "backward";
-      startDate: string;
-      cursor: string;
-      requestsRun: number;
-    };
-
-function readPendingNstBackfill(): PendingNstBackfill | null {
-  if (typeof window === "undefined") {
-    return null;
-  }
-
-  const raw = window.localStorage.getItem(NST_TEAM_STATS_BACKFILL_STORAGE_KEY);
-  if (!raw) {
-    return null;
-  }
-
-  try {
-    return JSON.parse(raw) as PendingNstBackfill;
-  } catch {
-    window.localStorage.removeItem(NST_TEAM_STATS_BACKFILL_STORAGE_KEY);
-    return null;
-  }
-}
-
-function writePendingNstBackfill(state: PendingNstBackfill) {
-  if (typeof window === "undefined") {
-    return;
-  }
-
-  window.localStorage.setItem(
-    NST_TEAM_STATS_BACKFILL_STORAGE_KEY,
-    JSON.stringify(state)
-  );
-}
-
-function clearPendingNstBackfill() {
-  if (typeof window === "undefined") {
-    return;
-  }
-
-  window.localStorage.removeItem(NST_TEAM_STATS_BACKFILL_STORAGE_KEY);
-}
+const NST_TEAM_TABLES = ["nst_team_all", "nst_team_5v5", "nst_team_pp", "nst_team_pk"] as const;
+type NstTeamTable = (typeof NST_TEAM_TABLES)[number];
 
 function DatabasePage() {
   const { enqueueSnackbar } = useSnackbar();
@@ -94,9 +39,10 @@ function DatabasePage() {
   const [games, setGames] = useState<{ id: number; date: string }[]>([]);
   const [powerPlayInput, setPowerPlayInput] = useState<string>("all"); // State for gameId input
   const [shiftChartsInput, setShiftChartsInput] = useState<string>("all"); // State for Shift Charts input
-  const [nstTeamStatsInput, setNstTeamStatsInput] = useState<string>("all"); // State for NST tables
-  const [nstTeamStatsEndDateInput, setNstTeamStatsEndDateInput] =
-    useState<string>("");
+  const [nstTeamTables, setNstTeamTables] = useState<NstTeamTable[]>([]);
+  const [nstTeamFrom, setNstTeamFrom] = useState("");
+  const [nstTeamTo, setNstTeamTo] = useState("");
+  const [nstTeamResult, setNstTeamResult] = useState<string | null>(null);
   const [standingsDetailsInput, setStandingsDetailsInput] =
     useState<string>("all");
   const [teamsSeasonIdInput, setTeamsSeasonIdInput] = useState<string>("");
@@ -104,294 +50,20 @@ function DatabasePage() {
   const [skoAsOfInput, setSkoAsOfInput] = useState<string>("");
   const [skoLoading, setSkoLoading] = useState(false);
   const [nstTeamStatsLoading, setNstTeamStatsLoading] = useState(false);
-  const [pendingNstBackfill, setPendingNstBackfill] =
-    useState<PendingNstBackfill | null>(null);
-  const nstCancelRequestedRef = useRef(false);
-  const nstAbortControllerRef = useRef<AbortController | null>(null);
-
+  const nstTeamRequestInFlight = useRef(false);
   const season = useCurrentSeason();
   console.log(season);
 
-  function persistPendingNstBackfill(state: PendingNstBackfill | null) {
-    if (state) {
-      writePendingNstBackfill(state);
-    } else {
-      clearPendingNstBackfill();
-    }
-    setPendingNstBackfill(state);
-  }
+  const nstManualReady = nstTeamTables.length > 0 &&
+    /^\d{4}-\d{2}-\d{2}$/.test(nstTeamFrom) && /^\d{4}-\d{2}-\d{2}$/.test(nstTeamTo) &&
+    nstTeamFrom <= nstTeamTo;
 
-  function isNstCancellationError(error: unknown) {
-    return (
-      (error as any)?.name === "AbortError" ||
-      (error as any)?.message === "NST backfill cancelled."
-    );
-  }
-
-  function throwIfNstCancelled() {
-    if (nstCancelRequestedRef.current) {
-      throw new Error("NST backfill cancelled.");
-    }
-  }
-
-  async function waitForNstBackfillDelay(ms: number) {
-    let remainingMs = ms;
-
-    while (remainingMs > 0) {
-      throwIfNstCancelled();
-      const chunkMs = Math.min(remainingMs, 250);
-      await delay(chunkMs);
-      remainingMs -= chunkMs;
-    }
-  }
-
-  function cancelPendingNstBackfill() {
-    nstCancelRequestedRef.current = true;
-    persistPendingNstBackfill(null);
-    nstAbortControllerRef.current?.abort();
-    enqueueSnackbar(
-      nstTeamStatsLoading
-        ? "NST backfill cancellation requested."
-        : "Cleared pending NST backfill.",
-      {
-        variant: "info"
-      }
-    );
-  }
-
-  async function runForwardNstBackfill(
-    startDate: string,
-    initialCursor = startDate,
-    initialRequestsRun = 0,
-    showResumeNotice = false
-  ) {
-    let cursor = initialCursor;
-    let requestsRun = initialRequestsRun;
-    let lastResponse: any = null;
-    const visitedStartDates = new Set<string>();
-
-    if (showResumeNotice) {
-      enqueueSnackbar(`Resuming NST forward backfill from ${cursor}.`, {
-        variant: "info"
-      });
-    }
-
-    while (cursor) {
-      throwIfNstCancelled();
-
-      if (visitedStartDates.has(cursor)) {
-        throw new Error(`NST backfill loop repeated startDate ${cursor}.`);
-      }
-      visitedStartDates.add(cursor);
-
-      persistPendingNstBackfill({
-        mode: "forward",
-        startDate,
-        cursor,
-        requestsRun
-      });
-
-      requestsRun += 1;
-      console.log(
-        `[NST Team Stats UI] Forward backfill request ${requestsRun} starting at ${cursor}`
-      );
-      const controller = new AbortController();
-      nstAbortControllerRef.current = controller;
-      const response = await doPOST(
-        `/api/Teams/nst-team-stats?startDate=${encodeURIComponent(cursor)}`,
-        undefined,
-        { signal: controller.signal }
-      );
-      nstAbortControllerRef.current = null;
-      lastResponse = response;
-
-      if (response.success === false) {
-        throw new Error(response.message ?? "NST team stats backfill failed.");
-      }
-
-      if (response.complete || !response.nextStartDate) {
-        persistPendingNstBackfill(null);
-        enqueueSnackbar(
-          response.message ??
-            `NST team stats backfill completed in ${requestsRun} request(s).`,
-          {
-            variant: "success"
-          }
-        );
-        return;
-      }
-
-      cursor = response.nextStartDate;
-      persistPendingNstBackfill({
-        mode: "forward",
-        startDate,
-        cursor,
-        requestsRun
-      });
-      await waitForNstBackfillDelay(NST_MANUAL_BACKFILL_DELAY_MS);
-    }
-
-    persistPendingNstBackfill(null);
-    enqueueSnackbar(
-      lastResponse?.message ??
-        `NST team stats backfill completed in ${requestsRun} request(s).`,
-      {
-        variant: "success"
-      }
-    );
-  }
-
-  async function runBackwardNstBackfill(
-    startDate: string,
-    initialCursor: string,
-    initialRequestsRun = 0,
-    showResumeNotice = false
-  ) {
-    let cursor = initialCursor;
-    let requestsRun = initialRequestsRun;
-    let lastResponse: any = null;
-    const visitedEndDates = new Set<string>();
-
-    if (showResumeNotice) {
-      enqueueSnackbar(
-        `Resuming NST backward backfill from ${startDate} through ${cursor}.`,
-        {
-          variant: "info"
-        }
-      );
-    }
-
-    while (cursor) {
-      throwIfNstCancelled();
-
-      if (visitedEndDates.has(cursor)) {
-        throw new Error(`NST backward backfill loop repeated endDate ${cursor}.`);
-      }
-      visitedEndDates.add(cursor);
-
-      persistPendingNstBackfill({
-        mode: "backward",
-        startDate,
-        cursor,
-        requestsRun
-      });
-
-      requestsRun += 1;
-      console.log(
-        `[NST Team Stats UI] Backward backfill request ${requestsRun} starting range ${startDate}..${cursor}`
-      );
-      const controller = new AbortController();
-      nstAbortControllerRef.current = controller;
-      const response = await doPOST(
-        `/api/Teams/nst-team-stats?startDate=${encodeURIComponent(
-          startDate
-        )}&endDate=${encodeURIComponent(cursor)}`,
-        undefined,
-        { signal: controller.signal }
-      );
-      nstAbortControllerRef.current = null;
-      lastResponse = response;
-
-      if (response.success === false) {
-        throw new Error(
-          response.message ?? "NST team stats backward backfill failed."
-        );
-      }
-
-      if (response.complete || !response.nextEndDate) {
-        persistPendingNstBackfill(null);
-        enqueueSnackbar(
-          response.message ??
-            `NST backward backfill completed in ${requestsRun} request(s).`,
-          {
-            variant: "success"
-          }
-        );
-        return;
-      }
-
-      cursor = response.nextEndDate;
-      persistPendingNstBackfill({
-        mode: "backward",
-        startDate,
-        cursor,
-        requestsRun
-      });
-      await waitForNstBackfillDelay(NST_MANUAL_BACKFILL_DELAY_MS);
-    }
-
-    persistPendingNstBackfill(null);
-    enqueueSnackbar(
-      lastResponse?.message ??
-        `NST backward backfill completed in ${requestsRun} request(s).`,
-      {
-        variant: "success"
-      }
-    );
-  }
-
-  useEffect(() => {
-    if (!isAdmin) return;
-
-    const pendingBackfill = readPendingNstBackfill();
-    setPendingNstBackfill(pendingBackfill);
-
-    if (pendingBackfill) {
-      setNstTeamStatsInput(pendingBackfill.startDate);
-      if (pendingBackfill.mode === "backward") {
-        setNstTeamStatsEndDateInput(pendingBackfill.cursor);
-      } else {
-        setNstTeamStatsEndDateInput("");
-      }
-    }
-  }, [isAdmin]);
-
-  useEffect(() => {
-    return () => {
-      nstCancelRequestedRef.current = true;
-      nstAbortControllerRef.current?.abort();
-    };
-  }, []);
-
-  async function resumePendingNstBackfill() {
-    if (!pendingNstBackfill) {
-      enqueueSnackbar("There is no pending NST backfill to resume.", {
-        variant: "info"
-      });
-      return;
-    }
-
-    try {
-      nstCancelRequestedRef.current = false;
-      setNstTeamStatsLoading(true);
-      if (pendingNstBackfill.mode === "backward") {
-        await runBackwardNstBackfill(
-          pendingNstBackfill.startDate,
-          pendingNstBackfill.cursor,
-          pendingNstBackfill.requestsRun,
-          true
-        );
-      } else {
-        await runForwardNstBackfill(
-          pendingNstBackfill.startDate,
-          pendingNstBackfill.cursor,
-          pendingNstBackfill.requestsRun,
-          true
-        );
-      }
-    } catch (e: any) {
-      console.error(e.message);
-      enqueueSnackbar(
-        isNstCancellationError(e) ? "NST backfill cancelled." : e.message,
-        {
-          variant: isNstCancellationError(e) ? "info" : "error"
-        }
-      );
-    } finally {
-      nstAbortControllerRef.current = null;
-      setNstTeamStatsLoading(false);
-      setPendingNstBackfill(readPendingNstBackfill());
-    }
+  function toggleNstTeamTable(table: NstTeamTable, checked: boolean) {
+    setNstTeamResult(null);
+    setNstTeamTables(previous => !checked ? previous.filter(value => value !== table)
+      : table === "nst_team_all" ? [table]
+      : previous.includes("nst_team_all") ? previous
+      : NST_TEAM_TABLES.filter(value => value === table || previous.includes(value)));
   }
 
   async function updatePlayers() {
@@ -552,83 +224,31 @@ function DatabasePage() {
     }
   }
 
-  // Add this within your Page component
-  async function updateNstTeamStats() {
-    const trimmedInput = nstTeamStatsInput.trim().toLowerCase();
-    const trimmedEndDateInput = nstTeamStatsEndDateInput.trim().toLowerCase();
-    const isStartDate = /^\d{4}-\d{2}-\d{2}$/.test(trimmedInput);
-    const isEndDate = /^\d{4}-\d{2}-\d{2}$/.test(trimmedEndDateInput);
-
-    if (
-      trimmedInput !== "all" &&
-      !isStartDate
-    ) {
-      enqueueSnackbar(
-        "Please enter 'all' or a start date in YYYY-MM-DD format.",
-        {
-          variant: "error"
-        }
-      );
-      return;
-    }
-
-    if (trimmedInput === "all" && trimmedEndDateInput) {
-      enqueueSnackbar("Clear the end date when running the incremental 'all' sync.", {
-        variant: "error"
-      });
-      return;
-    }
-
-    if (trimmedEndDateInput && !isEndDate) {
-      enqueueSnackbar("Please enter a valid backward end date in YYYY-MM-DD format.", {
-        variant: "error"
-      });
-      return;
-    }
-
-    if (trimmedEndDateInput && trimmedInput > trimmedEndDateInput) {
-      enqueueSnackbar("NST backward backfill requires start date on or before end date.", {
-        variant: "error"
-      });
-      return;
-    }
-
+  // One explicit request; any remaining pairs require another deliberate click.
+  async function updateNstTeamStats(mode: "nightly" | "manual") {
+    if (nstTeamRequestInFlight.current || (mode === "manual" && !nstManualReady)) return;
+    nstTeamRequestInFlight.current = true;
+    setNstTeamStatsLoading(true);
+    setNstTeamResult(null);
     try {
-      nstCancelRequestedRef.current = false;
-      setNstTeamStatsLoading(true);
-      persistPendingNstBackfill(null);
-
-      if (trimmedInput === "all") {
-        const { message, success } = await doPOST(
-          "/api/Teams/nst-team-stats?date=all"
-        );
-        enqueueSnackbar(message, {
-          variant: success ? "success" : "error"
-        });
-        return;
+      const query = mode === "nightly" ? "date=all" : new URLSearchParams({
+        tables: nstTeamTables.join(","), from: nstTeamFrom, to: nstTeamTo,
+      }).toString();
+      const response = await doPOST(`/api/Teams/nst-team-stats?${query}`);
+      enqueueSnackbar(response.message, {
+        variant: response.success === false ? "error" : response.complete === false ? "warning" : "success",
+      });
+      if (mode === "manual" && Number.isInteger(response.remainingDatesCount) && response.remainingDatesCount >= 0 &&
+          Number.isInteger(response.remainingPairsCount) && response.remainingPairsCount >= 0) {
+        const dates = Array.isArray(response.remainingDates) ? response.remainingDates.filter((date: unknown) => typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date)) : [];
+        setNstTeamResult(`${response.remainingDatesCount} dates and ${response.remainingPairsCount} table-date pairs remain.${dates.length ? ` Next dates: ${dates.join(", ")}.` : ""}`);
       }
-
-      if (trimmedEndDateInput) {
-        await runBackwardNstBackfill(trimmedInput, trimmedEndDateInput);
-        return;
-      }
-
-      await runForwardNstBackfill(trimmedInput);
-    } catch (e: any) {
-      console.error(e.message);
-      enqueueSnackbar(
-        isNstCancellationError(e) ? "NST backfill cancelled." : e.message,
-        {
-          variant: isNstCancellationError(e) ? "info" : "error"
-        }
-      );
-      if (isNstCancellationError(e)) {
-        persistPendingNstBackfill(null);
-      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "NST team stats request failed.";
+      enqueueSnackbar(message, { variant: "error" });
     } finally {
-      nstAbortControllerRef.current = null;
+      nstTeamRequestInFlight.current = false;
       setNstTeamStatsLoading(false);
-      setPendingNstBackfill(readPendingNstBackfill());
     }
   }
 
@@ -1039,63 +659,31 @@ function DatabasePage() {
                 NST Team Stats
               </Typography>
               <Typography variant="body2">
-                Run the incremental NST sync with <strong>all</strong>, or
-                enter a start date to backfill one date at a time through
-                today. Add an end date to run the backfill in reverse and skip
-                offseason gaps.
+                Choose the nightly equivalent, or fill only the selected tables in a date range with one bounded request.
               </Typography>
-              {pendingNstBackfill ? (
-                <Typography variant="body2" className={styles.pendingNote}>
-                  Pending NST {pendingNstBackfill.mode} backfill:
-                  {" "}
-                  start={pendingNstBackfill.startDate}, cursor=
-                  {pendingNstBackfill.cursor}, requests=
-                  {pendingNstBackfill.requestsRun}
-                </Typography>
-              ) : null}
-              <TextField
-                label="Start Date or 'all'"
-                variant="outlined"
-                size="small"
-                fullWidth
-                margin="normal"
-                value={nstTeamStatsInput}
-                onChange={(e) => setNstTeamStatsInput(e.target.value)}
-                placeholder="YYYY-MM-DD or all"
-              />
-              <TextField
-                label="Backward End Date (optional)"
-                variant="outlined"
-                size="small"
-                fullWidth
-                margin="normal"
-                value={nstTeamStatsEndDateInput}
-                onChange={(e) => setNstTeamStatsEndDateInput(e.target.value)}
-                placeholder="YYYY-MM-DD"
-              />
+              <FormGroup>
+                {NST_TEAM_TABLES.map(table => <FormControlLabel key={table}
+                  control={<Checkbox checked={nstTeamTables.includes(table)}
+                    disabled={nstTeamStatsLoading || (table !== "nst_team_all" && nstTeamTables.includes("nst_team_all"))}
+                    onChange={(_, checked) => toggleNstTeamTable(table, checked)} />}
+                  label={table} />)}
+              </FormGroup>
+              <Typography variant="body2">nst_team_all can only be filled alone.</Typography>
+              <Typography variant="caption" display="block">FORGE reads this table</Typography>
+              <TextField label="From" type="date" InputLabelProps={{ shrink: true }} size="small" fullWidth margin="normal"
+                disabled={nstTeamStatsLoading} value={nstTeamFrom}
+                onChange={event => { setNstTeamFrom(event.target.value); setNstTeamResult(null); }} />
+              <TextField label="To" type="date" InputLabelProps={{ shrink: true }} size="small" fullWidth margin="normal"
+                disabled={nstTeamStatsLoading} value={nstTeamTo}
+                onChange={event => { setNstTeamTo(event.target.value); setNstTeamResult(null); }} />
+              {nstTeamResult ? <Typography variant="body2" role="status" className={styles.pendingNote}>{nstTeamResult}</Typography> : null}
             </CardContent>
             <CardActions>
-              <Button
-                size="small"
-                onClick={updateNstTeamStats}
-                disabled={nstTeamStatsLoading}
-              >
-                {nstTeamStatsLoading ? "Running NST Team Stats" : "Update NST Team Stats"}
+              <Button size="small" onClick={() => updateNstTeamStats("nightly")} disabled={nstTeamStatsLoading}>
+                Run nightly equivalent
               </Button>
-              <Button
-                size="small"
-                onClick={resumePendingNstBackfill}
-                disabled={nstTeamStatsLoading || !pendingNstBackfill}
-              >
-                Resume Pending
-              </Button>
-              <Button
-                data-control-variant="danger"
-                size="small"
-                onClick={cancelPendingNstBackfill}
-                disabled={!nstTeamStatsLoading && !pendingNstBackfill}
-              >
-                Cancel Pending
+              <Button size="small" onClick={() => updateNstTeamStats("manual")} disabled={nstTeamStatsLoading || !nstManualReady}>
+                Fill selected tables once
               </Button>
             </CardActions>
           </Card>
