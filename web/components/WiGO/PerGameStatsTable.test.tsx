@@ -149,3 +149,38 @@ describe("unavailable counts versus valid zeroes", () => {
     expect(within(container).getByRole("rowheader", { name: "SOG" }).closest("tr")?.textContent).toBe("SOG0.000");
   });
 });
+
+describe("production scope and canonical display (CW13181/CW13155)", () => {
+  it("labels actual requested season and unknown production freshness, without a second read", async () => {
+    mockFetchPlayerPerGameTotals.mockReset().mockResolvedValue({games_played:10,points:12,season:"20262027"});
+    renderWithClient(<PerGameStatsTable playerId={1} seasonId={20262027} />);
+    await screen.findByText("Data date unknown; freshness unknown.");
+    expect(screen.getByText("2026–27")).toBeTruthy();
+    expect(mockFetchPlayerPerGameTotals).toHaveBeenCalledTimes(1);
+    expect(mockFetchPlayerPerGameTotals).toHaveBeenCalledWith(1,20262027);
+  });
+
+  it("labels a mismatched reported season rather than presenting it as the requested season", async () => {
+    mockFetchPlayerPerGameTotals.mockReset().mockResolvedValue({games_played:10,points:12,season:"20252026"});
+    renderWithClient(<PerGameStatsTable playerId={1} seasonId={20262027} />);
+    await screen.findByText("Requested 2026–27 · Showing 2025–26");
+    expect(screen.getByText("Data date unknown; freshness unknown.")).toBeTruthy();
+    expect(mockFetchPlayerPerGameTotals).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves exact count rates/pace and displays nonfinite-only counts as unavailable", async () => {
+    mockFetchPlayerPerGameTotals.mockReset().mockResolvedValue({
+      games_played:8,season:"20262027",goals:3,assists:0,points:3,shots:16,
+      pp_points:1,hits:Infinity,blocked_shots:null,penalty_minutes:4
+    });
+    const { container }=renderWithClient(<PerGameStatsTable playerId={1} seasonId={20262027} />);
+    expect(await screen.findAllByText("0.38 / GP")).toHaveLength(2);
+    const row=(name:string)=>within(container).getByRole("rowheader",{name}).closest("tr")?.textContent;
+    expect(row("G")).toBe("G0.3832");
+    expect(row("A")).toBe("A0.000");
+    expect(row("S%")).toBe("S%18.8%-");
+    expect(row("PPP")).toBe("PPP0.1311");
+    expect(row("HIT")).toBe("HIT--");
+    expect(row("BLK")).toBe("BLK--");
+  });
+});

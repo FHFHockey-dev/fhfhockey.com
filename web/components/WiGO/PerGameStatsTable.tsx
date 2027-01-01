@@ -4,7 +4,7 @@ import useWigoPlayerTotals from "hooks/useWigoPlayerTotals";
 import {
   SkaterTotalsData
 } from "utils/fetchWigoPlayerStats";
-import { formatWigoStatValue } from "./statMetadata";
+import { formatWigoStatValue, formatWigoPerGameValue, type WigoStatLabel } from "./statMetadata";
 import { formatSeasonRange } from "./tableUtils";
 import WigoHelp from "./WigoHelp";
 import { WIGO_ERROR_MESSAGES } from "./errorMessages";
@@ -30,27 +30,6 @@ interface CalculatedStatRow {
   per84: string;
 }
 
-// Formatting functions remain the same
-const formatStatValue = (value: number | null | undefined): string => {
-  if (value === null || value === undefined || isNaN(value)) {
-    return "-";
-  }
-  // Using toFixed(2) might be too many decimals for some counting stats per game
-  return value.toFixed(2);
-};
-const formatPaceValue = (value: number | null | undefined): string => {
-  if (value === null || value === undefined || isNaN(value)) {
-    return "-";
-  }
-  return Math.round(value).toString();
-};
-const formatPercentageValue = (value: number | null | undefined): string => {
-  if (value === null || value === undefined || isNaN(value)) {
-    return "-";
-  }
-  return formatWigoStatValue("S%", value);
-};
-
 const PerGameStatsTable: React.FC<PerGameStatsTableProps> = ({
   playerId,
   seasonId,
@@ -72,19 +51,20 @@ const PerGameStatsTable: React.FC<PerGameStatsTableProps> = ({
     const statsToCalculate: Array<{
       key: NumericSkaterTotalsKeys;
       name: string;
+      metric: WigoStatLabel;
     }> = [
-      { key: "goals", name: "G" },
-      { key: "assists", name: "A" },
-      { key: "points", name: "PTS" },
-      { key: "shots", name: "SOG" },
-      { key: "shooting_percentage", name: "S%" },
-      { key: "pp_points", name: "PPP" },
-      { key: "hits", name: "HIT" },
-      { key: "blocked_shots", name: "BLK" },
-      { key: "penalty_minutes", name: "PIM" }
+      { key: "goals", name: "G", metric: "Goals" },
+      { key: "assists", name: "A", metric: "Assists" },
+      { key: "points", name: "PTS", metric: "Points" },
+      { key: "shots", name: "SOG", metric: "SOG" },
+      { key: "shooting_percentage", name: "S%", metric: "S%" },
+      { key: "pp_points", name: "PPP", metric: "PPP" },
+      { key: "hits", name: "HIT", metric: "HIT" },
+      { key: "blocked_shots", name: "BLK", metric: "BLK" },
+      { key: "penalty_minutes", name: "PIM", metric: "PIM" }
     ];
 
-    const rows = statsToCalculate.map(({ key, name }) => {
+    const rows = statsToCalculate.map(({ key, name, metric }) => {
       const totalValue = totalsData[key] ?? null;
 
       if (key === "shooting_percentage") {
@@ -93,7 +73,7 @@ const PerGameStatsTable: React.FC<PerGameStatsTableProps> = ({
           : null;
         return {
           stat: name,
-          perGame: formatPercentageValue(shootingPercentage),
+          perGame: formatWigoStatValue(metric, shootingPercentage),
           per84: "-"
         };
       }
@@ -103,14 +83,14 @@ const PerGameStatsTable: React.FC<PerGameStatsTableProps> = ({
 
       return {
         stat: name,
-        perGame: formatStatValue(perGameValue),
-        per84: formatPaceValue(per84Value)
+        perGame: formatWigoPerGameValue(metric, perGameValue),
+        per84: formatWigoStatValue(metric, per84Value)
       };
     });
 
     rows.unshift({
       stat: "GP",
-      perGame: gp.toString(),
+      perGame: formatWigoStatValue("GP", gp),
       per84: "-"
     });
 
@@ -150,14 +130,22 @@ const PerGameStatsTable: React.FC<PerGameStatsTableProps> = ({
   }, [totalsData]);
 
   const status = !playerId ? "Select a player" : !seasonId ? seasonPending : isLoading ? "Loading Stats..." : errorMessage;
+  // The selected totals source supplies a season, but no update date or freshness marker.
+  // Do not substitute a chart game date or the time this request was loaded.
+  const requestedSeason = seasonId ? formatSeasonRange(seasonId) : null;
+  const reportedSeason = totalsData?.season ? formatSeasonRange(totalsData.season) : null;
+  const productionSeason = totalsData && requestedSeason && reportedSeason !== requestedSeason
+    ? `Requested ${requestedSeason} · ${reportedSeason ? `Showing ${reportedSeason}` : "Source season unknown"}`
+    : reportedSeason || requestedSeason || "Season unavailable";
   const visibleRows = statRows.length ? statRows : ["GP", "G", "A", "PTS", "SOG", "S%", "PPP", "HIT", "BLK", "PIM"].map(stat => ({ stat, perGame: "-", per84: "-" }));
   return (
     <div className={`${styles.perGameTableContainer} ${desktop ? styles.desktopSummary : ""}`}>
       <section className={styles.productionSnapshot} data-coverage="C04">
-        <h3>Season production <span>{(totalsData?.season || seasonId) ? formatSeasonRange((totalsData?.season || seasonId)!) : "Season unavailable"}</span></h3>
+        <h3>Season production <span>{productionSeason}</span></h3>
+        {totalsData && <p className={styles.summaryStatus}>Data date unknown; freshness unknown.</p>}
         {status ? <p className={styles.summaryStatus} role="status">{status}</p> : <div className={styles.productionGrid}>
           {productionSnapshot.map(stat => <div key={stat.label} className={styles.productionStat}>
-            <span>{stat.label}</span><strong>{stat.value ?? "-"}</strong><small>{formatStatValue(stat.perGame)} / GP</small>
+            <span>{stat.label}</span><strong>{formatWigoStatValue(stat.label, stat.value)}</strong><small>{formatWigoPerGameValue(stat.label, stat.perGame)} / GP</small>
           </div>)}
         </div>}
       </section>

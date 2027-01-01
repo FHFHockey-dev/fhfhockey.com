@@ -18,6 +18,7 @@ import { formatSeasonRange } from "./tableUtils";
 import { WIGO_CHART_ROLES } from "styles/wigoColors";
 import {
   formatWigoStatValue,
+  formatWigoPerGameValue,
   isWigoPercentStat,
   isWigoTimeStat,
   shouldUseGpForDiff
@@ -166,7 +167,7 @@ const GameLogChart: React.FC<GameLogChartProps> = ({
       case "Percent":
         return formatWigoStatValue(statLabel, value);
       case "CountPerGame":
-        return value.toFixed(2);
+        return formatWigoPerGameValue(statLabel, value);
       case "Other":
       default:
         return formatWigoStatValue(statLabel, value);

@@ -1,6 +1,7 @@
 import { GameLogDataPoint } from "utils/fetchWigoPlayerStats";
 import {
   formatWigoStatValue,
+  formatWigoPerGameValue,
   isWigoCountChartStat,
   isWigoPercentStat,
   isWigoTimeStat
@@ -20,6 +21,6 @@ export function formatGameMeanLabel(statLabel: string, mean: number): string {
   const value =
     isWigoTimeStat(statLabel) || isWigoPercentStat(statLabel) || !isWigoCountChartStat(statLabel)
       ? formatWigoStatValue(statLabel, mean)
-      : mean.toFixed(2);
+      : formatWigoPerGameValue(statLabel, mean);
   return `Game mean: ${value}`;
 }

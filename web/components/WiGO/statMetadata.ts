@@ -389,6 +389,12 @@ export function formatWigoStatValue(
   }
 }
 
+/** A counting rate per actual game keeps two decimals; totals keep their canonical format. */
+export function formatWigoPerGameValue(label: string, value: number | null | undefined): string {
+  if (value == null || typeof value !== "number" || !Number.isFinite(value)) return "-";
+  return shouldUseGpForDiff(label) ? value.toFixed(2) : formatWigoStatValue(label, value);
+}
+
 export function shouldUseGpForDiff(label: string): boolean {
   return getWigoStatMetadata(label)?.diffMode === "perGameCount";
 }
