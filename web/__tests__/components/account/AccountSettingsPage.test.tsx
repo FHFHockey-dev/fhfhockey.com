@@ -1744,4 +1744,37 @@ describe("AccountSettingsPage profile section", () => {
     expect(screen.queryByText("Entitlement Model")).toBeNull();
     expect(screen.queryByText("Anti-Sharing Controls")).toBeNull();
   });
+  function labelFixture() {
+    accountState.profileMaybeSingle.mockResolvedValue({data:{display_name:"Fixture Manager",avatar_url:null,timezone:"America/New_York"},error:null});
+    accountState.connectedAccountMaybeSingle.mockResolvedValue({data:{id:"fixture-account",user_id:"user-1",provider:"yahoo",status:"connected",account_label:"Fixture Yahoo",last_synced_at:"2026-12-26T12:00:00Z",updated_at:"2026-12-30T12:00:00Z"},error:null});
+    const team=(id:string,name:string,source_type:string,provider:string|null,external_team_key:string|null=null)=>({id,user_id:"user-1",name,source_type,provider,external_team_key,external_league_key:external_team_key?"fixture-league":null,roster_json:{},settings_snapshot:{},is_default:id==="manual",created_at:"2026-11-23T12:00:00Z",updated_at:"2026-12-26T12:00:00Z"});
+    accountState.savedTeamsRows=[team("manual","Manual fixture","manual",null),team("yahoo","Yahoo fixture","external-provider","yahoo","yahoo-team"),team("fantrax","Fantrax fixture","external-provider","fantrax"),team("espn","ESPN fixture","external-provider","espn"),team("external","Unknown provider fixture","external-provider",null),team("unknown","Unknown fixture","unknown",null),team("conflict","Conflict fixture","manual","yahoo","yahoo-team")];
+  }
+  it("T46 labels only genuinely manual saved teams and known provider provenance",async()=>{
+    labelFixture();accountState.routerQuery={section:"saved-teams"};render(<AccountSettingsPage/>);
+    for(const [name,source] of [["Manual fixture","Manual"],["Yahoo fixture","Yahoo"],["Fantrax fixture","Fantrax"],["ESPN fixture","ESPN"],["Unknown provider fixture","External provider"],["Unknown fixture","Unknown"],["Conflict fixture","Unknown"]]){
+      const label=await screen.findByText(name,{exact:true});
+      expect(within(label.parentElement!.parentElement!.parentElement!).getByText("Source: "+source,{exact:true})).toBeTruthy();
+    }
+  });
+  it("T46 separates last recorded success from a dated failed attempt and hides elapsed cooldown",async()=>{
+    vi.useFakeTimers({now:new Date("2027-01-01T16:00:00Z"),toFake:["Date"]});
+    try {labelFixture();accountState.routerQuery={section:"connected-accounts"};accountState.providerSyncRunMaybeSingle.mockResolvedValue({data:{status:"failed",trigger_source:"manual",created_at:"2026-11-23T12:00:00Z",finished_at:"2026-11-23T12:05:00Z",cooldown_until:"2026-11-23T12:10:00Z"},error:null});render(<AccountSettingsPage/>);
+      expect((await screen.findByText(/Last successful sync/)).textContent).toContain("Dec 26, 2026");
+      expect(screen.getByText(/Last recorded attempt: Manual refresh failed/).textContent).toContain("Nov 23, 2026");
+      expect(screen.queryByText(/next eligible/i)).toBeNull();expect(screen.getByText("Account status: connected")).toBeTruthy();
+      expect((screen.getByRole("button",{name:"Refresh Yahoo Data"}) as HTMLButtonElement).disabled).toBe(false);
+    } finally {vi.useRealTimers();}
+  });
+  it("T46 never treats generic update time as successful sync; future cooldown still disables refresh",async()=>{
+    vi.useFakeTimers({now:new Date("2027-01-01T16:00:00Z"),toFake:["Date"]});
+    try {labelFixture();accountState.routerQuery={section:"connected-accounts"};accountState.connectedAccountMaybeSingle.mockResolvedValue({data:{id:"fixture-account",user_id:"user-1",provider:"yahoo",status:"connected",last_synced_at:null,updated_at:"2026-12-30T12:00:00Z"},error:null});
+      accountState.providerSyncRunMaybeSingle.mockResolvedValue({data:{status:"failed",trigger_source:"live_draft_poll",created_at:"2027-01-01T15:59:00Z",finished_at:"2027-01-01T15:59:30Z",cooldown_until:"2027-01-01T16:04:30Z"},error:null});
+      render(<AccountSettingsPage/>);expect((await screen.findByText(/Last successful sync/)).textContent).toContain("Not recorded");
+      expect(screen.getByText(/Last recorded attempt: Draft poll failed/)).toBeTruthy();
+      expect(screen.getByText(/next eligible/i)).toBeTruthy();
+      expect((screen.getByRole("button",{name:"Refresh Yahoo Data"}) as HTMLButtonElement).disabled).toBe(true);
+    } finally {vi.useRealTimers();}
+  });
+
 });

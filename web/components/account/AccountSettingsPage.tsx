@@ -362,6 +362,26 @@ function formatSavedTeamTimestamp(timestamp: string) {
   });
 }
 
+function savedTeamSourceLabel(team: Pick<SavedTeamRow,"source_type"|"provider"|"external_league_key"|"external_team_key">) {
+  if (team.source_type === "manual" && team.provider == null
+    && team.external_league_key == null && team.external_team_key == null) return "Manual";
+  if (team.source_type === "external-provider") {
+    if (team.provider === "yahoo") return "Yahoo";
+    if (team.provider === "fantrax") return "Fantrax";
+    if (team.provider === "espn") return "ESPN";
+    return "External provider";
+  }
+  return "Unknown";
+}
+
+function yahooRecordedAttemptLabel(run: ProviderSyncRunRow | null) {
+  if (!run) return "Not recorded";
+  const source = run.trigger_source === "manual" ? "Manual refresh"
+    : run.trigger_source === "live_draft_poll" ? "Draft poll" : "Sync";
+  const time = run.finished_at || run.started_at || run.created_at;
+  return `${source} ${run.status || "unknown"}${time ? ` · ${formatSavedTeamTimestamp(time)}` : ""}`;
+}
+
 function getSavedTeamLeagueType(settingsSnapshot: Json) {
   if (
     !settingsSnapshot ||
@@ -3404,7 +3424,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
                                 {getSavedTeamLeagueType(team.settings_snapshot)}
                               </span>
                               <span className={styles.statusPill}>
-                                Source: manual
+                                Source: {savedTeamSourceLabel(team)}
                               </span>
                             </div>
 
@@ -3539,12 +3559,11 @@ function AccountSettings({ accountId }: { accountId: string }) {
                           <strong>{yahooTeams.length}</strong> teams
                         </span>
                         <span>
-                          Last sync{" "}
+                          Last successful sync{" "}
                           <strong>
-                            {formatSavedTeamTimestamp(
-                              yahooConnectedAccount.last_synced_at ||
-                                yahooConnectedAccount.updated_at,
-                            )}
+                            {yahooConnectedAccount.last_synced_at
+                              ? formatSavedTeamTimestamp(yahooConnectedAccount.last_synced_at)
+                              : "Not recorded"}
                           </strong>
                         </span>
                         <span>
@@ -3781,12 +3800,11 @@ function AccountSettings({ accountId }: { accountId: string }) {
                           Account status: {yahooConnectedAccount.status}
                         </div>
                         <div className={styles.providerControlRow}>
-                          Latest refresh:{" "}
-                          {yahooLatestSyncRun?.status || "No manual run"}
-                          {yahooLatestSyncRun?.cooldown_until
-                            ? ` · next eligible ${formatSavedTeamTimestamp(
-                                yahooLatestSyncRun.cooldown_until,
-                              )}`
+                          Last recorded attempt:{" "}
+                          {yahooRecordedAttemptLabel(yahooLatestSyncRun)}
+                          {yahooLatestSyncRun?.cooldown_until &&
+                          new Date(yahooLatestSyncRun.cooldown_until).getTime() > Date.now()
+                            ? ` · next eligible ${new Date(yahooLatestSyncRun.cooldown_until).toLocaleString()}`
                             : ""}
                         </div>
                         <div className={styles.providerControlRow}>
