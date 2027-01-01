@@ -10,6 +10,8 @@ const {
   mockSupabase,
   fromMock,
   offenseRangeMock,
+  offenseSelectMock,
+  offenseEqMock,
   defenseRangeMock,
   totalsMaybeSingleMock
 } = vi.hoisted(() => {
@@ -23,9 +25,11 @@ const {
   const offenseOrderMock = vi.fn(() => ({
     gt: offenseGtMock
   }));
-  const offenseEqMock = vi.fn(() => ({
+  const offenseEqMock = vi.fn((_column: string, _value: number) => ({
     order: offenseOrderMock
   }));
+
+  const offenseSelectMock = vi.fn((_columns: string) => ({ eq: offenseEqMock }));
 
   const defenseOrderMock = vi.fn(() => ({
     range: defenseRangeMock
@@ -37,9 +41,7 @@ const {
   const fromMock = vi.fn((table: string) => {
     if (table.includes("_offense")) {
       return {
-        select: vi.fn(() => ({
-          eq: offenseEqMock
-        }))
+        select: offenseSelectMock
       };
     }
 
@@ -94,6 +96,8 @@ const {
     mockSupabase: { from: fromMock },
     fromMock,
     offenseRangeMock,
+    offenseSelectMock,
+    offenseEqMock,
     defenseRangeMock,
     totalsMaybeSingleMock
   };
@@ -538,4 +542,47 @@ describe("fetchWigoPercentiles", () => {
     client.clear();
   });
 
+});
+
+describe("every displayed percentile source field (CW13264)", () => {
+  it("carries the exact requested strength/season key, seconds, GP, raw rates and share fractions without scaling or swapping", async () => {
+    fromMock.mockClear();
+    offenseRangeMock.mockReset();
+    offenseSelectMock.mockClear();
+    offenseEqMock.mockClear();
+    const season = 20252026;
+    // Independently named raw source fields, distinct values even within the
+    // same unit. Includes ignored near-neighbor fields to catch a wrong alias.
+    const stored = {
+      player_id: 71, season, gp: 24, toi_seconds: 24480,
+      goals_per_60: 1.7, total_assists_per_60: 2.6, total_points_per_60: 4.3,
+      shots_per_60: 7.8, iscfs_per_60: 9.2, i_hdcf_per_60: 3.1,
+      ixg_per_60: .81, icf_per_60: 16.4, cf_per_60: 42.3, scf_per_60: 24.7,
+      oi_hdcf_per_60: 11.9, cf_pct: .51, ff_pct: .49, sf_pct: .53,
+      gf_pct: .55, xgf_pct: .48, scf_pct: .57, hdcf_pct: .59
+    };
+    for (const strength of ["as","es","pp","pk"] as const) {
+      // Reset each response to keep this proof independent of another strength.
+      offenseRangeMock.mockResolvedValueOnce({ data: [stored], error: null });
+      const rows = await fetchAllPlayerStatsForStrength(strength, season);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        player_id:71, season:20252026, gp:24, toi:24480,
+        goals_per_60:1.7, total_assists_per_60:2.6, total_points_per_60:4.3,
+        shots_per_60:7.8, iscfs_per_60:9.2, i_hdcf_per_60:3.1, ixg_per_60:.81,
+        icf_per_60:16.4, scf_per_60:24.7, oi_hdcf_per_60:11.9,
+        cf_pct:.51, sf_pct:.53, gf_pct:.55, scf_pct:.57, hdcf_pct:.59
+      });
+      expect(Number(rows[0].toi) / Number(rows[0].gp)).toBe(1020);
+    }
+    expect(fromMock.mock.calls.map(([table]) => table)).toEqual([
+      "nst_percentile_as_offense","nst_percentile_es_offense",
+      "nst_percentile_pp_offense","nst_percentile_pk_offense"
+    ]);
+    expect(offenseEqMock.mock.calls).toEqual(Array.from({ length:4 }, () => ["season",20252026]));
+    expect(offenseSelectMock).toHaveBeenCalledTimes(4);
+    for (const [columns] of offenseSelectMock.mock.calls) {
+      expect(columns.split(",").map(key => key.trim())).toEqual(expect.arrayContaining(Object.keys(stored)));
+    }
+  });
 });

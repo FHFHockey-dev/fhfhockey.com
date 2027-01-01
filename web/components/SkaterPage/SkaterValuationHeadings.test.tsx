@@ -80,3 +80,36 @@ describe("Skater Variance valuation headings", () => {
   });
 
 });
+
+describe("Skater Variance spread and value header help", () => {
+  it("names standard deviation honestly and provides accessible help without changing its cells or sort keys", () => {
+    render(<SkaterLeaderboard seasonId={20262027} gameRows={gameRows}
+      yahooRows={yahooRows} matchupWeeks={matchupWeeks} />);
+    const table = within(screen.getByRole("table"));
+    const help = [
+      ["Week SD", "Standard deviation of weekly fantasy points. Lower means steadier. Unavailable with fewer than two weeks."],
+      ["Game SD", "Standard deviation of game-by-game fantasy points. Lower means steadier. Unavailable with fewer than two games."],
+      ["% OK weeks", "Share of weeks rated Average, Quality or Elite."],
+      ["% Good weeks", "Share of weeks rated Quality or Elite."],
+      ["FP/Wk", "Average fantasy points per observed week."],
+      ["FP/G", "Average fantasy points per game."]
+    ] as const;
+    for (const [label, explanation] of help) {
+      const button = table.getByRole("button", { name: label });
+      expect(button).toHaveAttribute("title", explanation);
+      expect(button).toHaveAccessibleDescription(explanation);
+    }
+    expect(table.queryByRole("button", { name: "Week Var" })).toBeNull();
+    expect(table.queryByRole("button", { name: "Game Var" })).toBeNull();
+    for (const label of ["Week SD", "Game SD"]) {
+      const heading = table.getByRole("columnheader", { name: label });
+      const column = table.getAllByRole("columnheader").indexOf(heading);
+      const row = table.getByRole("row", { name: /Invented One/ });
+      expect(within(row).getAllByRole("cell")[column]).toHaveTextContent("N/A");
+      fireEvent.click(within(heading).getByRole("button"));
+      expect(heading).toHaveAttribute("aria-sort", "descending");
+      fireEvent.click(within(heading).getByRole("button"));
+      expect(heading).toHaveAttribute("aria-sort", "ascending");
+    }
+  });
+});

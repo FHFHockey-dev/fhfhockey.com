@@ -21,6 +21,7 @@ export type SkaterTableSortKey =
 interface Column {
   key: SkaterTableSortKey;
   label: string;
+  help?: string;
   format?: (value: unknown, row: SkaterTableRow) => string;
 }
 
@@ -81,18 +82,20 @@ const valueColumns: Column[] = [
   { key: "weekCounts.Average", label: "AVG", format: (_value, row) => formatNumber(getWeekCounts(row)?.Average, 1) },
   { key: "weekCounts.Bad", label: "Bad", format: (_value, row) => formatNumber(getWeekCounts(row)?.Bad, 1) },
   { key: "weekCounts.Really Bad", label: "Really Bad", format: (_value, row) => formatNumber(getWeekCounts(row)?.["Really Bad"], 1) },
-  { key: "percentOkWeeks", label: "% OK weeks", format: formatPercent },
-  { key: "percentGoodWeeks", label: "% Good weeks", format: formatPercent },
-  { key: "weeklyVariance", label: "Week Var", format: (value) => formatNumber(value) },
-  { key: "gameToGameVariance", label: "Game Var", format: (value) => formatNumber(value) },
+  { key: "percentOkWeeks", label: "% OK weeks", help: "Share of weeks rated Average, Quality or Elite.", format: formatPercent },
+  { key: "percentGoodWeeks", label: "% Good weeks", help: "Share of weeks rated Quality or Elite.", format: formatPercent },
+  { key: "weeklyVariance", label: "Week SD", help: "Standard deviation of weekly fantasy points. Lower means steadier. Unavailable with fewer than two weeks.", format: (value) => formatNumber(value) },
+  { key: "gameToGameVariance", label: "Game SD", help: "Standard deviation of game-by-game fantasy points. Lower means steadier. Unavailable with fewer than two games.", format: (value) => formatNumber(value) },
   {
     key: "averageFantasyPointsPerGame",
     label: "FP/G",
+    help: "Average fantasy points per game.",
     format: (value) => formatNumber(value)
   },
   {
     key: "averageFantasyPointsPerWeek",
     label: "FP/Wk",
+    help: "Average fantasy points per observed week.",
     format: (value) => formatNumber(value)
   },
   {
@@ -384,6 +387,7 @@ export default function SkaterTable({
                 <button
                   className={styles.sortButton}
                   type="button"
+                  title={column.help}
                   onClick={() => onSort(column.key)}
                 >
                   {column.key === "valuation" ? valuationLabel : column.label}

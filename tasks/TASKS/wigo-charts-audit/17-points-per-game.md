@@ -4,7 +4,7 @@ Status: planned; source inspection completed, implementation pending. Priority/d
 
 ## Scope and evidence
 
-Points bars plus 5- and 10-game rolling means and a totals-sourced season PPG line. Rolling helper returns null before a full window; within a window it averages available numeric values. Bars turn null points into zero, producing inconsistent missing-data semantics.
+Points bars plus 5- and 10-game rolling means and a totals-sourced season PPG line. The rolling helper requires five or ten consecutive actual games played (not calendar days or team games) with finite points in every appearance. A short window or any missing/non-finite points produces null, not an average of the available games. Missing point bars are null gaps; actual zero-point games remain zero.
 
 - [PpgLineChart.tsx](/Users/tim/Code/fhfhockey.com/web/components/WiGO/PpgLineChart.tsx)
 - [formattingUtils.ts](/Users/tim/Code/fhfhockey.com/web/utils/formattingUtils.ts)
@@ -12,7 +12,7 @@ Points bars plus 5- and 10-game rolling means and a totals-sourced season PPG li
 
 ## Distinct implementation plan
 
-1. Define windows as the last N actual games played, not calendar days or team games. Decide and document whether missing points invalidate a window or use valid observations; apply consistently to bars and averages.
+1. Defined: windows are the last N actual games played. Missing or non-finite points invalidate the window. Missing point bars are gaps; actual zeros count normally.
 
 2. Reconcile season PPG with summed points/valid GP and snapshot/table, including source-lag state when totals and logs update at different times.
 

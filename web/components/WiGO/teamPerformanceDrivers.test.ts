@@ -291,3 +291,95 @@ describe("special-teams driver (D4)", () => {
     expect(driver?.explanation).toContain("among the league's teams");
   });
 });
+
+// Hand-counted fixture: 24 teams in three tied groups of eight. Different GP
+// denominators distinguish a per-game ranking from a totals ranking.
+const oracleFive = Array.from({ length: 24 }, (_, index) => {
+  const group = Math.floor(index / 8);
+  const gp = index % 2 === 0 ? 5 : 10;
+  const xgf = gp * (group + 1) * 2;
+  return { team_abbreviation: "X"+index, date: "2026-04-04", gp,
+    xgf, xga: gp * group, gf: xgf * [0.8, 1, 1.2][group] };
+});
+const oracleSpecial = Array.from({ length: 24 }, (_, index) => {
+  const group = Math.floor(index / 4);
+  return { team_id: index + 1, date: "2026-04-04",
+    power_play_pct: [0.2, 0.2, 20, 20, 30, 30][group],
+    penalty_kill_pct: [90, 80, 70, 90, 70, 80][group] };
+});
+const oracleResult = (index: number, five: Parameters<typeof buildTeamPerformanceDrivers>[0]["fiveOnFiveRows"] = oracleFive,
+  specials: Parameters<typeof buildTeamPerformanceDrivers>[0]["specialTeamsRows"] = oracleSpecial) =>
+  buildTeamPerformanceDrivers({ teamAbbreviation: "X"+index, teamId: index + 1,
+    fiveOnFiveRows: five, specialTeamsRows: specials });
+const oracleDriver = (index: number, key: "generation" | "suppression" | "finishing" | "specialTeams") =>
+  oracleResult(index)?.drivers.find(driver => driver.key === key);
+
+describe("CW13204 / CW13209 / CW13214 / CW13219 independently counted team driver contract", () => {
+  it("CW13204 uses xGF per covered game, exact tied ranks, and source coverage rather than raw identities", () => {
+    // Eight equal observations: midranks are 4/24, 12/24 and 20/24.
+    expect([0, 1, 8, 16].map(index => oracleDriver(index, "generation"))).toEqual([
+      expect.objectContaining({ valueLabel: "2.00 xGF/GP", percentile: 17, status: "concern" }),
+      expect.objectContaining({ valueLabel: "2.00 xGF/GP", percentile: 17, status: "concern" }),
+      expect.objectContaining({ valueLabel: "4.00 xGF/GP", percentile: 50, status: "neutral" }),
+      expect.objectContaining({ valueLabel: "6.00 xGF/GP", percentile: 83, status: "strength" }),
+    ]);
+    const newer = { ...oracleFive[0], gp: 9, xgf: 18, gf: 14.4, coveredGames: 9, expectedGames: 10 };
+    const stale = { ...oracleFive[0], date: "2026-04-01", xgf: 999 };
+    const selected = oracleResult(0, [stale, newer, ...oracleFive.slice(1), newer]);
+    expect(selected?.drivers[0]).toMatchObject({ valueLabel: "2.00 xGF/GP", percentile: 17 });
+    expect(selected?.leagueSample).toBe(24);
+    expect(selected?.fiveOnFiveDate).toBe("2026-04-04");
+    expect(selected?.fiveOnFiveCoverage).toEqual({ coveredGames: 9, expectedGames: 10 });
+    for (const patch of [{ xgf: null }, { gp: 0 }]) {
+      expect(oracleResult(0, oracleFive.map((r, i) => i === 23 ? { ...r, ...patch } : r))).toBeNull();
+    }
+    const extra = { ...oracleFive[23], team_abbreviation: "X24", xgf: null };
+    const result = oracleResult(0, [...oracleFive, extra], [...oracleSpecial, { ...oracleSpecial[23], team_id: 25 }]);
+    expect(result?.drivers[0]).toMatchObject({ percentile: 17 }); // 24 valid rates
+    expect(result?.leagueSample).toBe(25); // identity count, not metric denominator
+  });
+
+  it("CW13204 ignores out-of-calendar stale data and refuses conflicting same-team/date duplicates", () => {
+    const day = { team_abbreviation: "X0", date: "2026-04-04", gp: 1, xgf: 2, xga: 0, gf: 2 };
+    const expected = new Map([["X0", new Map([[day.date, 1]])]]);
+    expect(aggregateTeamFiveOnFive([day, day, { ...day, date: "2026-04-01", xgf: 999 }], expected)).toEqual([
+      { ...day, coveredGames: 1, expectedGames: 1 }
+    ]);
+    expect(() => aggregateTeamFiveOnFive([day, { ...day, xgf: 99 }], expected)).toThrow("Conflicting");
+  });
+
+  it("CW13209 reverses only xGA direction within an unchanged cohort and honors zero and ties", () => {
+    expect([0, 1, 8, 16].map(index => oracleDriver(index, "suppression"))).toEqual([
+      expect.objectContaining({ valueLabel: "0.00 xGA/GP", percentile: 83, status: "strength" }),
+      expect.objectContaining({ valueLabel: "0.00 xGA/GP", percentile: 83, status: "strength" }),
+      expect.objectContaining({ valueLabel: "1.00 xGA/GP", percentile: 50, status: "neutral" }),
+      expect.objectContaining({ valueLabel: "2.00 xGA/GP", percentile: 17, status: "concern" }),
+    ]);
+    expect(oracleDriver(0, "suppression")?.explanation).toContain("lower is better");
+    expect(oracleResult(0, oracleFive.map((r, i) => i === 23 ? { ...r, xga: null } : r))).toBeNull();
+  });
+
+  it("CW13214 separates actual/expected finishing ratios from rank and withholds zero denominator", () => {
+    expect([0, 8, 16].map(index => oracleDriver(index, "finishing"))).toEqual([
+      expect.objectContaining({ valueLabel: "80.0% GF/xGF", percentile: 17, status: "concern" }),
+      expect.objectContaining({ valueLabel: "100.0% GF/xGF", percentile: 50, status: "neutral" }),
+      expect.objectContaining({ valueLabel: "120.0% GF/xGF", percentile: 83, status: "strength" }),
+    ]);
+    expect(oracleDriver(8, "finishing")?.explanation).toContain("not a permanent talent claim");
+    expect(oracleResult(0, oracleFive.map((r, i) => i === 0 ? { ...r, xgf: 0 } : r))).toBeNull();
+    expect(oracleResult(0, oracleFive.map((r, i) => i === 0 ? { ...r, gf: 0 } : r))?.drivers[2].valueLabel).toBe("0.0% GF/xGF");
+  });
+
+  it("CW13219 preserves literal percentage points, uses tied composite standings, and refuses missing PP or PK", () => {
+    // Six groups of four. PP ranks 16.67,16.67,50,50,83.33,83.33;
+    // PK ranks 83.33,50,16.67,83.33,16.67,50. Composite midranks
+    // occupy 4/24,12/24,20/24 after the second ranking.
+    expect([0, 4, 8, 12, 16, 20].map(i => oracleDriver(i, "specialTeams")?.percentile)).toEqual([50,17,17,83,50,83]);
+    expect(oracleDriver(4, "specialTeams")).toMatchObject({ valueLabel: "PP 0.2% · PK 80.0%", percentile: 17, status: "concern" });
+    expect(oracleDriver(8, "specialTeams")).toMatchObject({ valueLabel: "PP 20.0% · PK 70.0%" });
+    for (const patch of [{ power_play_pct: null }, { penalty_kill_pct: null }]) {
+      expect(oracleResult(0, oracleFive, oracleSpecial.map((r, i) => i === 23 ? { ...r, ...patch } : r))).toBeNull();
+    }
+    expect(oracleResult(4, oracleFive, [...oracleSpecial, { ...oracleSpecial[4], date: "2026-04-01", power_play_pct: 100 }])?.drivers[3].valueLabel).toBe("PP 0.2% · PK 80.0%");
+  });
+});

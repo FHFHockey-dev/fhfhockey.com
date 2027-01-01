@@ -543,3 +543,123 @@ describe("RateStatPercentiles", () => {
     });
   });
 });
+
+describe("rate percentile displayed contract (CW13263/CW13264)", () => {
+  afterEach(cleanup);
+  beforeEach(() => {
+    mockFetchPercentileCohortForPlayer.mockReset();
+    mockFetchSkaterPositionGroups.mockReset();
+    mockUseCurrentSeason.mockReturnValue({
+      seasonId: 20262027, numberOfGames: 84, lastSeasonId: 20252026, lastNumberOfGames: 82
+    });
+    mockFetchSkaterPositionGroups.mockResolvedValue(new Map([[1,"D"],[2,"D"],[3,"D"],[4,"F"]]));
+  });
+  // Four independent expected rank patterns. Values use invented rate fields;
+  // share fields are fractions, TOI in seconds; the target always has 10 GP.
+  const metrics = [
+    ["G/60","goals_per_60", [2,1,3], "50%", "2nd/3"],
+    ["A/60","total_assists_per_60", [3,1,2], "83%", "1st/3"],
+    ["Pts/60","total_points_per_60", [1,2,3], "17%", "3rd/3"],
+    ["SOG/60","shots_per_60", [2,2,1], "67%", "1st/3"],
+    ["iSCF/60","iscfs_per_60", [3,2,1], "83%", "1st/3"],
+    ["iHDCF/60","i_hdcf_per_60", [1,2,1], "33%", "2nd/3"],
+    ["ixG/60","ixg_per_60", [2,3,1], "50%", "2nd/3"],
+    ["iCF/60","icf_per_60", [1,3,2], "17%", "3rd/3"],
+    ["SCF/60","scf_per_60", [3,1,3], "67%", "1st/3"],
+    ["HDCF/60","oi_hdcf_per_60", [2,1,2], "67%", "1st/3"],
+    ["CF%","cf_pct", [.5,.4,.6], "50%", "2nd/3"],
+    ["SF%","sf_pct", [.6,.4,.5], "83%", "1st/3"],
+    ["GF%","gf_pct", [.4,.5,.6], "17%", "3rd/3"],
+    ["SCF%","scf_pct", [.5,.5,.4], "67%", "1st/3"],
+    ["HDCF%","hdcf_pct", [.4,.5,.4], "33%", "2nd/3"]
+  ] as const;
+  const cohort = (strength: string) => ({
+    stats: Array.from({ length: strength === "pp" || strength === "pk" ? 4 : 3 }, (_, i) => ({
+      player_id: i+1, gp: 10, toi: [7800, 9000, 7500, 10000][i],
+      ...Object.fromEntries(metrics.map(([, key, values]) => [key, i === 3 ? 99 : values[i]]))
+    })),
+    requestedSeasonId: 20252026, appliedSeasonId: 20252026,
+    canonicalPlayerGp: 10, fallbackReason: null
+  });
+  const tile = (label: string) => screen.getByLabelText(`${label} percentile`).parentElement!;
+  const check = (label: string, percent: string, rank: string) => {
+    expect(tile(label).querySelector("strong")?.textContent).toBe(percent);
+    expect(tile(label).querySelector("small")?.textContent).toContain(rank);
+  };
+
+  it("distinguishes every metric's source key and TOI per game, with a unique expected rank for all sixteen", async () => {
+    // A separate 17-player cohort gives every label a distinct rank. This catches
+    // swapped labels/keys even when the fields use the same unit. The raw target
+    // TOI ranks FIRST by total (60,000s), but 16th by seconds per game (1,000).
+    // The five percentage fields use source fractions, not percentage points.
+    const distinct = [
+      ["G/60","goals_per_60",1.7,.02,1,97],
+      ["A/60","total_assists_per_60",2.6,.03,2,91],
+      ["Pts/60","total_points_per_60",4.3,.04,3,85],
+      ["SOG/60","shots_per_60",7.8,.08,4,79],
+      ["iSCF/60","iscfs_per_60",9.2,.09,5,74],
+      ["iHDCF/60","i_hdcf_per_60",3.1,.025,6,68],
+      ["ixG/60","ixg_per_60",.81,.02,7,62],
+      ["iCF/60","icf_per_60",16.4,.11,8,56],
+      ["SCF/60","scf_per_60",24.7,.15,9,50],
+      ["HDCF/60","oi_hdcf_per_60",11.9,.13,10,44],
+      ["CF%","cf_pct",.51,.009,11,38],
+      ["SF%","sf_pct",.53,.008,12,32],
+      ["GF%","gf_pct",.55,.007,13,26],
+      ["SCF%","scf_pct",.57,.006,14,21],
+      ["HDCF%","hdcf_pct",.59,.005,15,15]
+    ] as const;
+    const stats = Array.from({ length: 17 }, (_, i) => {
+      const gp = i === 0 ? 60 : i + 4; // separate GP and TOI ordering
+      const secondsPerGame = i === 0 ? 1000 : i === 16 ? 900 : 1000 + i*10;
+      return {
+        player_id:i+1, gp, toi:gp*secondsPerGame,
+        ...Object.fromEntries(distinct.map(([, key, target, step, rank]) => [
+          key, i === 0 ? target : i < rank ? target + step*i : target - step*(i-rank+1)
+        ]))
+      };
+    });
+    expect(stats[0]).toMatchObject({ gp:60, toi:60000 });
+    expect(stats.slice(1).every(row => row.toi < 60000)).toBe(true);
+    mockFetchPercentileCohortForPlayer.mockResolvedValue({
+      stats, requestedSeasonId:20252026, appliedSeasonId:20252026,
+      canonicalPlayerGp:60, fallbackReason:null
+    });
+    const { container } = renderWithClient(<RateStatPercentiles playerId={1} seasonId={20252026} minGp={1} onMinGpChange={vi.fn()} desktop />);
+    await screen.findByText("Rate stat percentiles");
+    expect(container.querySelectorAll("meter")).toHaveLength(16);
+    check("TOI/GP","9%","16th/17");
+    expect(Number(screen.getByLabelText("TOI/GP percentile").getAttribute("value"))).toBeCloseTo(100*1.5/17,10);
+    const ordinals = ["1st","2nd","3rd","4th","5th","6th","7th","8th","9th","10th","11th","12th","13th","14th","15th"];
+    for (const [label, , , , rank, percent] of distinct) {
+      check(label,`${percent}%`,`${ordinals[rank-1]}/17`);
+      // One tied subject (self) and 17-rank strictly worse peers; verify
+      // untouched meter precision as well as rounded visible text.
+      expect(Number(screen.getByLabelText(`${label} percentile`).getAttribute("value"))).toBeCloseTo(100*(17-rank+.5)/17,10);
+    }
+  });
+
+  it("loads each strength once, retains cached data on return, and does not query when local thresholds change", async () => {
+    mockFetchPercentileCohortForPlayer.mockImplementation(async (strength: string) => cohort(strength));
+    const props = { playerId:1, seasonId:20252026, minGp:1, onMinGpChange:vi.fn(), desktop:true };
+    const { rerender } = renderWithClient(<RateStatPercentiles {...props} />);
+    await screen.findByText("Rate stat percentiles");
+    // Target's G/60 is 2 and D/forward exclusion on PP/PK keeps rank 2/3.
+    for (const strength of ["ES","PP","PK","AS","ES","PP","PK"]) {
+      fireEvent.click(screen.getByRole("button", { name: strength }));
+      await waitFor(() => {
+        expect(screen.getByRole("button",{ name: strength }).getAttribute("aria-pressed")).toBe("true");
+        if (strength === "PP" || strength === "PK") {
+          expect(screen.getByText(new RegExp(`defensemen · ${strength === "PP" ? 60 : 120} ${strength} min\\+`))).toBeTruthy();
+        }
+        check("G/60","50%","2nd/3");
+      });
+    }
+    rerender(<RateStatPercentiles {...props} stMinMinutes={{ pp:60, pk:131 }} />);
+    await waitFor(() => check("G/60","—","Rank unavailable"));
+    rerender(<RateStatPercentiles {...props} stMinMinutes={{ pp:60, pk:120 }} />);
+    await waitFor(() => check("G/60","50%","2nd/3"));
+    expect(mockFetchPercentileCohortForPlayer.mock.calls.map(call => call[0])).toEqual(["as","es","pp","pk"]);
+    expect(mockFetchSkaterPositionGroups).toHaveBeenCalledTimes(1);
+  });
+});
