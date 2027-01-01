@@ -147,4 +147,55 @@ describe("NameSearchBar", () => {
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "Test" } });
     await screen.findByText("Failed to load players.");
   });
+  it.each(["EscapePending", "EscapeOpen", "Outside", "Tab", "Blur", "EnterUnhighlighted"])(
+    "restores committed name and never selects a different ID when dismissing: %s", async (method) => {
+      limitMock.mockResolvedValue({ data: [{ id: 902, fullName: "Invented Second" }], error: null });
+      const onSelect = vi.fn();
+      const committed = { id: 901, fullName: "Invented First" } as React.ComponentProps<typeof NameSearchBar>["selectedPlayer"];
+      renderWithClient(<><NameSearchBar selectedPlayer={committed} onSelect={onSelect} /><button>Outside target</button></>);
+      const input = screen.getByRole("combobox") as HTMLInputElement;
+      input.focus();
+      expect(input.value).toBe("Invented First");
+      fireEvent.change(input, { target: { value: "Second" } });
+      if (method !== "EscapePending") await screen.findByRole("option");
+      if (method === "Outside") fireEvent.mouseDown(screen.getByRole("button", { name: "Outside target" }));
+      else if (method === "Blur") fireEvent.blur(input, { relatedTarget: screen.getByRole("button", { name: "Outside target" }) });
+      else fireEvent.keyDown(input, { key: method.startsWith("Escape") ? "Escape" : method === "Tab" ? "Tab" : "Enter" });
+      expect(input.value).toBe("Invented First");
+      expect(onSelect).not.toHaveBeenCalled();
+      expect(screen.queryByRole("option")).toBeNull();
+      expect(input.getAttribute("aria-expanded")).toBe("false");
+      if (method.startsWith("Escape") || method === "EnterUnhighlighted") expect(document.activeElement).toBe(input);
+    }
+  );
+
+  it("keeps the original uncommitted first-search text when no player was selected", async () => {
+    limitMock.mockResolvedValue({ data: [{ id: 902, fullName: "Invented Second" }], error: null });
+    const onSelect = vi.fn();
+    renderWithClient(<NameSearchBar onSelect={onSelect} />);
+    const input = screen.getByRole("combobox") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "Second" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(input.value).toBe("Second");
+    await screen.findByRole("option");
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(input.value).toBe("Second");
+    expect(screen.queryByRole("option")).toBeNull();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("clears committed name when parent clears selection and accepts a new deep-linked identity", () => {
+    const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
+    const onSelect = vi.fn();
+    const view=(id:number|null)=> <QueryClientProvider client={client}><NameSearchBar selectedPlayer={id===null?null:({id,fullName:id===901?"Invented First":"Invented Second"} as React.ComponentProps<typeof NameSearchBar>["selectedPlayer"])} onSelect={onSelect}/></QueryClientProvider>;
+    const {rerender}=render(view(901));const input=screen.getByRole("combobox") as HTMLInputElement;
+    expect(input.value).toBe("Invented First");
+    fireEvent.change(input,{target:{value:"Uncommitted"}});
+    rerender(view(null));expect(input.value).toBe("");
+    rerender(view(902));expect(input.value).toBe("Invented Second");
+    fireEvent.change(input,{target:{value:"New draft"}});
+    fireEvent.keyDown(input,{key:"Escape"});
+    expect(input.value).toBe("Invented Second");expect(onSelect).not.toHaveBeenCalled();
+  });
+
 });

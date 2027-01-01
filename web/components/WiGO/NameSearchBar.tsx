@@ -95,6 +95,16 @@ const NameSearchBar: React.FC<NameSearchBarProps> = ({
     setActiveIndex(-1);
   }, [filteredPlayers]);
 
+  const dismissSearch = useCallback(() => {
+    // Keep the committed identity when abandoning an uncommitted search.
+    if (selectedPlayerName !== null) {
+      setSearchTerm(selectedPlayerName);
+      setDebouncedSearchTerm(selectedPlayerName.trim());
+    }
+    setIsDropdownVisible(false);
+    setActiveIndex(-1);
+  }, [selectedPlayerName]);
+
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (
@@ -103,8 +113,7 @@ const NameSearchBar: React.FC<NameSearchBarProps> = ({
         inputRef.current &&
         !inputRef.current.contains(event.target as Node)
       ) {
-        setIsDropdownVisible(false);
-        setActiveIndex(-1);
+        dismissSearch();
       }
     };
 
@@ -112,7 +121,7 @@ const NameSearchBar: React.FC<NameSearchBarProps> = ({
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
     };
-  }, []);
+  }, [dismissSearch]);
 
   useEffect(() => {
     if (activeIndex >= 0 && activeIndex < listItemsRef.current.length) {
@@ -129,15 +138,11 @@ const NameSearchBar: React.FC<NameSearchBarProps> = ({
       setSearchTerm(nextValue);
       setIsDropdownVisible(nextValue.trim().length > 0);
 
-      if (nextValue !== selectedPlayerName) {
-        setSelectedPlayerName(null);
-      }
-
       if (nextValue.trim() === "") {
         setActiveIndex(-1);
       }
     },
-    [selectedPlayerName]
+    []
   );
 
   const handleSelect = useCallback(
@@ -156,8 +161,18 @@ const NameSearchBar: React.FC<NameSearchBarProps> = ({
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLInputElement>) => {
+      if (event.key === "Escape" || event.key === "Tab") {
+        if (selectedPlayerName === null && !shouldShowDropdown) return;
+        if (event.key === "Escape" && (isDropdownVisible || searchTerm !== (selectedPlayerName ?? ""))) {
+          event.preventDefault();
+          inputRef.current?.focus();
+        }
+        dismissSearch();
+        return;
+      }
       if (!shouldShowDropdown) {
         if (event.key === "Enter") {
+          if (selectedPlayerName !== null) dismissSearch();
           inputRef.current?.focus();
         }
         return;
@@ -189,26 +204,15 @@ const NameSearchBar: React.FC<NameSearchBarProps> = ({
           if (activeIndex >= 0 && activeIndex < filteredPlayers.length) {
             void handleSelect(filteredPlayers[activeIndex]);
           } else {
-            setIsDropdownVisible(false);
-            setActiveIndex(-1);
+            dismissSearch();
             inputRef.current?.focus();
           }
-          break;
-        case "Tab":
-          setIsDropdownVisible(false);
-          setActiveIndex(-1);
-          break;
-        case "Escape":
-          event.preventDefault();
-          setIsDropdownVisible(false);
-          setActiveIndex(-1);
-          inputRef.current?.focus();
           break;
         default:
           break;
       }
     },
-    [activeIndex, filteredPlayers, handleSelect, shouldShowDropdown]
+    [activeIndex, filteredPlayers, handleSelect, shouldShowDropdown, dismissSearch, isDropdownVisible, searchTerm, selectedPlayerName]
   );
 
   const activeDescendantId = useMemo(
@@ -229,6 +233,9 @@ const NameSearchBar: React.FC<NameSearchBarProps> = ({
         value={searchTerm}
         onChange={handleInputChange}
         onKeyDown={handleKeyDown}
+        onBlur={(event) => {
+          if (selectedPlayerName !== null && !dropdownRef.current?.contains(event.relatedTarget as Node | null)) dismissSearch();
+        }}
         onFocus={() => {
           if (filteredPlayers.length > 0 && searchTerm.trim() !== selectedPlayerName) {
             setIsDropdownVisible(true);
