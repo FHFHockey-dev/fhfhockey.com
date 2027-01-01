@@ -38,7 +38,7 @@ describe("T48 persisted ten-table report",()=>{
     expect(warning).toContain("2027-01-01 5v5Counts");expect(warning).toContain("no more automatic tries");
     expect(warning).toContain("2027-01-02 5v5Rates");expect(warning).toContain("partial");
     expect(warning).toContain("2027-01-08 ppCounts: empty; can be correct.");
-    expect(r.status).toBe("unknown");expect(warning).not.toContain("2027-01-09 ppRates");
+    expect(r.status).toBe("warning");expect(warning).not.toContain("2027-01-09 ppRates");
   });
   it("failed read is explicitly unknown, not a missing row; unknown game not falsely called played",async()=>{
     const f=fixture();f.errors.add(tables[7]);f.rows.games[0].game_state="LIVE";
@@ -46,11 +46,42 @@ describe("T48 persisted ten-table report",()=>{
     expect(r.warnings.join("\n")).toContain("unknown");
     expect(r.warnings.join("\n")).not.toContain("2027-01-01 ppRates: missing");
   });
-  it("dual absent game and WGO without positive calendar proof is not a known free day",async()=>{
+  it("T56 R2 unconfirmed free day leaves the report coverage status healthy without treating it as confirmed",async()=>{
     const f=fixture();f.rows.games=f.rows.games.filter(x=>x.date!==dates[0]);f.rows.wgo_goalie_stats=f.rows.wgo_goalie_stats.filter(x=>x.date!==dates[0]);
+    const days=Object.fromEntries(Array.from({length:15},(_,i)=>{
+      const date=new Date(Date.UTC(2027,0,10-i)).toISOString().slice(0,10);
+      return [date,f.rows.games.filter(g=>g.date===date).map(g=>g.id)];
+    }));
+    f.rows.cron_job_audit=[{job_name:"/api/v1/db/update-games",run_time:"2027-01-10T10:06:00Z",status:"success",
+      calendar:{version:1,status:"complete",seasonId:20262027,observedAt:"2027-01-10T10:05:00Z",days}}];
+    const confirmed=await read(f.client);
+    expect(confirmed.status).toBe("healthy");
+    expect(confirmed.warnings.join("\n")).not.toContain(dates[0]+" day without games not confirmed today");
+    f.rows.cron_job_audit[0].status="failed";
     const r=await read(f.client);
     expect(r.warnings.join("\n")).toContain(dates[0]+" day without games not confirmed today");
-    expect(r.status).toBe("unknown");
+    expect(r.status).toBe(confirmed.status);
+    expect([r.expected,r.matched,r.missing,r.perDate]).toEqual([confirmed.expected,confirmed.matched,confirmed.missing,confirmed.perDate]);
+  });
+  it("T56 R2 truly empty four special-teams tables retain the note and healthy coverage; core misses still warn",async()=>{
+    const f=fixture();
+    const days=Object.fromEntries(Array.from({length:15},(_,i)=>{
+      const date=new Date(Date.UTC(2027,0,10-i)).toISOString().slice(0,10);
+      return [date,f.rows.games.filter(g=>g.date===date).map(g=>g.id)];
+    }));
+    f.rows.cron_job_audit=[{job_name:"/api/v1/db/update-games",run_time:"2027-01-10T10:06:00Z",status:"success",
+      calendar:{version:1,status:"complete",seasonId:20262027,observedAt:"2027-01-10T10:05:00Z",days}}];
+    const before=await read(f.client);
+    expect(before.status).toBe("healthy");
+    for(const table of tables.slice(6)) f.rows[table]=f.rows[table].filter(x=>x.date_scraped!==dates[2]);
+    const r=await read(f.client);
+    for(const type of ["ppCounts","ppRates","pkCounts","pkRates"]) expect(r.warnings).toContain(`${dates[2]} ${type}: empty; can be correct.`);
+    expect(r.status).toBe(before.status);
+    expect([r.expected,r.matched,r.missing,r.perDate]).toEqual([before.expected,before.matched,before.missing,before.perDate]);
+    f.rows[tables[0]]=f.rows[tables[0]].filter(x=>x.date_scraped!==dates[2]);
+    const core=await read(f.client);
+    expect(core.status).toBe("warning");
+    expect(core.warnings).toContain(`${dates[2]} 5v5Counts: missing.`);
   });
 
   it("later-civil-day complete 32-club receipt with an explicit empty key positively clears the historical no-game day",async()=>{

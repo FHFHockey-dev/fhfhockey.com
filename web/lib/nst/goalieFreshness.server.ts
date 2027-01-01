@@ -91,16 +91,17 @@ export async function readGoalieFreshness(input: {
       for (const day of days) {
         if (day.state === "unknown") {
           result.warnings.push(day.unconfirmedNoGames ? `${day.date} day without games not confirmed today.` : `${day.date} goalie table coverage unknown (game finality or WGO evidence).`);
-          if (result.status === "healthy") result.status="unknown";
+          if (!day.unconfirmedNoGames && result.status === "healthy") result.status="unknown";
           continue;
         }
         if (day.state !== "played") continue;
         const pairs = day.pairs.filter(pair => pair.state !== "present");
+        const specialTeamsEmpty = (pair: typeof pairs[number]) => pair.state === "missing" && /^(pp|pk)/.test(pair.dataset);
         for (const pair of pairs) {
-          const wording = pair.state === "missing" && /^(pp|pk)/.test(pair.dataset) ? "empty; can be correct" : pair.state;
+          const wording = specialTeamsEmpty(pair) ? "empty; can be correct" : pair.state;
           result.warnings.push(`${day.date} ${pair.dataset}: ${wording}${day.age >= 9 ? "; no more automatic tries" : ""}.`);
         }
-        if (pairs.length && result.status === "healthy") result.status = "warning";
+        if (pairs.some(pair => !specialTeamsEmpty(pair)) && result.status === "healthy") result.status = "warning";
       }
       return withProgress(result);
     };
