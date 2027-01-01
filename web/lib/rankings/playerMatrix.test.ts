@@ -472,6 +472,8 @@ describe("playerMatrix", () => {
       },
     );
 
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
     const response = await buildPlayerMatrixSurface(
       parsePlayerMatrixRequest({
         season: "20252026",
@@ -489,6 +491,8 @@ describe("playerMatrix", () => {
       rankingSourceFallbackReason: null,
     });
     expect(response.rows.map((row) => row.entity.id)).toEqual([1, 2, 3]);
+    expect(warn).not.toHaveBeenCalled();
+    } finally { warn.mockRestore(); }
   });
 
   it("falls back to rolling ranking surfaces when requested entity snapshots are empty", async () => {
@@ -577,13 +581,19 @@ describe("playerMatrix", () => {
       },
     );
 
-    const response = await buildPlayerMatrixSurface(
-      parsePlayerMatrixRequest({
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const request = parsePlayerMatrixRequest({
         season: "20252026",
         strength: "5v5",
         ranking_source: "entity_metric_rankings",
-      }),
-    );
+      });
+    try {
+    const response = await buildPlayerMatrixSurface(request);
+    await buildPlayerMatrixSurface(request); // cached request must not log again
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("[rankings] durable_to_rolling_fallback", {
+      durableRows: 0, rollingRows: 2,
+    });
 
     expect(buildEntityMetricRankingSurfacesMock).toHaveBeenCalledTimes(1);
     expect(buildContextualRankingsSurfacesMock).toHaveBeenCalledTimes(3);
@@ -595,6 +605,7 @@ describe("playerMatrix", () => {
       rankingSourceFallbackReason:
         "No entity_metric_rankings snapshot rows matched the request.",
     });
+    } finally { warn.mockRestore(); }
   });
 
   // F11: an omitted min_gp uses the page's window floor (10 GP for the season

@@ -1192,6 +1192,12 @@ async function buildPlayerMatrixOnce(
   if (!sortSurface) {
     throw new Error(`Ranking surface unavailable for ${baseSortMetric}`);
   }
+  if (prefersDurable && rankingSource === "fallback_rolling_player_game_metrics") {
+    console.warn("[rankings] durable_to_rolling_fallback", {
+      durableRows: preferredSortSurface?.rankings.length ?? 0,
+      rollingRows: sortSurface.rankings.length,
+    });
+  }
   // The order fixes the edition. Every later read names it, so an edition that
   // publishes during this build cannot supply the cells.
   const editionDate = rankingSource === "entity_metric_rankings"
