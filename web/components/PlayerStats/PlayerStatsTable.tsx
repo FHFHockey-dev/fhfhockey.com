@@ -49,11 +49,11 @@ export function PlayerStatsTable({
           key.includes("hdcf") ||
           key.includes("pdo")
       );
-      console.log(
+      if (process.env.NODE_ENV === "development") console.log(
         "[PlayerStatsTable] Available advanced stats:",
         advancedStats
       );
-      console.log(
+      if (process.env.NODE_ENV === "development") console.log(
         "[PlayerStatsTable] Sample values from first game:",
         advancedStats.reduce(
           (acc, stat) => ({ ...acc, [stat]: firstGame[stat] }),
@@ -92,7 +92,7 @@ export function PlayerStatsTable({
   const combinedGameLog = useMemo(() => {
     const log = showPlayoffData && playoffGameLog ? playoffGameLog : gameLog;
 
-    console.log("[PlayerStatsTable] Combining games:", {
+    if (process.env.NODE_ENV === "development") console.log("[PlayerStatsTable] Combining games:", {
       gameLogLength: log.length,
       missedGamesLength: activeMissedGames.length,
       showPlayoffData
@@ -105,7 +105,7 @@ export function PlayerStatsTable({
         return showPlayoffData ? missedGame.isPlayoff : !missedGame.isPlayoff;
       })
       .map((missedGame) => {
-        console.log("[PlayerStatsTable] Processing missed game:", {
+        if (process.env.NODE_ENV === "development") console.log("[PlayerStatsTable] Processing missed game:", {
           date: missedGame.date,
           isPlayoff: missedGame.isPlayoff,
           gameId: missedGame.gameId
@@ -129,7 +129,7 @@ export function PlayerStatsTable({
         return missedEntry;
       });
 
-    console.log(
+    if (process.env.NODE_ENV === "development") console.log(
       "[PlayerStatsTable] Created missed game entries:",
       missedGameEntries.length
     );
@@ -140,7 +140,7 @@ export function PlayerStatsTable({
       (a, b) => String(a.date).localeCompare(String(b.date))
     );
 
-    console.log("[PlayerStatsTable] Final combined log:", {
+    if (process.env.NODE_ENV === "development") console.log("[PlayerStatsTable] Final combined log:", {
       totalEntries: sorted.length,
       regularGames: log.length,
       missedGames: missedGameEntries.length

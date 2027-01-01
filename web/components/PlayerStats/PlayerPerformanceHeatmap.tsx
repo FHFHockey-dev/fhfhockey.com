@@ -434,7 +434,7 @@ function ContributionGraph({
     "--gap-size": "2px"
   } as React.CSSProperties;
 
-  console.log(`[ContributionGraph] Dynamic sizing calculation:`, {
+  if (process.env.NODE_ENV === "development") console.log(`[ContributionGraph] Dynamic sizing calculation:`, {
     totalWeeks,
     weekWidthPercentage: `${weekWidthPercentage}%`
   });
@@ -567,7 +567,7 @@ export function PlayerPerformanceHeatmap({
   const availableSeasons = useMemo(() => {
     // Use the formatted seasons passed from server-side props if available
     if (availableSeasonsFormatted && availableSeasonsFormatted.length > 0) {
-      console.log(
+      if (process.env.NODE_ENV === "development") console.log(
         "[PlayerPerformanceHeatmap] Using seasons from props:",
         availableSeasonsFormatted
       );
@@ -575,7 +575,7 @@ export function PlayerPerformanceHeatmap({
     }
 
     // Fallback: calculate from game log data (original logic)
-    console.log(
+    if (process.env.NODE_ENV === "development") console.log(
       "[PlayerPerformanceHeatmap] Calculating seasons from game log data"
     );
     const seasons = new Set<string>();
@@ -643,7 +643,7 @@ export function PlayerPerformanceHeatmap({
   );
 
   // DEBUG: Enhanced logging
-  console.log("[PlayerPerformanceHeatmap] Enhanced Debug data:", {
+  if (process.env.NODE_ENV === "development") console.log("[PlayerPerformanceHeatmap] Enhanced Debug data:", {
     selectedSeason: currentSeason,
     availableSeasons: availableSeasons.map((s) => s.label),
     regularSeasonGames: filteredGameLog.length,
@@ -694,7 +694,7 @@ export function PlayerPerformanceHeatmap({
   // Create calendar data combining regular season, playoff games, missed games, and future games
   const calendarData = useMemo(() => {
     if (filteredGameLog.length === 0 && filteredPlayoffGameLog.length === 0) {
-      console.log(
+      if (process.env.NODE_ENV === "development") console.log(
         "[PlayerPerformanceHeatmap] No game data available for selected season"
       );
       return [];
@@ -706,7 +706,7 @@ export function PlayerPerformanceHeatmap({
       ...filteredPlayoffGameLog.map((game) => ({ ...game, isPlayoff: true })) // Mark playoff games
     ];
 
-    console.log("[PlayerPerformanceHeatmap] Combined games for season:", {
+    if (process.env.NODE_ENV === "development") console.log("[PlayerPerformanceHeatmap] Combined games for season:", {
       season: currentSeason,
       totalGames: allGames.length,
       regularSeason: filteredGameLog.length,
@@ -727,7 +727,7 @@ export function PlayerPerformanceHeatmap({
     filteredMissedGames.forEach((missedGame) => {
       const dateKey = missedGame.date.slice(0, 10);
       missedGamesByDate.set(dateKey, missedGame);
-      console.log(
+      if (process.env.NODE_ENV === "development") console.log(
         `[PlayerPerformanceHeatmap] Added missed game: ${dateKey} (${missedGame.isPlayoff ? "playoff" : "regular"})`
       );
     });
@@ -736,12 +736,12 @@ export function PlayerPerformanceHeatmap({
     futureScheduledGames.forEach((futureGame) => {
       const dateKey = futureGame.date.slice(0, 10);
       futureGamesByDate.set(dateKey, futureGame);
-      console.log(
+      if (process.env.NODE_ENV === "development") console.log(
         `[PlayerPerformanceHeatmap] Added future game: ${dateKey} (${futureGame.isPlayoff ? "playoff" : "regular"})`
       );
     });
 
-    console.log("[PlayerPerformanceHeatmap] Maps created:", {
+    if (process.env.NODE_ENV === "development") console.log("[PlayerPerformanceHeatmap] Maps created:", {
       games: gamesByDate.size,
       missedGames: missedGamesByDate.size,
       futureGames: futureGamesByDate.size
@@ -754,7 +754,7 @@ export function PlayerPerformanceHeatmap({
     const minDate = new Date(Math.min(...dates.map((d) => d.getTime())));
     const maxDate = new Date(Math.max(...dates.map((d) => d.getTime())));
 
-    console.log("[PlayerPerformanceHeatmap] Date range:", {
+    if (process.env.NODE_ENV === "development") console.log("[PlayerPerformanceHeatmap] Date range:", {
       minDate: format(minDate, "yyyy-MM-dd"),
       maxDate: format(maxDate, "yyyy-MM-dd")
     });
@@ -782,7 +782,7 @@ export function PlayerPerformanceHeatmap({
       endDate = oneMonthAfterLastGame;
     }
 
-    console.log("[PlayerPerformanceHeatmap] Season boundaries:", {
+    if (process.env.NODE_ENV === "development") console.log("[PlayerPerformanceHeatmap] Season boundaries:", {
       seasonStart: format(startDate, "yyyy-MM-dd"),
       seasonEnd: format(endDate, "yyyy-MM-dd")
     });
@@ -847,11 +847,11 @@ export function PlayerPerformanceHeatmap({
       );
     }
 
-    console.log(
+    if (process.env.NODE_ENV === "development") console.log(
       "[PlayerPerformanceHeatmap] Generated calendar months:",
       months.length
     );
-    console.log(
+    if (process.env.NODE_ENV === "development") console.log(
       "[PlayerPerformanceHeatmap] Days with missed games:",
       months.reduce(
         (total, month) =>

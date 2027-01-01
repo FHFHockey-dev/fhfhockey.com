@@ -668,7 +668,7 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
   }
 
   // Debug logging for types
-  console.log(
+  if (process.env.NODE_ENV === "development") console.log(
     "[PlayerStatsPage][DEBUG] typeof playerIdNum:",
     typeof playerIdNum,
     "typeof selectedSeason:",
@@ -781,7 +781,7 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
 
     // Fetch NST advanced stats for skaters
     try {
-      console.log(
+      if (process.env.NODE_ENV === "development") console.log(
         `[SSR] Fetching NST data for player ${playerIdNum} in season ${selectedSeason}`
       );
 
@@ -799,7 +799,7 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
         );
       } else {
         nstCountsData = nstCounts || [];
-        console.log(`[SSR] Fetched ${nstCountsData.length} NST counts records`);
+        if (process.env.NODE_ENV === "development") console.log(`[SSR] Fetched ${nstCountsData.length} NST counts records`);
       }
 
       if (nstCountsOiError) {
@@ -809,7 +809,7 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
         );
       } else {
         nstCountsOiData = nstCountsOi || [];
-        console.log(
+        if (process.env.NODE_ENV === "development") console.log(
           `[SSR] Fetched ${nstCountsOiData.length} NST counts OI records`
         );
       }
@@ -818,7 +818,7 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
         console.warn("[SSR] Error fetching NST rates:", nstRatesError.message);
       } else {
         nstRatesData = nstRates || [];
-        console.log(`[SSR] Fetched ${nstRatesData.length} NST rates records`);
+        if (process.env.NODE_ENV === "development") console.log(`[SSR] Fetched ${nstRatesData.length} NST rates records`);
       }
 
       if (nstRatesOiError) {
@@ -828,7 +828,7 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
         );
       } else {
         nstRatesOiData = nstRatesOi || [];
-        console.log(
+        if (process.env.NODE_ENV === "development") console.log(
           `[SSR] Fetched ${nstRatesOiData.length} NST rates OI records`
         );
       }
@@ -850,7 +850,7 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
         }) as GameLogEntry;
       });
 
-      console.log(
+      if (process.env.NODE_ENV === "development") console.log(
         `[SSR] Successfully merged NST data with ${gameLog.length} WGO games`
       );
     } catch (nstError) {
@@ -878,7 +878,7 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
   }
 
   // Debug logging
-  console.log(
+  if (process.env.NODE_ENV === "development") console.log(
     "[PlayerStatsPage][DEBUG] playerIdNum:",
     playerIdNum,
     "selectedSeason:",
@@ -887,7 +887,7 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
     gameLog.length
   );
   if (gameLog.length > 0) {
-    console.log("[PlayerStatsPage][DEBUG] First row:", gameLog[0]);
+    if (process.env.NODE_ENV === "development") console.log("[PlayerStatsPage][DEBUG] First row:", gameLog[0]);
   }
 
   // Team schedule rows without an appearance, classified as of today in the
