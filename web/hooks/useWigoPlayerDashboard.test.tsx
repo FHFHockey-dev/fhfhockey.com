@@ -57,10 +57,15 @@ vi.mock("lib/supabase", () => ({
 }));
 
 // The mocked sources are already the built result, so building passes them through.
-const mockGameLog = vi.hoisted(() => vi.fn());
+const { mockGameLog, mockTotals, mockBuildAggregate } = vi.hoisted(() => ({
+  mockGameLog: vi.fn(),
+  mockTotals: vi.fn(),
+  mockBuildAggregate: vi.fn((sources: unknown, _totals: unknown, _season: number) => sources)
+}));
 vi.mock("utils/fetchWigoPlayerStats", () => ({
   fetchPlayerAggregateSources: mockFetchPlayerAggregatedStats,
-  buildWigoAggregatedStatsResult: (sources: unknown) => sources,
+  buildWigoAggregatedStatsResult: mockBuildAggregate,
+  fetchPlayerPerGameTotals: mockTotals,
   fetchPlayerGameLogConsistencyData: mockGameLog
 }));
 
@@ -139,6 +144,9 @@ describe("useWigoPlayerDashboard", () => {
     eqMock.mockClear();
     singleMock.mockReset();
     mockFetchPlayerAggregatedStats.mockReset();
+    mockTotals.mockReset();
+    mockTotals.mockResolvedValue(null);
+    mockBuildAggregate.mockClear();
     mockGameLog.mockReset();
     mockGameLog.mockResolvedValue([]);
     mockGetCurrentSeason.mockReset();
@@ -339,4 +347,146 @@ describe("useWigoPlayerDashboard", () => {
     act(() => season.resolve({ seasonId: 20262027 }));
     await waitFor(() => expect(result.current.rawCombinedData).toEqual([{ label: "Goals", STD: 8 }]));
   });
+  it("keeps A's warm view and exact fetch counts when returning A→B→A before B resolves", async () => {
+    const a = createPlayer({id: 900101, firstName: "Fiction", lastName: "Alpha", fullName: "Fiction Alpha", team_id: 1});
+    const b = createPlayer({id: 900102, firstName: "Fiction", lastName: "Beta", fullName: "Fiction Beta", team_id: 52});
+    const rowA = {rows: [{label: "Goals", STD: 12}] as TableAggregateData[], freshness};
+    const rowB = {rows: [{label: "Goals", STD: 73}] as TableAggregateData[], freshness};
+    const detailsB = createDeferred<{data: Player; error: null}>();
+    const aggregatesB = createDeferred<typeof rowB>();
+    const totalsB = createDeferred<null>();
+    const logB = createDeferred<unknown[]>();
+    mockRouter.query = {playerId: String(a.id)};
+    singleMock.mockResolvedValueOnce({data: a, error: null}).mockImplementationOnce(() => detailsB.promise);
+    mockFetchPlayerAggregatedStats.mockResolvedValueOnce(rowA).mockImplementationOnce(() => aggregatesB.promise);
+    mockTotals.mockResolvedValueOnce(null).mockImplementationOnce(() => totalsB.promise);
+    mockGameLog.mockResolvedValueOnce([]).mockImplementationOnce(() => logB.promise);
+    const queryClient = createQueryClient();
+    const {result, rerender} = renderHook(() => useWigoPlayerDashboard(), {wrapper: createWrapper(queryClient)});
+    await waitFor(() => {
+      expect(result.current.selectedPlayer?.id).toBe(a.id);
+      expect(result.current.rawCombinedData).toEqual(rowA.rows);
+      expect(queryClient.getQueryState(["wigoGameLog", a.id, 20242025])?.status).toBe("success");
+    });
+    expect(result.current.teamIdForLog).toBe(1);
+    mockRouter.query = {playerId: String(b.id)};
+    rerender();
+    await waitFor(() => {
+      expect(result.current.selectedPlayerId).toBe(b.id);
+      expect(result.current.selectedPlayer).toBeNull();
+      expect(result.current.rawCombinedData).toEqual([]);
+      expect(result.current.teamIdForLog).toBeNull();
+      expect(mockGameLog).toHaveBeenCalledWith(b.id, "20242025");
+      expect(mockFetchPlayerAggregatedStats).toHaveBeenCalledWith(b.id);
+      expect(mockTotals).toHaveBeenCalledWith(b.id, 20242025);
+    });
+    // Return via router query (history-like), not a new search result or a cache seed.
+    mockRouter.query = {playerId: String(a.id)};
+    rerender();
+    const expectA = () => {
+      expect(result.current.selectedPlayerId).toBe(a.id);
+      expect(result.current.selectedPlayer?.id).toBe(a.id);
+      expect(result.current.rawCombinedData).toEqual(rowA.rows);
+      expect(result.current.teamIdForLog).toBe(1);
+    };
+    await waitFor(expectA);
+    act(() => {
+      detailsB.resolve({data: b, error: null});
+      aggregatesB.resolve(rowB);
+      totalsB.resolve(null);
+      logB.resolve([{game_id: 1234, date: "2024-11-01", team_abbrev: "WPG"}]);
+    });
+    // Prove the late B replies actually settled rather than relying on sleeps.
+    await waitFor(() => {
+      for (const key of [["wigoPlayerDetails", b.id], ["wigoPlayerAggregatedStats", b.id], ["wigoPerGameTotals", b.id, 20242025], ["wigoGameLog", b.id, 20242025]]) {
+        expect(queryClient.getQueryState(key)?.status).toBe("success");
+      }
+      expectA();
+    });
+    expect(mockGetCurrentSeason).toHaveBeenCalledTimes(1);
+    expect(singleMock).toHaveBeenCalledTimes(2);
+    expect(eqMock.mock.calls).toEqual([["id", a.id], ["id", b.id]]);
+    expect(mockFetchPlayerAggregatedStats.mock.calls).toEqual([[a.id], [b.id]]);
+    expect(mockTotals.mock.calls).toEqual([[a.id, 20242025], [b.id, 20242025]]);
+    expect(mockGameLog.mock.calls).toEqual([[a.id, "20242025"], [b.id, "20242025"]]);
+    // A fresh B cache also works when the user goes forward again.
+    mockRouter.query = {playerId: String(b.id)};
+    rerender();
+    await waitFor(() => {
+      expect(result.current.selectedPlayer?.id).toBe(b.id);
+      expect(result.current.rawCombinedData).toEqual(rowB.rows);
+      expect(result.current.teamIdForLog).toBe(52);
+    });
+    expect(singleMock).toHaveBeenCalledTimes(2);
+    expect(mockGetCurrentSeason).toHaveBeenCalledTimes(1);
+    expect(mockFetchPlayerAggregatedStats).toHaveBeenCalledTimes(2);
+    expect(mockTotals).toHaveBeenCalledTimes(2);
+    expect(mockGameLog).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves season-dependent values unset and makes no season-scoped calls after a failed initial lookup", async () => {
+    const player = createPlayer({id: 900103, firstName: "Fiction", lastName: "Gamma", fullName: "Fiction Gamma"});
+    mockRouter.query = {playerId: String(player.id)};
+    singleMock.mockResolvedValue({data: player, error: null});
+    mockFetchPlayerAggregatedStats.mockResolvedValue({rows: [{label: "Goals", STD: 99}], freshness});
+    mockGetCurrentSeason.mockRejectedValue(new Error("invented season unavailable"));
+    const queryClient = createQueryClient();
+    const {result} = renderHook(() => useWigoPlayerDashboard(), {wrapper: createWrapper(queryClient)});
+    await waitFor(() => {
+      expect(queryClient.getQueryState(["currentSeason"])?.status).toBe("error");
+      expect(queryClient.getQueryState(["wigoPlayerAggregatedStats", player.id])?.status).toBe("success");
+      expect(result.current.selectedPlayer?.id).toBe(player.id);
+    });
+    expect(result.current.currentSeasonId).toBeNull();
+    expect(result.current.rawCombinedData).toEqual([]);
+    expect(result.current.aggFreshness).toBeNull();
+    expect(mockBuildAggregate).not.toHaveBeenCalled();
+    expect(mockTotals).not.toHaveBeenCalled();
+    expect(mockGameLog).not.toHaveBeenCalled();
+    expect(mockGetCurrentSeason).toHaveBeenCalledTimes(1);
+    expect(mockFetchPlayerAggregatedStats.mock.calls).toEqual([[player.id]]);
+  });
+
+  it("reuses player inputs at season rollover but never builds the new season with the old totals", async () => {
+    const player = createPlayer({id: 900104, firstName: "Fiction", lastName: "Delta", fullName: "Fiction Delta"});
+    const source = {rows: [{label: "Goals", STD: 45}], freshness};
+    const oldTotals = {fixture: "old season totals"};
+    const newTotals = {fixture: "new season totals"};
+    const nextTotals = createDeferred<typeof newTotals>();
+    const nextSeason = createDeferred<{seasonId: number}>();
+    mockRouter.query = {playerId: String(player.id)};
+    singleMock.mockResolvedValue({data: player, error: null});
+    mockFetchPlayerAggregatedStats.mockResolvedValue(source);
+    mockGetCurrentSeason.mockResolvedValueOnce({seasonId: 20242025}).mockImplementationOnce(() => nextSeason.promise);
+    mockTotals.mockResolvedValueOnce(oldTotals).mockImplementationOnce(() => nextTotals.promise);
+    const queryClient = createQueryClient();
+    const {result} = renderHook(() => useWigoPlayerDashboard(), {wrapper: createWrapper(queryClient)});
+    await waitFor(() => {
+      expect(result.current.currentSeasonId).toBe(20242025);
+      expect(result.current.rawCombinedData).toEqual(source.rows);
+      expect(mockBuildAggregate).toHaveBeenCalledWith(source, oldTotals, 20242025);
+    });
+    act(() => { void queryClient.invalidateQueries({queryKey: ["currentSeason"], exact: true}); });
+    await waitFor(() => expect(mockGetCurrentSeason).toHaveBeenCalledTimes(2));
+    act(() => nextSeason.resolve({seasonId: 20252026}));
+    await waitFor(() => {
+      expect(result.current.currentSeasonId).toBe(20252026);
+      expect(result.current.rawCombinedData).toEqual([]);
+      expect(mockTotals).toHaveBeenCalledWith(player.id, 20252026);
+    });
+    expect(mockBuildAggregate).not.toHaveBeenCalledWith(source, oldTotals, 20252026);
+    act(() => nextTotals.resolve(newTotals));
+    await waitFor(() => {
+      expect(result.current.rawCombinedData).toEqual(source.rows);
+      expect(mockBuildAggregate).toHaveBeenCalledWith(source, newTotals, 20252026);
+      expect(queryClient.getQueryState(["wigoGameLog", player.id, 20252026])?.status).toBe("success");
+    });
+    expect(mockBuildAggregate).not.toHaveBeenCalledWith(source, oldTotals, 20252026);
+    expect(singleMock).toHaveBeenCalledTimes(1);
+    expect(mockFetchPlayerAggregatedStats.mock.calls).toEqual([[player.id]]);
+    expect(mockTotals.mock.calls).toEqual([[player.id, 20242025], [player.id, 20252026]]);
+    expect(mockGameLog.mock.calls).toEqual([[player.id, "20242025"], [player.id, "20252026"]]);
+    expect(mockGetCurrentSeason).toHaveBeenCalledTimes(2);
+  });
+
 });
