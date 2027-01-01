@@ -176,3 +176,25 @@ describe("schedule polling", () => {
     expect(getScheduleRefetchInterval([], now)).toBe(false);
   });
 });
+
+describe("next opponent schedule evidence", () => {
+  it("keeps suspended, TBD and untimed games visible but never highlights them as a known next game", async () => {
+    const suspended=game(1,{gameState:"LIVE",gameScheduleState:"SUSP",awayTeam:{id:2,abbrev:"SUS"}});
+    const tbd=game(2,{gameScheduleState:"TBD",awayTeam:{id:2,abbrev:"TBD"}});
+    const untimed=game(3,{startTimeUTC:"2026-01-03",awayTeam:{id:2,abbrev:"UNT"}});
+    const valid=game(4,{awayTeam:{id:2,abbrev:"YES"}});
+    const {container}=mount([valid,tbd,untimed,suspended]);
+    await screen.findByText("vs. YES");
+    expect(screen.getByText("Suspended")).toBeTruthy();
+    expect(screen.getAllByText("Time TBD")).toHaveLength(2);
+    expect(container.querySelector("[aria-current=true]")?.textContent).toContain("vs. YES");
+    expect(container.querySelectorAll("[aria-current=true]")).toHaveLength(1);
+  });
+
+  it("does not nominate a next game when all remaining start evidence is unavailable", async () => {
+    const {container}=mount([game(1,{gameScheduleState:"TBD"}),game(2,{startTimeUTC:"invalid"}),game(3,{gameScheduleState:"SUSP"})]);
+    await screen.findByRole("table");
+    expect(container.querySelector("[aria-current=true]")).toBeNull();
+    expect(screen.getByText("Suspended")).toBeTruthy();
+  });
+});

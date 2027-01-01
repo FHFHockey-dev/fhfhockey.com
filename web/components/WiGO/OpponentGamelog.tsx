@@ -1,7 +1,7 @@
 // components/WiGO/OpponentGamelog.tsx
 import React, { useState, useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { format, isToday, isTomorrow } from "date-fns";
+import { format, isToday, isTomorrow, isValid, parseISO } from "date-fns";
 import { toZonedTime, formatInTimeZone } from "date-fns-tz"; // For timezone handling
 import Fetch from "lib/cors-fetch";
 
@@ -85,6 +85,14 @@ export function getScheduleRefetchInterval(
   return gameDay ? GAME_DAY_POLL_MS : false;
 }
 
+// A date-only, unzoned or invalid start is not a confirmed next-game time.
+function hasKnownStartTime(game: ApiGame): boolean {
+  const value = game.startTimeUTC;
+  return typeof value === "string" &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/i.test(value) &&
+    isValid(parseISO(value));
+}
+
 const OpponentGamelog: React.FC<OpponentGamelogProps> = ({
   teamId,
   seasonId,
@@ -143,7 +151,7 @@ const OpponentGamelog: React.FC<OpponentGamelogProps> = ({
     );
     const nextGameIdx = games.findIndex(game =>
       ["FUT", "PRE", "LIVE", "CRIT"].includes(game.gameState) &&
-      !["PPD", "CNCL", "CANCELLED"].includes(game.gameScheduleState)
+      game.gameScheduleState === "OK" && hasKnownStartTime(game)
     );
     const anchor = nextGameIdx === -1 ? games.length - 1 : nextGameIdx;
     const gamesSlice = games.slice(Math.max(0, anchor - 5), Math.min(games.length, anchor + 5));
@@ -162,6 +170,8 @@ const OpponentGamelog: React.FC<OpponentGamelogProps> = ({
 
   const getResultDisplay = (game: ApiGame, currentTeamId: number): string => {
     if (game.gameScheduleState === "PPD") return "Postponed";
+    if (game.gameScheduleState === "SUSP") return "Suspended";
+    if (game.gameScheduleState === "TBD") return "Time TBD";
     if (["CNCL", "CANCELLED"].includes(game.gameScheduleState)) return "Cancelled";
     if (["LIVE", "CRIT"].includes(game.gameState)) {
       const home = game.homeTeam.id === currentTeamId;
@@ -189,6 +199,7 @@ const OpponentGamelog: React.FC<OpponentGamelogProps> = ({
 
       return `${resultPrefix} ${teamScore}-${opponentScore}${suffix}`;
     } else {
+      if (!hasKnownStartTime(game)) return "Time TBD";
       // Future or Live game: show time in local timezone
       try {
         // startTimeUTC is like "2024-09-22T23:00:00Z"
