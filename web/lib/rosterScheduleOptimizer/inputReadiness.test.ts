@@ -40,6 +40,35 @@ describe("planning input readiness", () => {
     snapshot.rules.acquisitionCost = 1;
     expect(message(snapshot)).toBeUndefined();
   });
+  it("T21 keeps the exact budget gate but never asks for a number in a known unlimited league", () => {
+    const snapshot = fixture();
+    snapshot.rules.periods = [{ ...snapshot.rules.periods[0], remaining: null, source: "manager", unlimited: true }];
+    const issue = () => planningInputIssues(snapshot, {}, { acquisitions: true }).find(item => item.id === "budget");
+    expect(issue()).toEqual({ id: "budget", target: "acquisitions", message: "Your league has no add limit, but adds for these dates aren't confirmed yet." });
+    snapshot.rules.acquisitionCost = null;
+    expect(issue()).toEqual({ id: "budget", target: "acquisitions", message: "Enter Adds used per pickup." });
+  });
+  it("T21 handles verified provider league unlimited without a period as wording only", () => {
+    const snapshot = fixture(); snapshot.rules.periods = [];
+    const issue = () => planningInputIssues(snapshot, {}, { acquisitions: true, verifiedUnlimited: true }).find(item => item.id === "budget");
+    expect(issue()?.message).toBe("Your league has no add limit, but adds for these dates aren't confirmed yet.");
+    expect(issue()?.target).toBe("acquisitions");
+    snapshot.rules.acquisitionCost = null;
+    expect(issue()?.message).toBe("Enter Adds used per pickup.");
+    expect(planningInputIssues(snapshot, {}, { acquisitions: true }).find(item => item.id === "budget")?.message)
+      .toBe("Enter adds used per pickup and how many adds you have left this week.");
+  });
+  it("T21 keeps numeric questions for unknown or mixed limits and changes no covered rule", () => {
+    const snapshot = fixture();
+    snapshot.rules.periods = [{ ...snapshot.rules.periods[0], remaining: null, source: "unknown", unlimited: true }];
+    const issue = () => planningInputIssues(snapshot, {}, { acquisitions: true }).find(item => item.id === "budget");
+    expect(issue()?.message).toBe("Enter how many adds you have left this week.");
+    snapshot.rules.periods[0].source = "manager";
+    snapshot.rules.periods.push({ ...snapshot.rules.periods[0], id: "finite", unlimited: undefined });
+    expect(issue()?.message).toBe("Enter how many adds you have left this week.");
+    snapshot.rules.periods.pop(); snapshot.rules.periods[0].remaining = 99;
+    expect(issue()).toBeUndefined();
+  });
   it("keeps the manager's add rules on a current Yahoo week with no reported limit, and clears the banner once Adds left is in", () => {
     // RSO symptom 5 (2026-12-17), checked on the current week: Yahoo infers same-day adds but reports no weekly limit, so
     // it supplies no add period and no cost. The manager's answers fill them; none is pruned as superseded on refresh.

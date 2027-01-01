@@ -35,7 +35,7 @@ const player = (id: string, name: string, rostered: boolean): PlanningPlayer => 
 });
 const next = () => within(screen.getByRole("group", { name: "Next step" }));
 
-function mount({ remaining, noGames = false, choose = false, otherPeriod = false, cost = 1, unlimited = false, noPeriod = false, yahoo = false, settingsAge = 0 }: { remaining: number | null; noGames?: boolean; choose?: boolean; otherPeriod?: boolean; cost?: number | null; unlimited?: boolean; noPeriod?: boolean; yahoo?: boolean; settingsAge?: number }) {
+function mount({ remaining, noGames = false, choose = false, otherPeriod = false, cost = 1, unlimited = false, noPeriod = false, yahoo = false, settingsAge = 0, checkAdds = false, firstUnlimited = false, otherRemaining = 1 }: { remaining: number | null; noGames?: boolean; choose?: boolean; otherPeriod?: boolean; cost?: number | null; unlimited?: boolean; noPeriod?: boolean; yahoo?: boolean; settingsAge?: number; checkAdds?: boolean; firstUnlimited?: boolean; otherRemaining?: number | null }) {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(now)); vi.stubGlobal("Worker", undefined);
   const players = [player("1", "Invented holder", true), player("2", "Invented pickup", false)];
   const games = noGames ? [] : players.map((p, i) => ({
@@ -54,7 +54,7 @@ function mount({ remaining, noGames = false, choose = false, otherPeriod = false
   workspace.roster = [{ playerId: "1", position: "active" }]; workspace.manualPlayers = [players[0]];
   workspace.intent = { ...workspace.intent, objective: "agp", steps };
   workspace.rules = { ...workspace.rules, lineupMode: "daily", rosterSlots: { C: 2, BN: 0 }, acquisitionTiming: "same_day", acquisitionCost: cost,
-    periods: noPeriod ? [] : [...(otherPeriod ? [{ id: "past-known", start: "2026-10-19T07:00:00Z", end: "2026-10-20T07:00:00Z", remaining: 1, source: "manager" as const }] : []),
+    periods: noPeriod ? [] : [...(otherPeriod ? [{ id: "past-known", start: "2026-10-19T07:00:00Z", end: "2026-10-20T07:00:00Z", remaining: firstUnlimited ? null : otherRemaining, source: "manager" as const, ...(firstUnlimited ? { unlimited: true as const } : {}) }] : []),
       { id: yahoo ? "yahoo-week-1" : "chosen-period", start: otherPeriod ? "2026-10-20T07:00:00Z" : "2026-10-19T07:00:00Z", end: "2026-10-26T07:00:00Z", remaining, source: yahoo ? "provider" : "manager", ...(unlimited ? { unlimited: true as const } : {}) }],
     scoring: { mode: "points", weights: { GOALS: 1 }, categories: [] } };
   workspace.managerRuleOverrides = { ...(workspace.managerRuleOverrides ?? {}), confirmedRuleNotes: [manualLineupConfirmation(workspace), ...(yahoo ? ["rso-input:weekly-reset:America/New_York"] : [])] };
@@ -73,7 +73,7 @@ function mount({ remaining, noGames = false, choose = false, otherPeriod = false
       forecasts: { source: "synthetic", asOf: now, seasonId: 20262027, completeness: "complete", limitations: [] } } };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith("/access")) return { ok: true, json: async () => ({ data: { eligible: yahoo, capabilities: yahoo ? ["rso_sync"] : [] } }) } as Response;
-    if (yahoo && url.endsWith("/provider")) return { ok: true, status: 200, json: async () => ({ success: true, snapshot: structuredClone(providerSnapshot), capabilities: { roster: true, availability: true, rules: true, matchup: true, acquisitions: true, limitations: [] } }) } as Response;
+    if (yahoo && url.endsWith("/provider")) return { ok: true, status: 200, json: async () => ({ success: true, snapshot: structuredClone(providerSnapshot), capabilities: { roster: true, availability: true, rules: true, matchup: true, acquisitions: true, limitations: checkAdds ? ["Verify weekly acquisitions; these are not inferred from season transaction totals."] : [] } }) } as Response;
     if (url.includes("/workspace?")) return { ok: true, json: async () => ({ data: null }) } as Response;
     if (!url.startsWith("/api/v1/roster-schedule-optimizer/data?")) throw new Error("Unexpected offline path: " + url);
     return { ok: true, json: async () => ({ success: true, data: structuredClone(data), bridgeForecasts: structuredClone(wire), read: { nonce: (init?.headers as Record<string, string>)["X-RSO-Read-Nonce"], evaluatedAt: now } }) } as Response;
@@ -171,6 +171,22 @@ describe("CW994 workspace readiness reasons and direct actions", () => {
     expect(next().queryByText(/make your chosen move in|are unknown|Enter how many adds/i)).toBeNull();
     expect(next().getByRole("button", { name: "Check add rules" })).toBeTruthy();
   });
+  it("T21 leaves the known unlimited missing-period candidate choice held but replaces its numeric question", async () => {
+    mount({ remaining: null, choose: true, unlimited: true });
+    const panel = screen.getByRole("region", { name: "Candidates and detail" });
+    await waitFor(() => expect(panel.querySelector("#rso-swap-reason")?.textContent)
+      .toBe("Your league has no add limit, but adds for these dates aren't confirmed yet."), { timeout: 5000 });
+    expect(next().queryByText(/make your chosen move in/i)).toBeNull();
+    expect(panel.querySelector("#rso-swap-reason")).toBeTruthy();
+    expect(within(panel).queryByText(/Enter how many adds you have left/i)).toBeNull();
+  });
+  it("T21 keeps the unknown league numeric question and does not clear its held choice", async () => {
+    mount({ remaining: null, choose: true });
+    const panel = screen.getByRole("region", { name: "Candidates and detail" });
+    await waitFor(() => expect(panel.querySelector("#rso-swap-reason")?.textContent)
+      .toBe("Enter how many adds you have left this week."), { timeout: 5000 });
+    expect(next().queryByText(/make your chosen move in/i)).toBeNull();
+  });
   it("states chosen allowance unknown with no covering period and no proven unlimited", async () => {
     mount({ remaining: null, choose: true, noPeriod: true });
     await waitFor(() => expect(next().getByText("Adds left for your chosen move are unknown.")).toBeTruthy(), { timeout: 5000 });
@@ -179,9 +195,105 @@ describe("CW994 workspace readiness reasons and direct actions", () => {
   });
   it("preserves the cost question for unlimited with a missing cost", async () => {
     mount({ remaining: null, choose: true, unlimited: true, cost: null });
-    await waitFor(() => expect(next().getByText(/Enter adds used per pickup and how many adds/i)).toBeTruthy(), { timeout: 5000 });
+    await waitFor(() => expect(next().getByText("Enter Adds used per pickup.")).toBeTruthy(), { timeout: 5000 });
+    expect(next().queryByText(/how many adds you have left/i)).toBeNull();
+    expect(screen.getByRole("region", { name: "Candidates and detail" }).querySelector("#rso-swap-reason")?.textContent).toBe("Enter Adds used per pickup.");
     expect(next().getByLabelText("Adds used per pickup")).toBeTruthy();
     expect(next().queryByText(/make your chosen move in/i)).toBeNull();
+  });
+  it("T21 R2 keeps Next dates question and rule route, without a remaining number", async () => {
+    mount({ remaining: null, unlimited: true });
+    await waitFor(() => expect(next().getByText("Your league has no add limit, but adds for these dates aren't confirmed yet.")).toBeTruthy(), { timeout: 5000 });
+    expect(next().queryByLabelText("Adds left this week")).toBeNull();
+    const action = next().getByRole("button", { name: "More add rules" });
+    fireEvent.click(action);
+    await waitFor(() => expect(document.activeElement?.closest("#rso-acquisition-rules")).toBeTruthy());
+  });
+  it("T21 R2 asks only the missing cost in Next, never remaining adds for verified unlimited", async () => {
+    mount({ remaining: null, unlimited: true, choose: true, cost: null });
+    await waitFor(() => expect(next().getByText("Enter Adds used per pickup.")).toBeTruthy());
+    expect(next().getByLabelText("Adds used per pickup")).toBeTruthy();
+    expect(next().queryByLabelText("Adds left this week")).toBeNull();
+    expect(next().getByRole("button", { name: "More add rules" })).toBeTruthy();
+  });
+  it("T21 R2 Settings has No limit with a direct rule link and no yellow answer flag or number", async () => {
+    mount({ remaining: null, unlimited: true });
+    await waitFor(() => expect(next().getByText("Your league has no add limit, but adds for these dates aren't confirmed yet.")).toBeTruthy());
+    const body = openSetting("Adds left this week");
+    const row = document.querySelector('[data-setting="adds-left"]')!;
+    expect(row.textContent).toContain("No limit");
+    expect(row.querySelector("[data-ask]")).toBeNull();
+    expect(within(body).queryByLabelText("Adds left this week")).toBeNull();
+    const action = within(body).getByRole("button", { name: "More add rules" });
+    fireEvent.click(action);
+    await waitFor(() => expect(document.activeElement?.closest("#rso-acquisition-rules")).toBeTruthy());
+  });
+  async function refreshInventedYahoo() {
+    openSetting("League and team");
+    const button = await waitFor(() => screen.getAllByRole("button", { name: /Refresh provider/ })[0] as HTMLButtonElement, { timeout: 5000 });
+    await waitFor(() => expect(button.disabled).toBe(false), { timeout: 5000 });
+    fireEvent.click(button);
+    closeSettings();
+  }
+  it("T21 R2 verified unlimited provider without a period gets no Settings number and retains rule access", async () => {
+    mount({ remaining: null, unlimited: true, noPeriod: true, yahoo: true });
+    await refreshInventedYahoo();
+    await waitFor(() => expect(next().getByText("Your league has no add limit, but adds for these dates aren't confirmed yet.")).toBeTruthy(), { timeout: 5000 });
+    expect(next().queryByLabelText("Adds left this week")).toBeNull();
+    const body = openSetting("Adds left this week");
+    const row = document.querySelector('[data-setting="adds-left"]')!;
+    expect(row.textContent).toContain("No limit");
+    expect(row.querySelector("[data-ask]")).toBeNull();
+    expect(within(body).queryByLabelText("Adds left this week")).toBeNull();
+    expect(within(body).getByRole("button", { name: "More add rules" })).toBeTruthy();
+  });
+  it.each([true, false])("T21 R2 Check adds card keeps the rule route and a number only for a limited league (%s)", async (unlimited) => {
+    mount({ remaining: 2, unlimited, yahoo: true, checkAdds: true });
+    await refreshInventedYahoo();
+    await waitFor(() => expect(next().getByText("Check weekly adds in League rules; Yahoo's season totals don't show them.")).toBeTruthy(), { timeout: 5000 });
+    const more = next().queryByRole("button", { name: /^[0-9]+ more$/ });
+    if (more && more.getAttribute("aria-expanded") === "false") fireEvent.click(more);
+    expect(next().getByRole("button", { name: "More add rules" })).toBeTruthy();
+    if (unlimited) expect(next().queryByLabelText("Adds left this week")).toBeNull();
+    else expect(next().getByLabelText("Adds left this week")).toBeTruthy();
+  });
+  it("T21 R2 unknown retains the numeric Next and Settings questions and yellow Settings answer flag", async () => {
+    mount({ remaining: null });
+    await waitFor(() => expect(next().getByText("Enter how many adds you have left this week.")).toBeTruthy());
+    expect(next().getByLabelText("Adds left this week")).toBeTruthy();
+    const body = openSetting("Adds left this week");
+    expect(document.querySelector('[data-setting="adds-left"] [data-ask]')).toBeTruthy();
+    expect(within(body).getByLabelText("Adds left this week")).toBeTruthy();
+  });
+  it.each([false, true])("T21 R2 finite or mixed periods retain Settings number (mixed %s)", async (mixed) => {
+    mount({ remaining: 2, otherPeriod: mixed, unlimited: mixed });
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Settings/ })).toBeTruthy());
+    const body = openSetting("Adds left this week");
+    expect(within(body).getByLabelText("Adds left this week")).toBeTruthy();
+    expect(document.querySelector('[data-setting="adds-left"]')!.textContent).toContain(mixed ? "1 left" : "2 left");
+  });
+  it.each([true, false])("T21 R3 Settings mixed periods preserve the first-period rule (first unlimited %s)", async (firstUnlimited) => {
+    mount({ remaining: firstUnlimited ? 3 : null, choose: true, otherPeriod: true, firstUnlimited, otherRemaining: 3, unlimited: !firstUnlimited });
+    fireEvent.click(screen.getByRole("button", { name: "By position" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Invented holder, C, 2026-10-20/ })).toBeTruthy(), { timeout: 5000 });
+    const nextText = next().getByText(firstUnlimited ? /make your chosen move in/i : /Your league has no add limit, but adds for these dates/).textContent;
+    expect(nextText).toBeTruthy();
+    const body = openSetting("Adds left this week");
+    const row = document.querySelector('[data-setting="adds-left"]')!;
+    const number = within(body).queryByLabelText("Adds left this week") as HTMLInputElement | null;
+    const yellow = !!row.querySelector("[data-ask]");
+    console.info("T21 R3 MIXED ACTUAL", JSON.stringify({ firstUnlimited, row: row.textContent, number: number?.value ?? null, yellow, nextText }));
+    expect(yellow).toBe(false);
+    if (firstUnlimited) {
+      expect(row.textContent).toContain("No limit");
+      expect(number).toBeNull();
+      fireEvent.click(within(body).getByRole("button", { name: "More add rules" }));
+      await waitFor(() => expect(document.activeElement?.closest("#rso-acquisition-rules")).toBeTruthy());
+    } else {
+      expect(row.textContent).toContain("3 left");
+      expect(number?.value).toBe("3");
+      expect(within(body).queryByRole("button", { name: "More add rules" })).toBeNull();
+    }
   });
   it("names cost above a positive known remaining allowance", async () => {
     mount({ remaining: 1, choose: true, otherPeriod: true, cost: 2 });
