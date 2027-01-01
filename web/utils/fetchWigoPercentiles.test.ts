@@ -144,6 +144,164 @@ describe("fetchWigoPercentiles", () => {
     ]);
   });
 
+  it("does not treat a high-GP cohort with entirely missing selected metric coverage as complete", async () => {
+    const season = 20252026;
+    offenseRangeMock.mockResolvedValueOnce({data:[
+      {player_id:101,season,gp:70,toi_seconds:9000,goals_per_60:null,shots_per_60:3},
+      {player_id:102,season,gp:75,toi_seconds:9200,goals_per_60:null,shots_per_60:0}
+    ],error:null}).mockResolvedValueOnce({data:[
+      {player_id:101,season:20242025,gp:70,toi_seconds:9000,goals_per_60:2.25},
+      {player_id:102,season:20242025,gp:75,toi_seconds:9200,goals_per_60:1.75}
+    ],error:null});
+    totalsMaybeSingleMock.mockResolvedValue({data:{games_played:75},error:null});
+    const result = await fetchPercentileCohortForPlayer("as",season,101);
+    // REC H608: no whole-season fallback just because a rate metric is empty.
+    expect(result.appliedSeasonId).toBe(season);
+    expect(result.fallbackReason).toBeNull();
+    expect(result.qualificationReason).toContain("unavailable for all players");
+    expect(result.stats.map(r=>r.goals_per_60)).toEqual([null,null]);
+    expect(result.stats.map(r=>r.shots_per_60)).toEqual([3,0]);
+    expect(offenseRangeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not present duplicate traded player keys as distinct cohort members", async () => {
+    const season=20252026;
+    offenseRangeMock.mockResolvedValue({data:[
+      {player_id:101,season,gp:25,toi_seconds:900,goals_per_60:2.25},
+      {player_id:101,season,gp:30,toi_seconds:1100,goals_per_60:3.25},
+      {player_id:102,season,gp:42,toi_seconds:1800,goals_per_60:1.75}
+    ],error:null});
+    // A duplicate source key must not silently count as two qualified players; explicit refusal is also valid.
+    try {
+      const rows=await fetchAllPlayerStatsForStrength("as",season);
+      expect(new Set(rows.map(r=>String(r.player_id)+":"+String(r.season))).size).toBe(rows.length);
+    } catch(error) {
+      if(error instanceof Error && /duplicate|ambigui|conflict/i.test(error.message)) return;
+      throw error;
+    }
+  });
+
+  it("collapses identical season-key rows without changing raw rates or counts", async () => {
+    const season=20252026;
+    const row={player_id:101,season,gp:42,toi_seconds:1800,goals_per_60:2.25,shots_per_60:0};
+    offenseRangeMock.mockResolvedValue({data:[row,{...row},{...row,player_id:102}],error:null});
+    const rows=await fetchAllPlayerStatsForStrength("as",season);
+    expect(rows).toHaveLength(2);
+    expect(rows.map(r=>r.player_id)).toEqual([101,102]);
+    expect(rows[0]).toMatchObject({gp:42,toi:1800,goals_per_60:2.25,shots_per_60:0});
+  });
+
+  it("does not choose a conflicting traded-stint aggregate by response order", async () => {
+    const season=20252026;
+    const first={player_id:101,season,gp:25,toi_seconds:900,goals_per_60:2.25};
+    const second={...first,gp:30,toi_seconds:1100,goals_per_60:3.25};
+    offenseRangeMock.mockResolvedValueOnce({data:[first,second],error:null})
+      .mockResolvedValueOnce({data:[second,first],error:null});
+    expect(await fetchAllPlayerStatsForStrength("as",season)).toEqual([]);
+    expect(await fetchAllPlayerStatsForStrength("as",season)).toEqual([]);
+  });
+
+  it("leaves a selected conflicting player unavailable without substitution or a whole-season switch", async () => {
+    const season=20252026;
+    offenseRangeMock.mockResolvedValue({data:[
+      {player_id:101,season,gp:25,toi_seconds:900,goals_per_60:2.25},
+      {player_id:101,season,gp:30,toi_seconds:1100,goals_per_60:3.25},
+      {player_id:102,season,gp:42,toi_seconds:1800,goals_per_60:1.75}
+    ],error:null});
+    totalsMaybeSingleMock.mockResolvedValue({data:{games_played:75},error:null});
+    const result=await fetchPercentileCohortForPlayer("as",season,101);
+    expect(result.appliedSeasonId).toBe(season);
+    expect(result.fallbackReason).toBeNull();
+    expect(result.stats.map(r=>r.player_id)).toEqual([102]);
+    expect(result.qualificationReason).toContain("1 player excluded because duplicate season rows conflict");
+    expect(result.qualificationReason).not.toContain("101");
+    expect(offenseRangeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not switch season just because the only high-GP peer key conflicts", async () => {
+    const season=20252026;
+    offenseRangeMock.mockResolvedValue({data:[
+      {player_id:101,season,gp:8,toi_seconds:900,goals_per_60:2.25},
+      {player_id:102,season,gp:10,toi_seconds:1100,goals_per_60:1.75},
+      {player_id:103,season,gp:75,toi_seconds:3500,goals_per_60:1},
+      {player_id:103,season,gp:78,toi_seconds:3700,goals_per_60:2}
+    ],error:null});
+    totalsMaybeSingleMock.mockResolvedValueOnce({data:{games_played:8},error:null})
+      .mockResolvedValueOnce({data:{games_played:80},error:null});
+    const result=await fetchPercentileCohortForPlayer("as",season,101);
+    expect(result.appliedSeasonId).toBe(season);
+    expect(result.fallbackReason).toBeNull();
+    expect(result.stats.map(r=>r.player_id)).toEqual([101,102]);
+    expect(result.qualificationReason).toContain("1 player excluded");
+    expect(offenseRangeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not switch to prior season just because current selected-player exposure is unavailable", async () => {
+    const season=20252026;
+    offenseRangeMock.mockResolvedValueOnce({data:[
+      {player_id:101,season,gp:70,toi_seconds:null,goals_per_60:2},
+      {player_id:102,season,gp:75,toi_seconds:9200,goals_per_60:1}
+    ],error:null}).mockResolvedValueOnce({data:[
+      {player_id:101,season:20242025,gp:75,toi_seconds:9000,goals_per_60:2.5},
+      {player_id:102,season:20242025,gp:75,toi_seconds:9200,goals_per_60:1}
+    ],error:null});
+    totalsMaybeSingleMock.mockResolvedValue({data:{games_played:75},error:null});
+    const result=await fetchPercentileCohortForPlayer("as",season,101);
+    expect(result.appliedSeasonId).toBe(season);
+    expect(result.fallbackReason).toBeNull();
+    expect(result.stats.map(r=>r.player_id)).toEqual([102]);
+    expect(result.qualificationReason).toContain("1 player excluded because positive games played or ice time is unavailable");
+    expect(offenseRangeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not switch to prior season just because the highest GP peer lacks positive exposure", async () => {
+    const season=20252026;
+    offenseRangeMock.mockResolvedValueOnce({data:[
+      {player_id:101,season,gp:8,toi_seconds:900,goals_per_60:2},
+      {player_id:102,season,gp:10,toi_seconds:1200,goals_per_60:1},
+      {player_id:103,season,gp:75,toi_seconds:null,goals_per_60:3}
+    ],error:null}).mockResolvedValueOnce({data:[
+      {player_id:101,season:20242025,gp:75,toi_seconds:9000,goals_per_60:2.5},
+      {player_id:102,season:20242025,gp:75,toi_seconds:9200,goals_per_60:1}
+    ],error:null});
+    totalsMaybeSingleMock.mockResolvedValueOnce({data:{games_played:8},error:null})
+      .mockResolvedValueOnce({data:{games_played:80},error:null})
+      .mockResolvedValue({data:{games_played:75},error:null});
+    const result=await fetchPercentileCohortForPlayer("as",season,101);
+    expect(result.appliedSeasonId).toBe(season);
+    expect(result.fallbackReason).toBeNull();
+    expect(result.stats.map(r=>r.player_id)).toEqual([101,102]);
+    expect(offenseRangeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps prior-season fallback when raw GP independently proves current staleness despite missing exposure", async () => {
+    const season=20252026;
+    offenseRangeMock.mockResolvedValueOnce({data:[
+      {player_id:101,season,gp:4,toi_seconds:null,goals_per_60:2},
+      {player_id:102,season,gp:75,toi_seconds:9200,goals_per_60:1}
+    ],error:null}).mockResolvedValueOnce({data:[
+      {player_id:101,season:20242025,gp:75,toi_seconds:9000,goals_per_60:2.5},
+      {player_id:102,season:20242025,gp:75,toi_seconds:9200,goals_per_60:1}
+    ],error:null});
+    totalsMaybeSingleMock.mockResolvedValue({data:{games_played:75},error:null});
+    const result=await fetchPercentileCohortForPlayer("as",season,101);
+    expect(result.appliedSeasonId).toBe(20242025);
+    expect(result.fallbackReason).toContain("Showing 2024–25");
+    expect(offenseRangeMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a true zero raw rate but excludes rows without positive finite exposure", async () => {
+    const season=20252026;
+    const row={player_id:1,season,gp:42,toi_seconds:1800,goals_per_60:0};
+    offenseRangeMock.mockResolvedValue({data:[
+      row, {...row,player_id:2,gp:0}, {...row,player_id:3,toi_seconds:0},
+      {...row,player_id:4,toi_seconds:null}, {...row,player_id:5,toi_seconds:Infinity}
+    ],error:null});
+    const rows=await fetchAllPlayerStatsForStrength("as",season);
+    expect(rows.map(r=>r.player_id)).toEqual([1]);
+    expect(rows[0].goals_per_60).toBe(0);
+  });
+
   it("falls back to the prior season cohort when the requested season percentile data is stale", async () => {
     offenseRangeMock
       .mockResolvedValueOnce({

@@ -57,6 +57,7 @@ export interface PercentileCohortResult {
   appliedSeasonId: number;
   fallbackReason: string | null;
   canonicalPlayerGp: number | null;
+  qualificationReason?: string;
 }
 
 async function fetchPercentileRows<T>(
@@ -155,14 +156,16 @@ function isPercentileSeasonIncomplete(args: {
  * 82-game season). Such a GP is unusable: the selected player falls back to their canonical WGO GP,
  * and other rows lose their GP, which keeps them out of min-GP filters, TOI/GP and the staleness check.
  */
-export function sanitizePercentileCohortGp(
-  stats: PlayerRawStats[],
+type GpEvidence = Pick<PlayerRawStats, "player_id" | "gp">;
+
+export function sanitizePercentileCohortGp<T extends GpEvidence>(
+  stats: T[],
   {
     playerId,
     canonicalPlayerGp,
     canonicalSeasonMaxGp
   }: { playerId: number; canonicalPlayerGp: number | null; canonicalSeasonMaxGp: number }
-): PlayerRawStats[] {
+): T[] {
   return stats.map((row) => {
     const gp = row.gp;
     if (gp == null) return row;
@@ -179,38 +182,80 @@ export function sanitizePercentileCohortGp(
 /**
  * Fetches the season-specific percentile cohort used by the WiGO percentile panel.
  */
+const DISPLAYED_RATE_KEYS = [
+  "goals_per_60", "total_assists_per_60", "total_points_per_60", "shots_per_60",
+  "iscfs_per_60", "i_hdcf_per_60", "ixg_per_60", "icf_per_60", "scf_per_60",
+  "oi_hdcf_per_60", "cf_pct", "sf_pct", "gf_pct", "scf_pct", "hdcf_pct"
+] as const;
+const SELECTED_KEYS = ALL_OFFENSE_COLUMNS_TO_SELECT.split(",").map(key => key.trim()) as (keyof OffenseRow)[];
+type QualifiedRows = {
+  stats: PlayerRawStats[];
+  gpEvidence: GpEvidence[];
+  conflictingPlayerIds: readonly number[];
+};
+
+function qualifyOffenseRows(rows: OffenseRow[], seasonId: number): QualifiedRows {
+  // Source views already aggregate by player and season, then left-join those keys.
+  // Identical payloads may repeat; contradictory payloads have no authoritative stint or timestamp.
+  const unique = new Map<number, OffenseRow>();
+  const conflictingPlayerIds = new Set<number>();
+  for (const row of rows) {
+    if (!Number.isSafeInteger(row.player_id) || row.player_id <= 0 ||
+        Number(row.season) !== seasonId) continue;
+    if (conflictingPlayerIds.has(row.player_id)) continue;
+    const prior = unique.get(row.player_id);
+    if (!prior) unique.set(row.player_id, row);
+    else if (!SELECTED_KEYS.every(key => key === "season" || Object.is(row[key], prior[key]))) {
+      unique.delete(row.player_id);
+      conflictingPlayerIds.add(row.player_id);
+    }
+  }
+  const stats = [...unique.values()].filter(row =>
+    typeof row.gp === "number" && Number.isFinite(row.gp) && row.gp > 0 &&
+    row.toi_seconds != null && Number.isFinite(Number(row.toi_seconds)) && Number(row.toi_seconds) > 0
+  ).map(offensePlayer => ({
+    ...offensePlayer, season: seasonId, gp: offensePlayer.gp ?? null,
+    toi: offensePlayer.toi_seconds ?? null
+  }) as PlayerRawStats);
+  // GP freshness evidence is independent of whether a row qualifies as a ranking observation.
+  const gpEvidence = [...unique.values()].map(({ player_id, gp }) => ({
+    player_id, gp: typeof gp === "number" && Number.isFinite(gp) ? gp : null
+  }));
+  return { stats, gpEvidence, conflictingPlayerIds: [...conflictingPlayerIds] };
+}
+
+function qualificationReason(rows: QualifiedRows): string | undefined {
+  const conflictCount = rows.conflictingPlayerIds.length;
+  const exposureCount = rows.gpEvidence.length - rows.stats.length;
+  const unavailableMetrics = rows.stats.length > 0
+    ? DISPLAYED_RATE_KEYS.filter(key => !rows.stats.some(row => Number.isFinite(row[key]))).length
+    : 0;
+  const reasons = [
+    conflictCount ? `${conflictCount} player${conflictCount === 1 ? "" : "s"} excluded because duplicate season rows conflict.` : "",
+    exposureCount ? `${exposureCount} player${exposureCount === 1 ? "" : "s"} excluded because positive games played or ice time is unavailable.` : "",
+    unavailableMetrics ? `${unavailableMetrics} rate metric${unavailableMetrics === 1 ? " is" : "s are"} unavailable for all players in this cohort.` : ""
+  ].filter(Boolean);
+  return reasons.length ? reasons.join(" ") : undefined;
+}
+
+async function fetchQualifiedSeasonStats(strength: PercentileStrength, seasonId: number): Promise<QualifiedRows> {
+  const offenseTable = `nst_percentile_${strength}_offense` as OffensePercentileTable;
+  try {
+    const offenseData = await fetchPercentileRows<OffenseRow>(
+      offenseTable, ALL_OFFENSE_COLUMNS_TO_SELECT, seasonId, true
+    );
+    return qualifyOffenseRows(offenseData, seasonId);
+  } catch (err) {
+    console.error(`Error fetching all player stats for strength ${strength}:`, err);
+    throw err;
+  }
+}
+
 export async function fetchAllPlayerStatsForStrength(
   strength: PercentileStrength,
   seasonId: number
 ): Promise<PlayerRawStats[]> {
-  const offenseTable =
-    `nst_percentile_${strength}_offense` as OffensePercentileTable;
-
-  try {
-    // Offense rows carry GP and TOI themselves (and are read with gp > 0), so
-    // the defense table, which only supplied those two, is not read (S5).
-    const offenseData = await fetchPercentileRows<OffenseRow>(
-      offenseTable,
-      ALL_OFFENSE_COLUMNS_TO_SELECT,
-      seasonId,
-      true
-    );
-
-    return offenseData.map(
-      (offensePlayer: OffenseRow) =>
-        ({
-          ...offensePlayer,
-          gp: offensePlayer.gp ?? null,
-          toi: offensePlayer.toi_seconds ?? null
-        }) as PlayerRawStats
-    );
-  } catch (err) {
-    console.error(
-      `Error fetching all player stats for strength ${strength}:`,
-      err
-    );
-    throw err;
-  }
+  return (await fetchQualifiedSeasonStats(strength, seasonId)).stats;
 }
 
 export async function fetchPercentileCohortForPlayer(
@@ -223,11 +268,11 @@ export async function fetchPercentileCohortForPlayer(
   const fetchSeasonStats = (requestedSeason: number) =>
     queryClient
       ? queryClient.fetchQuery({
-          queryKey: ["wigoPercentileCohort", strength, requestedSeason],
-          queryFn: () => fetchAllPlayerStatsForStrength(strength, requestedSeason),
+          queryKey: ["wigoPercentileCohort", strength, requestedSeason, "qualified-v2"],
+          queryFn: () => fetchQualifiedSeasonStats(strength, requestedSeason),
           staleTime: WIGO_QUERY_DEFAULTS.staleTime
         })
-      : fetchAllPlayerStatsForStrength(strength, requestedSeason);
+      : fetchQualifiedSeasonStats(strength, requestedSeason);
   // With a client, the player's GP comes from the dashboard's shared per-game
   // totals query, so this season's totals row is read once (S5).
   const fetchPlayerGp = (requestedSeason: number) =>
@@ -257,23 +302,33 @@ export async function fetchPercentileCohortForPlayer(
       fetchSeasonMaxGp(seasonId)
     ]);
 
-  const requestedStats = sanitizePercentileCohortGp(rawRequestedStats, {
+  const requestedStats = sanitizePercentileCohortGp(rawRequestedStats.stats, {
+    playerId,
+    canonicalPlayerGp,
+    canonicalSeasonMaxGp
+  });
+  // Do not substitute prior-year ranks just because a present year's row cannot be ranked.
+  // Keep the original GP freshness thresholds and sanitation on unambiguous raw GP only.
+  const requestedGpEvidence = sanitizePercentileCohortGp(rawRequestedStats.gpEvidence, {
     playerId,
     canonicalPlayerGp,
     canonicalSeasonMaxGp
   });
   const percentilePlayerGp =
-    requestedStats.find((player) => player.player_id === playerId)?.gp ?? null;
-  const percentileSeasonMaxGp = requestedStats.reduce(
+    requestedGpEvidence.find((player) => player.player_id === playerId)?.gp ?? null;
+  const percentileSeasonMaxGp = requestedGpEvidence.reduce(
     (max, player) => Math.max(max, player.gp ?? 0),
     0
   );
 
   if (
+    rawRequestedStats.conflictingPlayerIds.includes(playerId) ||
     !isPercentileSeasonIncomplete({
       canonicalPlayerGp,
       percentilePlayerGp,
-      canonicalSeasonMaxGp,
+      // Removed conflicting keys cannot prove the current whole cohort is stale.
+      // The selected player's independent canonical GP comparison still applies.
+      canonicalSeasonMaxGp: rawRequestedStats.conflictingPlayerIds.length ? 0 : canonicalSeasonMaxGp,
       percentileSeasonMaxGp
     })
   ) {
@@ -282,6 +337,7 @@ export async function fetchPercentileCohortForPlayer(
       requestedSeasonId: seasonId,
       appliedSeasonId: seasonId,
       fallbackReason: null,
+      qualificationReason: qualificationReason({ ...rawRequestedStats, stats: requestedStats }),
       canonicalPlayerGp
     };
   }
@@ -294,7 +350,7 @@ export async function fetchPercentileCohortForPlayer(
       fetchSeasonMaxGp(fallbackSeasonId)
     ]);
   // The fallback season gets the same GP check as the requested one (C-34).
-  const fallbackStats = sanitizePercentileCohortGp(rawFallbackStats, {
+  const fallbackStats = sanitizePercentileCohortGp(rawFallbackStats.stats, {
     playerId,
     canonicalPlayerGp: fallbackPlayerGp,
     canonicalSeasonMaxGp: fallbackSeasonMaxGp
@@ -317,6 +373,7 @@ export async function fetchPercentileCohortForPlayer(
       appliedSeasonId: seasonId,
       fallbackReason:
         "Current-season percentile data appears incomplete and no usable fallback cohort was available.",
+      qualificationReason: qualificationReason({ ...rawRequestedStats, stats: requestedStats }),
       canonicalPlayerGp
     };
   }
@@ -326,6 +383,7 @@ export async function fetchPercentileCohortForPlayer(
     requestedSeasonId: seasonId,
     appliedSeasonId: fallbackSeasonId,
     fallbackReason: `Current-season ${strength.toUpperCase()} percentiles are incomplete. Showing ${formatSeasonRange(fallbackSeasonId)} player values and league cohort, not ${formatSeasonRange(seasonId)}.`,
+    qualificationReason: qualificationReason({ ...rawFallbackStats, stats: fallbackStats }),
     canonicalPlayerGp
   };
 }

@@ -455,6 +455,9 @@ const RateStatPercentiles: React.FC<RateStatPercentilesProps> = ({
   ) {
     thresholdMessages.push({ short: `${strengthLabel} data incomplete`, full: percentileCohort.fallbackReason });
   }
+  if (percentileCohort?.qualificationReason) {
+    thresholdMessages.push({ short: "Some ranks unavailable", full: percentileCohort.qualificationReason });
+  }
   const groupName = playerGroup === "D" ? "defensemen" : "forwards";
   if (specialTeams && calculatedPercentiles !== null && allPlayersStats.length > 0) {
     const floorText = `${floorMinutes} ${strengthLabel} min`;

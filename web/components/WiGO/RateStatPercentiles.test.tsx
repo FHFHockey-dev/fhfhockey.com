@@ -57,6 +57,27 @@ describe("RateStatPercentiles", () => {
     });
   });
 
+  it("shows the reason and only ranks finite values for each metric in the current season", async () => {
+    mockFetchPercentileCohortForPlayer.mockResolvedValue({
+      stats: [
+        {player_id:1,gp:72,toi:1800,goals_per_60:null,shots_per_60:0,cf_pct:0.5},
+        {player_id:2,gp:72,toi:1900,goals_per_60:null,shots_per_60:3,cf_pct:null},
+        {player_id:3,gp:75,toi:2100,goals_per_60:null,shots_per_60:null,cf_pct:0.6},
+        {player_id:4,gp:77,toi:2100,goals_per_60:null,shots_per_60:"9",cf_pct:0.4}
+      ],
+      requestedSeasonId:20252026,appliedSeasonId:20252026,fallbackReason:null,canonicalPlayerGp:72,
+      qualificationReason:"1 player excluded because duplicate season rows conflict. 1 rate metric is unavailable for all players in this cohort."
+    });
+    renderWithClient(<RateStatPercentiles playerId={1} seasonId={20252026} minGp={10} onMinGpChange={vi.fn()} desktop />);
+    await screen.findByText("Rate stat percentiles");
+    const tile=(label:string)=>screen.getAllByText(label).map(el=>el.closest("div")!).find(div=>div.querySelector("meter"))!;
+    expect(tile("G/60").querySelector("strong")?.textContent).toBe("—");
+    expect(tile("SOG/60").querySelector("small")?.textContent).toContain("/2");
+    expect(tile("CF%").querySelector("small")?.textContent).toContain("/3");
+    expect(screen.getByTitle(/duplicate season rows conflict/)).toBeTruthy();
+    expect(screen.queryByText(/values and cohort, not/)).toBeNull();
+  });
+
   describe("minimum-GP slider range without games played", () => {
     async function renderZeroGpCohort(seasonId: number) {
       mockFetchPercentileCohortForPlayer.mockResolvedValue({
