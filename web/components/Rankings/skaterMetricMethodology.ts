@@ -115,7 +115,7 @@ export function methodologyHeaderText(contract:{denominator:string;sample:string
     `Sample: ${contract.sample}`,
     `Applicable strengths: ${contract.applicableStrengths ?? "Not available for this response"}`,
     contract.strengthContext ? `Selected strength: ${contract.strengthContext}` : null,
-    contract.sourceQualityFlags.length ? `Source flags: ${formatCaveats([...contract.sourceQualityFlags])}` : null,
-    contract.sourceWarnings.length ? `Source warnings: ${formatCaveats([...contract.sourceWarnings])}` : null,
+    contract.sourceQualityFlags.length ? `Table-wide source flags: ${formatCaveats([...contract.sourceQualityFlags])}` : null,
+    contract.sourceWarnings.length ? `Table-wide source warnings: ${formatCaveats([...contract.sourceWarnings])}` : null,
   ].filter(Boolean).join(" | ");
 }
