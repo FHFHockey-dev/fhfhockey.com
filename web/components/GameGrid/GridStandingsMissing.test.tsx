@@ -1,6 +1,6 @@
 import React from "react";
 import { addDays, format, parseISO } from "date-fns";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 // The real GameGrid page with the real useTeamSummary; the NHL's team summary is the made-up answer below.
@@ -23,7 +23,7 @@ vi.mock("lib/cors-fetch", () => ({ default: async () => ({ ok: true, status: 200
 vi.mock("./DesktopMasterTable", () => ({ default: (props: any) => {
   table.props = props;
   // Exercise the real detail callback even when the table withholds incomplete schedule rows.
-  return nhl.schedule === "complete" ? null : props.renderTeamDetails(1);
+  return <>{props.partialSchedule}{nhl.schedule === "complete" ? null : props.renderTeamDetails?.(1)}</>;
 } }));
 vi.mock("components/PlayerPickupTable/PlayerPickupTable", () => ({ default: () => null }));
 vi.mock("./utils/FourWeekGrid", () => ({ default: () => null }));
@@ -36,9 +36,16 @@ vi.mock("hooks/useYahooCurrentMatchupWeek", () => ({ default: () => ({ weekNumbe
 vi.mock("lib/NHL/client", () => ({ getTeams: async () => teamList, getSchedule: async (start: string) => {
   if (nhl.schedule === "failed") throw new Error("Synthetic schedule failure");
   const row = week(start);
-  if (nhl.schedule !== "complete" && start === "2026-11-23") delete row.TUE;
-  return { data: nhl.schedule === "incomplete bye" ? {} : { 1: row },
-    numGamesPerDay: Array(7).fill(nhl.schedule === "incomplete bye" ? 0 : 1), coveredDates: Object.values(row).map(game => game.gameDate),
+  if (["incomplete", "incomplete bye"].includes(nhl.schedule) && start === "2026-11-23") delete row.TUE;
+  const coverage = Object.values(row).map(game => game.gameDate);
+  if (nhl.schedule === "incomplete game" && start === "2026-11-23") {
+    // Visible recorded game exists despite unknown coverage and without exact start time.
+    coverage.splice(coverage.indexOf(row.TUE.gameDate), 1);
+    Object.assign(row.TUE,{startTimeUTC:undefined});
+  }
+  const noGames = nhl.schedule === "incomplete bye" || nhl.schedule === "zero";
+  return { data: noGames ? {} : { 1: row },
+    numGamesPerDay: Array(7).fill(noGames ? 0 : 1), coveredDates: coverage,
     retrievedAt: "2026-11-01T00:00:00Z" };
 } }));
 
@@ -48,6 +55,7 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: /min-width/.test(query), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
   nhl.schedule = "complete";
+  delete (router.query as {view?:string}).view;
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
   window.innerWidth = 1440; table.props = null;
 });
@@ -114,4 +122,62 @@ it.each(["incomplete", "incomplete bye", "failed"])("settles team forecasts and 
   await act(async () => {});
   expect(screen.queryByText("Some schedule dates are missing.")).toBeNull();
   expect(read).toHaveBeenCalledTimes(2);
+});
+
+it.each(["incomplete", "incomplete game", "incomplete bye"])("retains only known schedule rows without grade or rank when %s",async state=>{
+  nhl.schedule=state;
+  nhl.answer={data:[],total:0};
+  const {default:GameGrid}=await import("./GameGrid");
+  render(<GameGrid mode="10-Day-Forecast" setMode={vi.fn()}/>);
+  await act(async()=>{});
+  const grid=within(screen.getByRole("region",{name:"Known schedule games"}));
+  expect(grid.getByText(/Week Score and rankings are unavailable/)).toBeTruthy();
+  expect(grid.queryByRole("columnheader",{name:/Score|Rank|Total GP|Off Nights/})).toBeNull();
+  expect(table.props.scheduleReady).toBe(false);
+  expect(table.props.scheduleRows).toEqual([]);
+  if(state==="incomplete bye"){
+    expect(grid.getByText(/No games were returned/)).toBeTruthy();
+  }else{
+    expect(grid.getByText("Team 1")).toBeTruthy();
+    expect(grid.getByText("Team 2")).toBeTruthy();
+    expect(grid.getAllByText("vs T2").length).toBeGreaterThan(0);
+    if(state==="incomplete game") expect(grid.getAllByLabelText(/Nov 24.*Recorded game.*coverage unknown/).length).toBeGreaterThan(0);
+    else expect(grid.getAllByLabelText(/Nov 24.*Schedule coverage unknown/).length).toBeGreaterThan(0);
+  }
+});
+it("keeps the complete zero-slate state distinct from unknown coverage",async()=>{
+  nhl.schedule="zero"; nhl.answer={data:[],total:0};
+  const {default:GameGrid}=await import("./GameGrid");
+  render(<GameGrid mode="10-Day-Forecast" setMode={vi.fn()}/>);
+  await act(async()=>{});
+  expect(table.props.scheduleReady).toBe(true);
+  expect(table.props.scheduleRows.every((row:{totalGamesPlayed:number})=>row.totalGamesPlayed===0)).toBe(true);
+  expect(screen.queryByRole("region",{name:"Known schedule games"})).toBeNull();
+});
+it("renders the recorded rows through the actual desktop and transposed incomplete table branches",async()=>{
+  nhl.schedule="incomplete"; nhl.answer={data:[],total:0};
+  const {default:GameGrid}=await import("./GameGrid");
+  render(<GameGrid mode="10-Day-Forecast" setMode={vi.fn()}/>);
+  await act(async()=>{});
+  const props=table.props;
+  expect(props.partialSchedule).toBeTruthy();
+  cleanup();
+  const {default:Master}=await vi.importActual<typeof import("./DesktopMasterTable")>("./DesktopMasterTable");
+  render(<Master {...props}/>);
+  expect(within(screen.getByRole("region",{name:"Known schedule games"})).getAllByText("vs T2").length).toBeGreaterThan(0);
+  cleanup();
+  const {default:Transposed}=await import("./TransposedGrid");
+  render(<Transposed partialSchedule={props.partialSchedule} scheduleReady={false} scheduleLoading={false} sortedTeams={[]}
+    games={[]} excludedDays={[]} setExcludedDays={vi.fn()} extended start="2026-11-16" mode="10-Day-Forecast"/>);
+  expect(within(screen.getByRole("region",{name:"Known schedule games"})).getAllByText("vs T2").length).toBeGreaterThan(0);
+});
+it("keeps the existing goalie-view incomplete state unchanged",async()=>{
+  nhl.schedule="incomplete"; nhl.answer={data:[],total:0};
+  (router.query as {view?:string}).view="goalies";
+  const {default:GameGrid}=await import("./GameGrid");
+  render(<GameGrid mode="10-Day-Forecast" setMode={vi.fn()}/>);
+  await act(async()=>{});
+  expect(table.props.scheduleReady).toBe(false);
+  expect(table.props.partialSchedule).toBeNull();
+  expect(screen.queryByRole("region",{name:"Known schedule games"})).toBeNull();
 });

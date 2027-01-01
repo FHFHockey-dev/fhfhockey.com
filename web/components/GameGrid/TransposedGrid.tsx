@@ -18,6 +18,7 @@ import { LoadingCell, LoadingRows } from "./LoadingCells";
 import { calcTotalGP, calcTotalOffNights } from "./TotalGamesPerDayRow";
 
 type TransposedGridProps = {
+  partialSchedule?: React.ReactNode;
   scheduleReady?: boolean;
   scheduleLoading?: boolean;
   sortedTeams: Array<{
@@ -41,6 +42,7 @@ type TransposedGridProps = {
 };
 
 export default function TransposedGrid({
+  partialSchedule,
   scheduleReady = true,
   scheduleLoading = false,
   sortedTeams,
@@ -226,7 +228,7 @@ export default function TransposedGrid({
           </tr>
         </thead>
         <tbody>
-          {!scheduleReady ? <LoadingRows columns={34} rows={daysToRender.length + 3} teamColumn={-1} rowHeight={40} waiting={scheduleLoading} /> : <>
+          {!scheduleReady ? (partialSchedule ? <tr><td colSpan={34}>{partialSchedule}</td></tr> : <LoadingRows columns={34} rows={daysToRender.length + 3} teamColumn={-1} rowHeight={40} waiting={scheduleLoading} />) : <>
           {sortedDays.map((day, dayIndex) => {
             const date = addDays(parseISO(start), dayIndex);
             const cellDate = format(date, "M/d");

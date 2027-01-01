@@ -56,6 +56,7 @@ type FourWeekSummary = {
 };
 
 type DesktopMasterTableProps = {
+  partialSchedule?: React.ReactNode;
   scheduleReady?: boolean;
   scheduleLoading?: boolean;
   fourWeekLoading?: boolean;
@@ -321,6 +322,7 @@ export default function DesktopMasterTable({
   expandedTeamIds = new Set(),
   onToggleTeam,
   renderTeamDetails,
+  partialSchedule,
   scheduleReady = true,
   scheduleLoading = false,
   fourWeekLoading = false,
@@ -1093,7 +1095,7 @@ export default function DesktopMasterTable({
           {renderColGroup()}
           {renderTableHeader()}
           <tbody>
-            {!scheduleReady ? <LoadingRows columns={visibleMetricColumns.length + 1 + dayKeys.length + 3 + fourWeekColumnSpan} teamColumn={visibleMetricColumns.length} waiting={scheduleLoading} /> : <>
+            {!scheduleReady ? (partialSchedule ? <tr><td colSpan={visibleMetricColumns.length + 1 + dayKeys.length + 3 + fourWeekColumnSpan}>{partialSchedule}</td></tr> : <LoadingRows columns={visibleMetricColumns.length + 1 + dayKeys.length + 3 + fourWeekColumnSpan} teamColumn={visibleMetricColumns.length} waiting={scheduleLoading} />) : <>
             <tr className={styles.masterTotalsRow}>
               {visibleMetricColumns.map((column, index) => (
                 <td

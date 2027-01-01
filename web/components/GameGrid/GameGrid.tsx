@@ -14,7 +14,7 @@ import TeamDetails from "./TeamDetails";
 import useTeamForecasts from "./utils/useTeamForecasts";
 import useGoalieGameView, { type GoalieGridReader } from "./utils/useGoalieGameView";
 import { goalieScheduleKey } from "./utils/goalieGameView";
-import type { GameData } from "lib/NHL/types";
+import type { GameData, Team } from "lib/NHL/types";
 import type { GoalieWorkloadSnapshot } from "./utils/goalieWorkloadView";
 import type { GoalieWorkloadReader } from "./utils/readGoalieSources";
 import TotalGamesPerDayRow from "./TotalGamesPerDayRow";
@@ -97,6 +97,55 @@ export function getGameGridLayout(
 ) {
   if (!isDesktop) return "stacked";
   return orientation === "horizontal" ? "master" : "legacy-vertical";
+}
+
+/** Only recorded schedule rows are shown here; no estimated totals or scoring inputs. */
+function KnownScheduleGrid({ rows, days, start, coveredDates, teams, excludedDays, hidePreseason }: {
+  rows: ReadonlyArray<WeekData & { teamId: number }>;
+  days: readonly EXTENDED_DAY_ABBREVIATION[];
+  start: string;
+  coveredDates: readonly string[];
+  teams: Readonly<Record<number, Team>>;
+  excludedDays: readonly EXTENDED_DAY_ABBREVIATION[];
+  hidePreseason: boolean;
+}) {
+  const coverage = new Set(coveredDates);
+  const dateKeys = days.map((_, i) => format(addDays(new Date(start), i), "yyyy-MM-dd"));
+  const dateLabels = days.map((_, i) => format(addDays(new Date(start), i), "MMM d"));
+  const gameAt = (row: WeekData, index: number) => {
+    const game = row[days[index]];
+    return game && game.gameDate === dateKeys[index] && !(hidePreseason && game.gameType === 1) ? game : undefined;
+  };
+  const teamName = (id: number) => teams[id]?.name ?? `Team ${id}`;
+  const visible = rows.filter(row => days.some((_, i) => gameAt(row, i)))
+    .sort((a, b) => teamName(a.teamId).localeCompare(teamName(b.teamId)) || a.teamId - b.teamId);
+
+  return <section aria-label="Known schedule games">
+    <p className={styles.loadingStatus}>Known games only. Missing date coverage is unknown. Totals, Week Score and rankings are unavailable.</p>
+    {visible.length ? <div className={styles.tableScrollWrapper}>
+      <table className={styles.scheduleGrid} aria-label="Recorded matchups" data-schedule-state="partial">
+        <thead><tr><th scope="col">Team</th>{days.map((day, i) =>
+          <th key={day} scope="col" title={coverage.has(dateKeys[i]) ? "Date covered" : "Schedule coverage unknown"}>{dateLabels[i]}{coverage.has(dateKeys[i]) ? "" : " ?"}</th>)}</tr></thead>
+        <tbody>{visible.map(row => <tr className={styles.teamRow} key={row.teamId}>
+          <th scope="row">{teamName(row.teamId)}</th>
+          {days.map((day, i) => {
+            const game = gameAt(row, i);
+            const covered = coverage.has(dateKeys[i]);
+            const excluded = excludedDays.includes(day);
+            if (!game) return <td key={day} className={styles.cellInnerBorder}
+              aria-label={`${dateLabels[i]}: ${covered ? "No recorded game" : "Schedule coverage unknown"}`}>{covered ? "–" : "?"}</td>;
+            const home = game.homeTeam.id === row.teamId;
+            const opponent = home ? game.awayTeam.id : game.homeTeam.id;
+            const text = `${home ? "vs" : "at"} ${teams[opponent]?.abbreviation ?? teamName(opponent)}`;
+            return <td key={day} className={styles.cellInnerBorder} data-game-id={game.id}
+              aria-label={`${dateLabels[i]}: Recorded game ${text}${covered ? "" : ", coverage unknown"}${excluded ? ", excluded from selection" : ""}`}>
+              {text}{excluded ? " (excluded)" : ""}
+            </td>;
+          })}
+        </tr>)}</tbody>
+      </table>
+    </div> : <p>No games were returned for the available schedule rows.</p>}
+  </section>;
 }
 
 type GameGridProps = {
@@ -912,6 +961,11 @@ function GameGridInternal({
     workload: { snapshot: goalieWorkload ?? null, reader: goalieWorkloadReader, seasonId: currentSeasonId,
       selectedFrom: format(new Date(dates[0]), "yyyy-MM-dd"),
       selectedThrough: format(addDays(new Date(dates[0]), mode === "10-Day-Forecast" ? 9 : 6), "yyyy-MM-dd") } };
+  const partialSchedule = !goalieView && !currentLoading && !selectedCalendar.error && !selectedScheduleReady
+    ? <KnownScheduleGrid rows={currentSchedule} days={scheduleDays} start={dates[0]}
+        coveredDates={selectedCalendar.coveredDates} teams={teams} excludedDays={excludedDays}
+        hidePreseason={hidePreseason} />
+    : null;
   const goalieTableStyle = goalieView ? {
     "--goalie-table-width": `${(isMobile ? 72 : 104) + (scheduleDays.length + (isMobile && mode === "10-Day-Forecast" ? 0 : 3)) * 80}px`,
     "--goalie-team-width": `${isMobile ? 72 : 104}px`,
@@ -1019,7 +1073,7 @@ function GameGridInternal({
                     setHidePreseason={setHidePreseason}
                   />
                   <tbody>
-                    {!selectedScheduleReady ? <LoadingRows columns={1 + scheduleDays.length + 3} waiting={currentLoading} rowHeight={34} /> : <>
+                    {!selectedScheduleReady ? (partialSchedule ? <tr><td colSpan={1 + scheduleDays.length + (mode === "10-Day-Forecast" ? 0 : 3)}>{partialSchedule}</td></tr> : <LoadingRows columns={1 + scheduleDays.length + 3} waiting={currentLoading} rowHeight={34} />) : <>
                     <TotalGamesPerDayRow
                       games={regularNumGamesPerDay}
                       excludedDays={excludedDays}
@@ -1419,6 +1473,7 @@ function GameGridInternal({
             <div className={styles.desktopMasterSection}>
               <div className={styles.scheduleGridContainer}>
                 <DesktopMasterTable
+                  partialSchedule={partialSchedule}
                   scheduleReady={selectedScheduleReady}
                   scheduleLoading={currentLoading}
                   fourWeekLoading={fourWeekLoading}
@@ -1470,6 +1525,7 @@ function GameGridInternal({
                 <div className={styles.scheduleGridContainer}>
                     {orientation === "vertical" ? (
                     <TransposedGrid
+                      partialSchedule={partialSchedule}
                       scheduleReady={selectedScheduleReady}
                       scheduleLoading={currentLoading}
                       sortedTeams={sortedTeams}
@@ -1517,7 +1573,7 @@ function GameGridInternal({
                           key={dates[0]}
                           className={styles.fadeEnterActive}
                         >
-                          {!selectedScheduleReady ? <LoadingRows columns={1 + scheduleDays.length + 3} waiting={currentLoading} rowHeight={44} /> : <>
+                          {!selectedScheduleReady ? (partialSchedule ? <tr><td colSpan={1 + scheduleDays.length + 3}>{partialSchedule}</td></tr> : <LoadingRows columns={1 + scheduleDays.length + 3} waiting={currentLoading} rowHeight={44} />) : <>
                           <TotalGamesPerDayRow
                             games={regularNumGamesPerDay}
                             excludedDays={excludedDays}
