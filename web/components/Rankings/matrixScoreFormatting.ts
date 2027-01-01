@@ -7,6 +7,8 @@ export function formatPercentileScore(value: number | null) {
 
 export function getScoreTileTone(percentile: number | null) {
   if (percentile == null || !Number.isFinite(percentile)) return styles.scoreToneMuted;
+  // Match the displayed whole percentile, without changing any stored score or rank.
+  percentile = Math.round(percentile);
   if (percentile >= 95) return styles.scoreTonePeak;
   if (percentile >= 90) return styles.scoreToneElite;
   if (percentile >= 80) return styles.scoreToneStrong;

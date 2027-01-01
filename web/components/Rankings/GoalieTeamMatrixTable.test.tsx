@@ -816,3 +816,10 @@ describe("C8 team percentile display",()=>{
     expect(JSON.stringify(fixture)).toBe(before);
   });
 });
+
+
+it("T56 gives truthful PP unit coverage, not a guarantee; leaves 5v5 wording intact",()=>{
+  render(<TeamMatrixTable payload={teamPayload} isLoading={false} selectedTeam="TST" onSelectTeam={vi.fn()} onSortMetric={vi.fn()} onPageChange={vi.fn()} onPageSizeChange={vi.fn()}/>);
+  expect(screen.getByLabelText(/PP1\/PP2 Share.*Recorded PP unit usage; 20 games with a recorded share; latest 2026-06-13. Full coverage not verified\./)).toBeTruthy();
+  expect(screen.getByLabelText(/Fwd Top Load.*Line usage complete; 20 resolved games/)).toBeTruthy();
+});

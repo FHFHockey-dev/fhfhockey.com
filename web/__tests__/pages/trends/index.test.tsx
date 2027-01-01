@@ -467,6 +467,25 @@ describe("Trends dashboard", () => {
     pressed(within(screen.getByRole("group",{name:"Highlight a line"})).getByRole("button",{name:"SJS"}));
     expect(searchFixture.calls.map(call=>call[6])).toEqual([8,8]);
   });
+  it("T56 return after an abandoned pending suggestion requests players again without stale navigation", async () => {
+    vi.useFakeTimers();fixtureNineTeams();
+    render(<TrendsDashboardPage initialDate="2026-04-08" />);
+    const field=screen.getByRole("combobox",{name:"Search players and teams"});
+    const old=deferredPlayerReply();
+    searchFixture.reply=()=>old.promise;
+    act(()=>field.focus());
+    fireEvent.change(field,{target:{value:"san jose"}});
+    await act(async()=>{await vi.advanceTimersByTimeAsync(200);});
+    act(()=>screen.getByRole("tab",{name:"Skaters"}).focus());
+    await act(async()=>{old.resolve({data:[fakePlayer(99801,"Stale Sample")],error:null});});
+    expect(screen.queryByRole("listbox")).toBeNull();
+    searchFixture.reply=()=>Promise.resolve({data:[fakePlayer(99802,"San Jose New")],error:null});
+    act(()=>field.focus());
+    await act(async()=>{await vi.advanceTimersByTimeAsync(200);});
+    expect(within(screen.getByRole("listbox")).getAllByRole("option").map(x=>x.textContent)).toEqual(["San Jose Sharks · SJS · Team", "San Jose New · FA · C · Player"]);
+    expect(routerFixture.push).not.toHaveBeenCalled();
+    expect(searchFixture.calls.map(call=>call[6])).toEqual([8,8]);
+  });
   it("T30 R2 late abandoned submit cannot reopen after newer successful team choice", async () => {
     vi.useFakeTimers();fixtureNineTeams();
     render(<TrendsDashboardPage initialDate="2026-04-08" />);

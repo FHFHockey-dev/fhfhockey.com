@@ -513,6 +513,10 @@ function WorkstationMethodologyPanel({
         <strong>{active.label}</strong>
       </summary>
       <div className={styles.methodologyPopover}>
+        <button type="button" className={styles.methodologyClose} onClick={(event) => {
+          const details = event.currentTarget.closest("details");
+          if (details) { details.open = false; details.querySelector("summary")?.focus(); }
+        }}>Close methodology</button>
         <section>
           <h2>Ranking Legend</h2>
           {filters.entity === "skaters" ? <p>{SKATER_ROLE_WINDOW_HELP}</p> : null}

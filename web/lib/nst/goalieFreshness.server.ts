@@ -90,13 +90,16 @@ export async function readGoalieFreshness(input: {
       const days=await lateCoverage;
       for (const day of days) {
         if (day.state === "unknown") {
-          result.warnings.push(`${day.date} goalie table coverage unknown (game finality or WGO evidence).`);
+          result.warnings.push(day.unconfirmedNoGames ? `${day.date} day without games not confirmed today.` : `${day.date} goalie table coverage unknown (game finality or WGO evidence).`);
           if (result.status === "healthy") result.status="unknown";
           continue;
         }
         if (day.state !== "played") continue;
         const pairs = day.pairs.filter(pair => pair.state !== "present");
-        for (const pair of pairs) result.warnings.push(`${day.date} ${pair.dataset}: ${pair.state}${day.age >= 9 ? "; no more automatic tries" : ""}.`);
+        for (const pair of pairs) {
+          const wording = pair.state === "missing" && /^(pp|pk)/.test(pair.dataset) ? "empty; can be correct" : pair.state;
+          result.warnings.push(`${day.date} ${pair.dataset}: ${wording}${day.age >= 9 ? "; no more automatic tries" : ""}.`);
+        }
         if (pairs.length && result.status === "healthy") result.status = "warning";
       }
       return withProgress(result);

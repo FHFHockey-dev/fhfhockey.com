@@ -37,6 +37,7 @@ function BucketCard({ bucket }: { bucket: DeploymentTierBucket }) {
         </div>
         <strong>{formatSkaterPercentile(bucket.averagePercentile)}</strong>
       </header>
+      {bucket.playerCount === 1 && (bucket.averagePercentile != null || topMetrics.length > 0) ? <p>One player: these averages are that player&apos;s values.</p> : null}
       <dl>
         <div>
           <dt>Players</dt>

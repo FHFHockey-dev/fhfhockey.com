@@ -204,7 +204,9 @@ function TeamMetricCell({
     cell.percentile == null ? null : `Percentile ${percentileLabel}`,
     peerCaution,
     column.lowerIsBetter ? "Lower raw values are better" : null,
-    unitCoverage
+    unitCoverage && column.metricKey === "pp1_pp2_usage_share"
+      ? `Recorded PP unit usage; ${unitCoverage.games} games with a recorded share; latest ${unitCoverage.latestDate ?? "none"}. Full coverage not verified.`
+      : unitCoverage
       ? `Line usage ${
           unitCoverage.status === "complete"
             ? "complete"

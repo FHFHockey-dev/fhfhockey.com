@@ -1241,3 +1241,12 @@ it("CW1604 includes the exact served scope, denominator and caveats in every col
   expect(help("P/60")).toContain("Selected: Min 2 GP · Min 0:00 TOI");
   expect(help("P/60")).not.toContain("Min 10 GP");
 });
+
+it("T56 gives the SAX% column dedicated width without changing column order",()=>{
+  const columns=getDefaultMatrixMetricColumns({strength:"5v5"});
+  const fixture={...payload,rows:[],selectedPlayerId:null,meta:{...payload.meta,rowCount:0,totalRankedRows:0,metricGroups:MATRIX_METRIC_GROUPS,metricColumns:columns}};
+  const {container}=render(<PlayerMatrixTable payload={fixture} isLoading={false} selectedPlayerId={null} density="compact" onSelectPlayer={vi.fn()} onSortMetric={vi.fn()} onPageChange={vi.fn()} onPageSizeChange={vi.fn()}/>);
+  const sax=container.querySelector('col[data-metric="sax_percentage"]');
+  expect(sax).toBeTruthy();
+  expect([...container.querySelectorAll('col[data-metric]')].map(col=>col.getAttribute('data-metric'))).toEqual(columns.map(column=>column.metricKey));
+});

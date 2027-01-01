@@ -2223,6 +2223,16 @@ describe("RankingsPage interactions", () => {
     expect(screen.queryByText(/Applied minimum/)).toBeNull();
   });
 
+  it("T56 methodology has an accessible close control that returns focus",()=>{
+    render(<RankingsPage/>);
+    const summary=screen.getByText("Legend & Methodology").closest("summary")!;
+    fireEvent.click(summary);
+    const panel=summary.closest("details")!;
+    expect(panel.open).toBe(true);
+    fireEvent.click(screen.getByRole("button",{name:"Close methodology"}));
+    expect(panel.open).toBe(false);
+    expect(document.activeElement).toBe(summary);
+  });
   it("T28 keeps unrelated Trending methodology markup unchanged", () => {
     routerState.query={season:"20252026",tab:"trending"};
     render(<RankingsPage />);
@@ -2252,7 +2262,7 @@ describe("RankingsPage interactions", () => {
     expect(screen.getByRole("heading", { name: "Comparison Context" })).toBeTruthy();
     expect(screen.queryByText(/\d+ GP.*(?:low|medium|high) confidence/)).toBeNull();
     expect(within(screen.getByRole("complementary", { name: "Comparison context" })).getAllByText(/GP.*Meets selected minimums/).length).toBeGreaterThan(0);
-    expect(screen.getByText("TOI Up: TOI/G up +50s from last 20 to last 5.")).toBeTruthy();
+    expect(screen.getByText("TOI Up (per game): TOI/G up +50s from last 20 to last 5.")).toBeTruthy();
     expect(swrMock).toHaveBeenCalledWith(
       expect.stringMatching(
         /^\/api\/v1\/contextual-rankings\/comparison\?.*player_ids=1/,
@@ -2398,6 +2408,18 @@ describe("RankingsPage interactions", () => {
     );
   });
 
+  it("T56 single-player deployment tier explicitly labels the average as one player's value",()=>{
+    const bucket=deploymentTiersPayload.sections[0].buckets[0];
+    const original=structuredClone(bucket);
+    bucket.playerCount=1;
+    bucket.topPlayer={...bucket.topPlayer!,percentile:bucket.averagePercentile!};
+    bucket.metricAverages=bucket.metricAverages.map(metric=>({...metric,qualifiedCount:1}));
+    try {
+      routerState.query={tab:"deployment_tiers"};
+      render(<RankingsPage/>);
+      expect(screen.getByText("One player: these averages are that player's values.")).toBeTruthy();
+    } finally { Object.assign(bucket,original); }
+  });
   it("renders live deployment tier summaries and keeps unsupported analytics planned", () => {
     routerState.query = { tab: "deployment_tiers" };
     const { rerender } = render(<RankingsPage />);

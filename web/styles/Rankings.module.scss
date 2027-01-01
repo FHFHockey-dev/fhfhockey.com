@@ -780,21 +780,32 @@ $border-strong: rgba(v.$primary-color, 0.36);
 }
 
 .methodologyPopover {
-  position: absolute;
+  position: fixed;
+  top: 16px;
+  left: 0;
   right: 0;
-  z-index: 40;
+  margin-inline: auto;
+  z-index: v.$z-desktop-overlay;
   display: grid;
   grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr);
   gap: 14px;
   min-width: 0;
   width: min(620px, calc(100vw - 48px));
-  max-height: min(520px, calc(100vh - 180px));
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
   overflow: auto;
   border: 1px solid $border-strong;
   border-radius: v.$radius-md;
   padding: 12px;
   background: $surface-flat;
   box-shadow: v.$shadow-panel-hover;
+}
+
+.methodologyClose {
+  @include page-button;
+  grid-column: 1 / -1;
+  justify-self: end;
+  padding: 5px 10px;
 }
 
 .results {
@@ -2007,6 +2018,15 @@ td.stickyPlayerCell {
   line-height: 1;
 }
 
+.saxMetricColumn {
+  width: 64px; // fits the full word "available" at the existing missing-value size
+}
+
+.saxMetricCell .matrixMissingValue {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
 .metricValueLine {
   color: v.$text-primary; // $text-soft at 88% opacity was 3.9–4.4:1 on tinted tiles
   font-size: 8px;
@@ -3077,8 +3097,6 @@ td.stickyPlayerCell {
   }
 
   .methodologyPopover {
-    left: 0;
-    right: auto;
     grid-template-columns: 1fr;
     width: min(560px, calc(100vw - 40px));
   }

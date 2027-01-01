@@ -469,3 +469,16 @@ it("uses exact shot-window peer counts for display without changing numerical op
   expect(signal(5).evidence).toBe("Shot Attempts/60 percentile: 99% in the last 5, N/A in all of the last 12 games. Peer count unknown.");
   for(let id=1;id<=5;id++) expect(signal(id).evidence).not.toMatch(/50\.2 points|part of this window/);
 });
+
+
+it("T56 displayed non-skater delta agrees with the one-decimal endpoints while exact delta survives",()=>{
+  const current=81.04, baseline=50.06;
+  const signals=buildOpportunitySignals({toiTrend:{seasonSeconds:null,last20Seconds:null,last10Seconds:null,last5Seconds:null,deltaLast5VsLast20Seconds:null}, metrics:[{metricKey:"shot_attempts_per_60",label:"Shot Attempts/60",shortLabel:"Shot Attempts/60",season:null,last10:null,last5:{value:10,formattedValue:"10.00",percentile:current,rank:1},last20:{value:9,formattedValue:"9.00",percentile:baseline,rank:2},deltaLast5VsLast20:current-baseline,deltaLast5VsSeason:null}]});
+  expect(signals[0].evidence).toContain("+30.9 points. 50.1% over");
+  expect(signals[0].delta).toBe(current-baseline);
+});
+
+it("T56 a peer group of one uses singular and suppresses its percentile",()=>{
+  const signals=buildOpportunitySignals({toiTrend:{seasonSeconds:null,last20Seconds:null,last10Seconds:null,last5Seconds:null,deltaLast5VsLast20Seconds:null}, metrics:[{metricKey:"shot_attempts_per_60",label:"Shot Attempts/60",shortLabel:"Shot Attempts/60",season:null,last10:null,last5:{value:10,formattedValue:"10.00",percentile:81,rank:1},last20:{value:9,formattedValue:"9.00",percentile:50,rank:2},deltaLast5VsLast20:31,deltaLast5VsSeason:null}],skaterPeerCounts:new Map([["shot_attempts_per_60",{last20:1,last5:12}]])});
+  expect(signals[0].evidence).toContain("N/A in up to 20 games. Only 1 peer (last 20).");
+});

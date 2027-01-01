@@ -356,6 +356,9 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate, initialVi
   const [activeIndex, setActiveIndex] = useState(-1);
   const [unresolvedTeam, setUnresolvedTeam] = useState<{ entity: string; category: TrendCategoryId } | null>(null);
   const searchIntent = useRef(0);
+  const resolvedPlayerQuery = useRef<string | null>(null);
+  const searchAbandoned = useRef(false);
+  const [suggestionRetry, setSuggestionRetry] = useState(0);
   const teamSuggestions = useMemo(() => {
     const term = query.trim().toLowerCase();
     if (term.length < 2) return [];
@@ -374,6 +377,7 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate, initialVi
   const searchFormRef = useRef<HTMLFormElement | null>(null);
   // Closing an interaction also invalidates its pending async replies, without modifying the requests.
   const abandonSearch = useCallback(() => {
+    searchAbandoned.current = true;
     searchIntent.current += 1;
     setSearchLoading(false);
     setShowSuggestions(false);
@@ -707,6 +711,7 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate, initialVi
         })) as PlayerSearchRow[];
 
         if (cancelled || intent !== searchIntent.current) return;
+        resolvedPlayerQuery.current = q;
         setSuggestions(mapped);
       } catch (err) {
         if (cancelled || intent !== searchIntent.current) return;
@@ -716,7 +721,7 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate, initialVi
     }, 200);
 
     return () => { cancelled = true; clearTimeout(handle); };
-  }, [query]);
+  }, [query, suggestionRetry]);
 
   const handleSearch = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -725,6 +730,7 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate, initialVi
     setSearchLoading(true);
     setSearchError(null);
     setSuggestions([]);
+    resolvedPlayerQuery.current = null;
     const intent = ++searchIntent.current;
     setUnresolvedTeam(null);
 
@@ -760,6 +766,7 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate, initialVi
         return;
       }
 
+      resolvedPlayerQuery.current = trimmedQuery;
       setSuggestions(mapped);
       setShowSuggestions(true);
       setActiveIndex(-1);
@@ -1251,6 +1258,8 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate, initialVi
                           value={query}
                           onChange={(event) => {
                             searchIntent.current += 1;
+                            resolvedPlayerQuery.current = null;
+                            searchAbandoned.current = false;
                             setQuery(event.target.value);
                             setSuggestions([]);
                             setSearchError(null);
@@ -1260,9 +1269,13 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate, initialVi
                             setShowSuggestions(event.target.value.trim().length >= 2);
                           }}
                           onKeyDown={handleSearchKeyDown}
-                          onFocus={() =>
-                            setShowSuggestions(searchChoices.length > 0)
-                          }
+                          onFocus={() => {
+                            const term = query.trim();
+                            const retry = searchAbandoned.current && term.length >= 2 && resolvedPlayerQuery.current !== term;
+                            searchAbandoned.current = false;
+                            if (retry) setSuggestionRetry(value => value + 1);
+                            setShowSuggestions(retry || searchChoices.length > 0);
+                          }}
                           className={styles.searchInput}
                         />
                         {searchExpanded && (

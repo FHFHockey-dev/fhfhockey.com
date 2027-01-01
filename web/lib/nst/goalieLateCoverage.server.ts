@@ -11,7 +11,7 @@ const abbrev = (value:unknown):string|null => {
   return typeof code==="string" && /^[A-Z]{2,3}$/.test(code) ? code : null;
 };
 const isCore = (d: GoalieDataset) => !/^(pp|pk)/.test(d);
-export type LateGoalieDay = { date: string; age: number; state: "played" | "unknown" | "no_games"; goalies: Set<number>; pairs: Array<{dataset: GoalieDataset; state: "missing" | "partial" | "present" | "unknown"}> };
+export type LateGoalieDay = { date: string; age: number; state: "played" | "unknown" | "no_games"; unconfirmedNoGames?: true; goalies: Set<number>; pairs: Array<{dataset: GoalieDataset; state: "missing" | "partial" | "present" | "unknown"}> };
 type Game = GameFinalityInput & { id: number; date: string; seasonId:number; type:number; homeTeamId:number; awayTeamId:number; home:unknown; away:unknown };
 type Wgo = { goalie_id:number; game_id:number; date:string; season_id:number; games_played:number; home_road:string; team_abbreviation:string };
 type Nst = { player_id:number; date_scraped:string; season:number };
@@ -92,7 +92,9 @@ export async function readLateGoalieCoverage(client: SupabaseClient, season:numb
       const fullyCovered=valid&&g.every(game=>["H","R"].every(side=>appearances.some(r=>r.game_id===game.id&&r.home_road===side)));
       for(const r of appearances)goalies.add(r.goalie_id);
       const state:LateGoalieDay["state"]=!fullyCovered||goalies.size!==appearances.length?"unknown":g.length?"played":excluded.length||scheduleCounts.get(date)===0?"no_games":"unknown";
-      return {date,age:1+(yesterday-goalieDateMillis(date))/DAY,state,goalies,pairs:GOALIE_DATASETS.map((dataset,i)=>{
+      return {date,age:1+(yesterday-goalieDateMillis(date))/DAY,state,goalies,
+        ...(state === "unknown" && dualAbsent.includes(date) && !scheduleCounts.has(date) ? {unconfirmedNoGames: true as const} : {}),
+        pairs:GOALIE_DATASETS.map((dataset,i)=>{
         const source=nst[i], rows=source?.rows.filter(r=>r.date_scraped===date)??[], actual=new Set(rows.map(r=>r.player_id));
         const status=state!=="played"||!source?.complete||rows.some(r=>!Number.isSafeInteger(r.player_id)||r.player_id<=0||r.season!==season)||actual.size!==rows.length?"unknown"
           : !rows.length?"missing":!latePageMatches(dataset,goalies,[...actual])?"partial":"present";

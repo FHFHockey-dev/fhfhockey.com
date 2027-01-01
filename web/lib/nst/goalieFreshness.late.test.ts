@@ -37,7 +37,8 @@ describe("T48 persisted ten-table report",()=>{
     const warning=r.warnings.join("\n");
     expect(warning).toContain("2027-01-01 5v5Counts");expect(warning).toContain("no more automatic tries");
     expect(warning).toContain("2027-01-02 5v5Rates");expect(warning).toContain("partial");
-    expect(warning).toContain("2027-01-08 ppCounts");expect(warning).not.toContain("2027-01-09 ppRates");
+    expect(warning).toContain("2027-01-08 ppCounts: empty; can be correct.");
+    expect(r.status).toBe("unknown");expect(warning).not.toContain("2027-01-09 ppRates");
   });
   it("failed read is explicitly unknown, not a missing row; unknown game not falsely called played",async()=>{
     const f=fixture();f.errors.add(tables[7]);f.rows.games[0].game_state="LIVE";
@@ -48,7 +49,8 @@ describe("T48 persisted ten-table report",()=>{
   it("dual absent game and WGO without positive calendar proof is not a known free day",async()=>{
     const f=fixture();f.rows.games=f.rows.games.filter(x=>x.date!==dates[0]);f.rows.wgo_goalie_stats=f.rows.wgo_goalie_stats.filter(x=>x.date!==dates[0]);
     const r=await read(f.client);
-    expect(r.warnings.join("\n")).toContain(dates[0]+" goalie table coverage unknown");
+    expect(r.warnings.join("\n")).toContain(dates[0]+" day without games not confirmed today");
+    expect(r.status).toBe("unknown");
   });
 
   it("later-civil-day complete 32-club receipt with an explicit empty key positively clears the historical no-game day",async()=>{

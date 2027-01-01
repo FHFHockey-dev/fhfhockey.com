@@ -286,6 +286,7 @@ describe("CW994 workspace readiness reasons and direct actions", () => {
     expect(yellow).toBe(false);
     if (firstUnlimited) {
       expect(row.textContent).toContain("No limit");
+      expect(within(body).getByText("No limit in this period.")).toBeTruthy();
       expect(number).toBeNull();
       fireEvent.click(within(body).getByRole("button", { name: "More add rules" }));
       await waitFor(() => expect(document.activeElement?.closest("#rso-acquisition-rules")).toBeTruthy());

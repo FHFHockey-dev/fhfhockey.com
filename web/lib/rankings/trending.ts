@@ -446,10 +446,11 @@ function buildShotVolumeOpportunitySignal(
   const caveats = skaterPeerCounts ? (["last20", "last5"] as const).flatMap(window => {
     const peers = counts?.[window];
     return knownPeers(peers)
-      ? (peers < 10 ? [`Only ${peers} peers (${window === "last20" ? "last 20" : "last 5"}).`] : [])
+      ? (peers < 10 ? [`Only ${peers} ${peers === 1 ? "peer" : "peers"} (${window === "last20" ? "last 20" : "last 5"}).`] : [])
       : ["Peer count unknown."];
   }) : [];
   const suffix = caveats.length ? " " + Array.from(new Set(caveats)).join(" ") : "";
+  const shownDifference = Number((metric.last5?.percentile ?? NaN).toFixed(1)) - Number((metric.last20?.percentile ?? NaN).toFixed(1));
   return {
     type: "shot_volume_spike",
     label: "Shot Volume Spike",
@@ -466,7 +467,7 @@ function buildShotVolumeOpportunitySignal(
     delta: metric.deltaLast5VsLast20,
     evidence: skaterPeerCounts
       ? `${metric.shortLabel} percentile: ${display("last5")} in the last 5, ${display("last20")} ${describeShortLast20(last20GamesByMetric?.get(metric.metricKey))}.${suffix}`
-      : `${metric.shortLabel} percentile ${formatSigned(metric.deltaLast5VsLast20)} points. ${display("last20")} over ${describeLast20(last20GamesByMetric?.get(metric.metricKey))}, ${display("last5")} over the last 5. The last-5 window is part of this window.`,
+      : `${metric.shortLabel} percentile ${formatSigned(Number.isFinite(shownDifference) ? shownDifference : metric.deltaLast5VsLast20)} points. ${display("last20")} over ${describeLast20(last20GamesByMetric?.get(metric.metricKey))}, ${display("last5")} over the last 5. The last-5 window is part of this window.`,
   };
 }
 

@@ -120,7 +120,7 @@ function opportunityLabel(
   if (!signal) {
     return "Trending sample found, but no material opportunity-change signal.";
   }
-  return `${signal.label}: ${signal.evidence}`;
+  return `${signal.label}${signal.type === "toi_up" || signal.type === "usage_drop" ? " (per game)" : ""}: ${signal.evidence}`;
 }
 
 export default function ComparisonSummaryPanel({

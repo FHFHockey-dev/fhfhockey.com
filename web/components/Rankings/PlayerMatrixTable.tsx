@@ -207,7 +207,7 @@ function MatrixMetricCell({
   }
 
   return (
-    <td className={styles.matrixMetricScoreCell}>
+    <td className={`${styles.matrixMetricScoreCell}${cell.metricKey === "sax_percentage" ? " " + styles.saxMetricCell : ""}`}>
       {showValue ? (
         <span
           className={`${styles.metricValueTile} ${toneClass}${cell.availabilityState !== "planned" && (unavailable || cell.formattedValue == null) ? " " + styles.matrixMissingValue : ""}`}
@@ -570,6 +570,10 @@ export default function PlayerMatrixTable({
         <table
           className={`${styles.matrixTable} ${density === "compact" ? styles.matrixCompact : ""}`}
         >
+          {payload?.meta.metricColumns.some(column => column.metricKey === "sax_percentage") ? <colgroup>
+            <col span={4} />
+            {payload.meta.metricColumns.map(column => <col key={column.metricKey} data-metric={column.metricKey} className={column.metricKey === "sax_percentage" ? styles.saxMetricColumn : undefined} />)}
+          </colgroup> : null}
           <thead>
             <tr>
               <th
