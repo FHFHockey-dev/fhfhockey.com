@@ -23,6 +23,7 @@ import { formatCaveats } from "./caveatLabels";
 import ScoreText from "./ScoreText";
 import ScrollRegion from "./ScrollRegion";
 import { matrixRankBasis } from "./skaterRankBasis";
+import {matrixMethodologyFilters, methodologyHeaderText, skaterMetricMethodology, type SkaterMethodologyFilters} from "./skaterMetricMethodology";
 
 import styles from "styles/Rankings.module.scss";
 
@@ -41,6 +42,7 @@ type PlayerMatrixTableProps = {
   displayMode?: RankingsFilterState["displayMode"];
   density?: RankingsFilterState["density"];
   rankMode?: RankDisplayMode;
+  methodologyFilters?: SkaterMethodologyFilters;
 };
 
 const SCORE_TILE_LEGEND = [
@@ -242,14 +244,18 @@ function MatrixMetricCell({
 function metricHeaderTitle(args: {
   column: PlayerMatrixResponse["meta"]["metricColumns"][number];
   displayMode: RankingsFilterState["displayMode"];
+  payload: PlayerMatrixResponse;
+  filters: SkaterMethodologyFilters;
 }) {
   const title = args.displayMode === "metric_value"
-    ? `${args.column.fullLabel} novel score value`
+    ? `${args.column.fullLabel}. Shows the metric's value instead of its percentile or rank.`
     : args.column.tooltip;
   const definition = getContextualRankingMetricDefinition(args.column.metricKey);
-  return definition?.entityType === "skater" && ["Results", "Process", "Regression"].includes(definition.category)
+  const categoryTitle = definition?.entityType === "skater" && ["Results", "Process", "Regression"].includes(definition.category)
     ? `${definition.category}: ${title}`
     : title;
+  const contract = skaterMetricMethodology({filters:args.filters,matrixData:args.payload,metricOverride:args.column.metricKey});
+  return `${categoryTitle} | ${methodologyHeaderText(contract)}`;
 }
 
 function metricHeaderLabel(args: {
@@ -537,6 +543,7 @@ export default function PlayerMatrixTable({
   displayMode = "both",
   density = "detailed",
   rankMode,
+  methodologyFilters,
 }: PlayerMatrixTableProps) {
   const { payload, hidden: hiddenComposites } = hideUnpublishedComposites(rawPayload);
   const activeRankMode = rankMode ?? "overall";
@@ -614,7 +621,7 @@ export default function PlayerMatrixTable({
                       type="button"
                       className={styles.matrixSortButton}
                       aria-pressed={active}
-                      title={metricHeaderTitle({ column, displayMode })}
+                      title={metricHeaderTitle({ column, displayMode, payload, filters:methodologyFilters ?? matrixMethodologyFilters(payload) })}
                       onClick={() =>
                         onSortMetric(column.metricKey, nextDirection)
                       }

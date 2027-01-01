@@ -1153,7 +1153,13 @@ describe("skater matrix metric header help categories", () => {
         if (contract) expect(previous).toBe(contract.old[modeIndex]);
         return contract ? contract.new[modeIndex] : previous;
       });
-      expect(buttons.map(button => button.getAttribute("title"))).toEqual(expected);
+      expect(buttons.map(button => button.getAttribute("title")?.split(" | ")[0])).toEqual(expected.map(text => text.replace(" novel score value", ". Shows the metric's value instead of its percentile or rank.")));
+      buttons.forEach(button => {
+        const title = button.getAttribute("title") ?? "";
+        expect(title).toContain(" | Denominator:");
+        expect(title).toContain(" | Sample:");
+        expect(title).toContain(" | Applicable strengths:");
+      });
       columns.forEach((column, index) => {
         const label = displayMode === "metric_value" ? `${column.shortLabel} Val` : column.shortLabel;
         expect(buttons[index].querySelector("span")?.textContent).toBe(label + (displayMode === "metric_value" && column.lowerIsBetter ? " · lower is better" : ""));
@@ -1205,4 +1211,28 @@ describe("matrix peer presentation", () => {
     if(count<10) expect(rendered.textContent).toContain((count<5?"Very small: ":"Small: ")+count+" peers");
     expect(JSON.stringify(invented)).toBe(before);
   });
+});
+
+it("CW1604 includes the exact served scope, denominator and caveats in every column help, and uses plain Metric Value wording", () => {
+  const rowFixture = {...payload, meta: {...payload.meta, sourceQualityFlags: ["context_influenced_unadjusted_on_ice"], sourceWarnings: ["partial_source_coverage"]}};
+  const props = {payload: rowFixture, isLoading: false, selectedPlayerId: 1, onSelectPlayer: vi.fn(), onSortMetric: vi.fn(), onPageChange: vi.fn(), onPageSizeChange: vi.fn()};
+  const {container, rerender} = render(<PlayerMatrixTable {...props}/>);
+  const help = (name: string) => [...container.querySelectorAll("thead button")].find(button=>button.textContent?.startsWith(name))?.getAttribute("title") ?? "";
+  for (const metric of ["P/60", "xGA/60"]) {
+    const title = help(metric);
+    expect(title).toContain("Denominator:");
+    expect(title).toContain("Min 1 GP · Min 5:00 TOI");
+    expect(title).toContain("Applicable strengths:");
+    expect(title).toContain("Selected strength: 5V5");
+    expect(title).toContain("On-ice result, not adjusted for teammates or opponents");
+    expect(title).toContain("Partial source coverage");
+  }
+  rerender(<PlayerMatrixTable {...props} displayMode="metric_value"/>);
+  expect(help("P/60")).toContain("Shows the metric's value instead of its percentile or rank.");
+  expect(help("P/60")).not.toContain("novel score value");
+  expect(help("P/60")).toContain("Min 1 GP · Min 5:00 TOI");
+  const stale = { ...rowFixture, request: {...rowFixture.request, minGp: 10} };
+  rerender(<PlayerMatrixTable {...props} payload={stale} methodologyFilters={{tab:"rankings", season:"20252026", window:"last20", strength:"5v5", minGp:"2", minToi:"0", matrixSortMetric:"points_per_60", metric:"points_per_60"}}/>);
+  expect(help("P/60")).toContain("Selected: Min 2 GP · Min 0:00 TOI");
+  expect(help("P/60")).not.toContain("Min 10 GP");
 });

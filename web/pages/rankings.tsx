@@ -10,6 +10,7 @@ import ExperimentalToolkitPanel from "components/Rankings/ExperimentalToolkitPan
 import GoalieMatrixTable from "components/Rankings/GoalieMatrixTable";
 import { ServedRoleObservation } from "components/Rankings/SkaterRoleObservation";
 import PlayerMatrixTable from "components/Rankings/PlayerMatrixTable";
+import {skaterMetricMethodology} from "components/Rankings/skaterMetricMethodology";
 import PlayerSnapshotPanel from "components/Rankings/PlayerSnapshotPanel";
 import RankingsFilters, {
   type RankingsFilterState,
@@ -517,98 +518,7 @@ function activeMethodologySummary({
     };
   }
 
-  const metricKey =
-    filters.tab === "metric_explorer"
-      ? filters.metric
-      : (matrixData?.meta.sortMetric ?? filters.matrixSortMetric);
-  const definition =
-    explorerData?.meta.metric.key === metricKey
-      ? explorerData.meta.metric
-      : getContextualRankingMetricDefinition(metricKey);
-  const matrixSource =
-    matrixData?.meta.rankingSource === "entity_metric_rankings"
-      ? "Durable snapshot: entity_metric_rankings"
-      : matrixData?.meta.rankingSource ===
-          "fallback_rolling_player_game_metrics"
-        ? `Rolling fallback: rolling_player_game_metrics${
-            matrixData.meta.rankingSourceFallbackReason
-              ? ` (${matrixData.meta.rankingSourceFallbackReason})`
-              : ""
-          }`
-        : (matrixData?.meta.sourceTable ?? "contextual ranking snapshots");
-  const explorerSource =
-    explorerData?.meta.rankingSource === "entity_metric_rankings"
-      ? "Durable snapshot: entity_metric_rankings"
-      : explorerData?.meta.rankingSource ===
-          "fallback_rolling_player_game_metrics"
-        ? `Rolling fallback: rolling_player_game_metrics${
-            explorerData.meta.rankingSourceFallbackReason
-              ? ` (${explorerData.meta.rankingSourceFallbackReason})`
-              : ""
-          }`
-        : (explorerData?.meta.sourceTable ?? "contextual ranking snapshots");
-
-  const scopedMethodology = filters.tab === "rankings" || filters.tab === "metric_explorer";
-  const selectedFloor = (value: string) => value.trim() !== "" && Number.isInteger(Number(value)) && Number(value) >= 0 ? Number(value) : null;
-  const requestedGp = selectedFloor(filters.minGp);
-  const requestedToi = selectedFloor(filters.minToi);
-  const candidateRequest = filters.tab === "rankings" && matrixData?.success &&
-    matrixData.request.sortMetric === filters.matrixSortMetric &&
-    matrixData.meta.sortMetric === filters.matrixSortMetric &&
-    !matrixData.meta.unavailableMetrics.some(metric => metric.metricKey === filters.matrixSortMetric) &&
-    matrixData.meta.sortMetricAvailableRowCount !== 0
-    ? matrixData.request
-    : filters.tab === "metric_explorer" && explorerData?.success &&
-      explorerData.request.metric === filters.metric && explorerData.meta.metric.key === filters.metric &&
-      !explorerData.meta.unavailable
-      ? explorerData.request : undefined;
-  const servedRequest = candidateRequest &&
-    candidateRequest.season === Number(filters.season) &&
-    candidateRequest.window === filters.window && candidateRequest.strength === filters.strength &&
-    candidateRequest.minGp === requestedGp && candidateRequest.minToiSeconds === requestedToi
-      ? candidateRequest : undefined;
-  const activeMinGp = servedRequest?.minGp ?? requestedGp ?? Number(defaultMinGpForWindow(servedRequest?.window ?? filters.window));
-  const selectedDefinition = getContextualRankingMetricDefinition(filters.tab === "metric_explorer" ? filters.metric : filters.matrixSortMetric);
-  const activeMinToi = servedRequest?.minToiSeconds ?? requestedToi ??
-    (servedRequest ? definition : selectedDefinition)?.sampleRequirements?.minimumToiSeconds ?? 0;
-  const originalSample = definition?.sampleRequirements
-    ? `Min ${definition.sampleRequirements.minimumGp} GP · Min ${Math.round(definition.sampleRequirements.minimumToiSeconds / 60)}:00 TOI · ${definition.sampleRequirements.windowSource}`
-    : `Min ${filters.minGp} GP · Min ${Math.round((Number(filters.minToi) || 0) / 60)}:00 TOI`;
-
-  return {
-    label: definition?.displayName ?? metricKey,
-    denominator:
-      definition?.denominatorDescription ?? "Metric-specific denominator.",
-    methodologyVersion: definition?.methodologyVersion ?? "Source Pending",
-    sample: scopedMethodology
-      ? `${servedRequest ? "" : "Selected: "}Min ${activeMinGp} GP · Min ${formatToiClock(activeMinToi)} TOI${servedRequest ? (definition?.sampleRequirements?.windowSource ? " · " + definition.sampleRequirements.windowSource : "") : " · Strength " + (filters.strength === "all" ? "All" : filters.strength.toUpperCase())}`
-      : originalSample,
-    ...(scopedMethodology && servedRequest ? { applicableStrengths: definition?.applicableStrengthStates?.map(strength => strength === "all" ? "All" : strength.toUpperCase()).join(", ") || "Not available" } : {}),
-    source:
-      filters.tab === "rankings"
-        ? matrixSource
-        : filters.tab === "metric_explorer"
-          ? explorerSource
-          : definition && "sourceTable" in definition
-            ? (definition.sourceTable ?? "contextual ranking snapshots")
-            : matrixSource,
-    sourceQualityFlags:
-      filters.tab === "rankings"
-        ? (matrixData?.meta.sourceQualityFlags ?? [
-            ...(definition?.sourceQualityFlags ?? []),
-          ])
-        : filters.tab === "metric_explorer"
-          ? (explorerData?.meta.sourceQualityFlags ?? [
-              ...(definition?.sourceQualityFlags ?? []),
-            ])
-          : [...(definition?.sourceQualityFlags ?? [])],
-    sourceWarnings:
-      filters.tab === "rankings"
-        ? (matrixData?.meta.sourceWarnings ?? [])
-        : filters.tab === "metric_explorer"
-          ? (explorerData?.meta.sourceWarnings ?? [])
-          : [],
-  };
+  return skaterMetricMethodology({ filters, matrixData, explorerData });
 }
 
 function WorkstationMethodologyPanel({
@@ -2062,6 +1972,7 @@ export default function RankingsPage() {
                 <h2 className={styles.visuallyHidden}>Rankings Matrix</h2>
                 <PlayerMatrixTable
                   payload={displayedMatrixData}
+                  methodologyFilters={filters}
                   isLoading={matrixLoading || (!seasonReady && !seasonErrorMessage)}
                   errorMessage={
                     seasonErrorMessage ??
