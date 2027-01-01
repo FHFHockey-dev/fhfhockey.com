@@ -148,10 +148,16 @@ const formatRating = (value: number): string => value.toFixed(1);
 const formatTrend = (value: number): string =>
   `${value > 0 ? "+" : ""}${value.toFixed(1)}`;
 const formatPower = (value: number): string => value.toFixed(1);
-const formatTrendMove = (value: number): string =>
-  Math.abs(value) < 0.05
-    ? "—"
-    : `${value > 0 ? "▲" : "▼"} ${Math.abs(value).toFixed(1)}`;
+const formatTrendMove = (value: number | null): string =>
+  value == null || !Number.isFinite(value)
+    ? "N/A"
+    : Math.abs(value) < 0.05
+      ? "0.0"
+      : `${value > 0 ? "▲" : "▼"} ${Math.abs(value).toFixed(1)}`;
+const formatTrendTitle = (value: number | null): string =>
+  value == null || !Number.isFinite(value)
+    ? "Trend unavailable: no validated earlier comparison"
+    : `Trend ${formatTrend(value)} versus the team's previous 10-snapshot average`;
 const formatSos = (value: number | null): string =>
   typeof value === "number" && !Number.isNaN(value)
     ? `${(value * 100).toFixed(1)}%`
@@ -672,7 +678,8 @@ export const TeamPowerRankingsPage: NextPage<PageProps> = ({
     return styles.sosNeutral;
   };
 
-  const getTrendClass = (value: number): string => {
+  const getTrendClass = (value: number | null): string => {
+    if (value == null || !Number.isFinite(value)) return styles.trendNeutral;
     if (value > 0.5) return styles.trendPositive;
     if (value < -0.5) return styles.trendNegative;
     return styles.trendNeutral;
@@ -1438,7 +1445,7 @@ export const TeamPowerRankingsPage: NextPage<PageProps> = ({
                               className={`${styles.trendMove} ${getTrendClass(
                                 team.trend10
                               )}`}
-                              title={`Trend ${formatTrend(team.trend10)} versus the team's previous 10-snapshot average`}
+                              title={formatTrendTitle(team.trend10)}
                             >
                               {formatTrendMove(team.trend10)}
                             </span>
@@ -1477,7 +1484,7 @@ export const TeamPowerRankingsPage: NextPage<PageProps> = ({
                               className={`${styles.trendMove} ${getTrendClass(
                                 team.trend10
                               )}`}
-                              title={`Trend ${formatTrend(team.trend10)} versus the team's previous 10-snapshot average`}
+                              title={formatTrendTitle(team.trend10)}
                             >
                               {formatTrendMove(team.trend10)}
                             </span>

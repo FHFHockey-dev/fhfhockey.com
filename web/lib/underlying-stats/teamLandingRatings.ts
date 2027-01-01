@@ -37,7 +37,9 @@ type TrendCacheEntry = {
 
 export { computeTrendOverridesFromHistory };
 
-export type UnderlyingStatsLandingRating = TeamRating & {
+export type UnderlyingStatsLandingRating = Omit<TeamRating, "trend10"> & {
+  /** Null unless the landing reader has a dated, earlier comparison. */
+  trend10: number | null;
   sos: number | null;
   luckPdo: number | null;
   luckPdoZ: number | null;
@@ -215,6 +217,38 @@ export const deriveTeamFormContextForDate = async (
   return overrides;
 };
 
+const isRealLandingDate = (value: string): boolean => {
+  if (!isValidIsoDate(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+};
+
+/**
+ * The shared history reader supplies a zero when it has only one played
+ * snapshot. Qualify comparison evidence here, without changing that reader
+ * or the rating writer. Its delta may use up to ten prior snapshots; keep
+ * that exact delta, rather than recomputing from the shorter display series.
+ */
+const landingTrend = (
+  rating: TeamRating,
+  context: TeamFormContext | undefined,
+  comparisonDate?: string
+): number | null => {
+  if (!context || !Number.isFinite(context.trendDelta) ||
+      !isRealLandingDate(rating.date) ||
+      (comparisonDate !== undefined && comparisonDate !== rating.date)) return null;
+  const sourceDate = rating.sourceThroughDate;
+  if (sourceDate != null && (!isRealLandingDate(sourceDate) || sourceDate > rating.date)) return null;
+  const points = context.trendSeries;
+  if (points.length < 2 || points.some((point, index) =>
+    !isRealLandingDate(point.date) || !Number.isFinite(point.value) ||
+    point.date > rating.date || (index > 0 && points[index - 1]!.date >= point.date)
+  )) return null;
+  const latest = points[points.length - 1]!;
+  if (sourceDate != null && latest.date !== sourceDate) return null;
+  return context.trendDelta;
+};
+
 export const fetchUnderlyingStatsLandingRatings = async (
   date: string
 ): Promise<UnderlyingStatsLandingRating[]> => {
@@ -244,19 +278,12 @@ export const fetchUnderlyingStatsLandingRatings = async (
     )
   ]);
 
-  const trendOverrides = new Map(
-    Array.from(formContextByTeam.entries()).map(([teamAbbr, context]) => [
-      teamAbbr,
-      context.trendDelta
-    ])
-  );
-
   return mergeUnderlyingStatsLandingRatings({
     baseRatings,
     formContextByTeam,
     ratingHistoryByTeam,
     specialTeamsByTeam,
-    trendOverrides,
+    comparisonDate: date,
     scheduleStrengthByTeam
   });
 };
@@ -266,14 +293,14 @@ export const mergeUnderlyingStatsLandingRatings = ({
   formContextByTeam,
   ratingHistoryByTeam,
   specialTeamsByTeam,
-  trendOverrides,
+  comparisonDate,
   scheduleStrengthByTeam
 }: {
   baseRatings: TeamRating[];
   formContextByTeam?: Map<string, TeamFormContext>;
   ratingHistoryByTeam?: Map<string, TeamRatingNarrativeSnapshot[]>;
   specialTeamsByTeam?: Map<string, UnderlyingStatsTeamSpecialTeamsContext>;
-  trendOverrides: Map<string, number>;
+  comparisonDate?: string;
   scheduleStrengthByTeam: Map<string, UnderlyingStatsTeamScheduleStrength>;
 }): UnderlyingStatsLandingRating[] => {
   const mergedRatings = baseRatings.map((rating) => {
@@ -306,7 +333,7 @@ export const mergeUnderlyingStatsLandingRatings = ({
       sosPast: scheduleStrength?.past?.sos ?? null,
       sosPastRank: scheduleStrength?.past?.rank ?? null,
       sosSnapshotDate: scheduleStrength?.snapshotDate ?? null,
-      trend10: trendOverrides.get(rating.teamAbbr) ?? rating.trend10,
+      trend10: landingTrend(rating, formContext, comparisonDate),
       trendSeries: formContext?.trendSeries ?? [],
       varianceFlag: formContext?.varianceFlag ?? rating.varianceFlag
     };
@@ -339,14 +366,14 @@ export const resolveUnderlyingStatsLandingSnapshot = async ({
 
   if (
     normalizedRequestedDate &&
-    isValidIsoDate(normalizedRequestedDate) &&
+    isRealLandingDate(normalizedRequestedDate) &&
     !candidateDates.includes(normalizedRequestedDate)
   ) {
     candidateDates.push(normalizedRequestedDate);
   }
 
   availableDates.forEach((date) => {
-    if (!isValidIsoDate(date) || candidateDates.includes(date)) {
+    if (!isRealLandingDate(date) || candidateDates.includes(date)) {
       return;
     }
     candidateDates.push(date);
@@ -354,11 +381,13 @@ export const resolveUnderlyingStatsLandingSnapshot = async ({
 
   for (const candidateDate of candidateDates) {
     const ratings = await fetchRatings(candidateDate);
-    if (ratings.length > 0) {
+    const dates = new Set(ratings.map((rating) => rating.date));
+    const actualDate = dates.size === 1 ? ratings[0]?.date : undefined;
+    if (actualDate && isRealLandingDate(actualDate)) {
       return {
         dashboard: buildUnderlyingStatsLandingDashboard(ratings),
         requestedDate: normalizedRequestedDate,
-        resolvedDate: candidateDate,
+        resolvedDate: actualDate,
         ratings
       };
     }

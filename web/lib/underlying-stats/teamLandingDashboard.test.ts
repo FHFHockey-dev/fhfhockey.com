@@ -44,6 +44,17 @@ const buildTeam = (
 });
 
 describe("buildUnderlyingStatsLandingDashboard", () => {
+  it("T40 preserves unknown quadrant trend and measured zero, never lists either among movers", () => {
+    const dashboard=buildUnderlyingStatsLandingDashboard([
+      buildTeam("TOR",{trend10:null}), buildTeam("VAN",{trend10:0}),
+      buildTeam("CAR",{trend10:2}), buildTeam("PIT",{trend10:-2})
+    ]);
+    expect(dashboard.quadrant.points.map(p=>p.trend)).toEqual([null,0,2,-2]);
+    expect(dashboard.risers.map(p=>p.teamAbbr)).toEqual(["CAR"]);
+    expect(dashboard.fallers.map(p=>p.teamAbbr)).toEqual(["PIT"]);
+    expect(dashboard.quadrant.points[0]?.summary).not.toMatch(/moving up|cooling off/);
+  });
+
   it("builds quadrant points and module slices from the current ratings rows", () => {
     const dashboard = buildUnderlyingStatsLandingDashboard([
       buildTeam("CAR", {

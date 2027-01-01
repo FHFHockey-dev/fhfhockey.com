@@ -121,7 +121,7 @@ const QuadrantTooltip = ({ active, payload }: TooltipContentProps) => {
       </div>
       <div className={styles.tooltipMetrics}>
         <span>Power {point.power.toFixed(1)}</span>
-        <span>Trend {point.trend > 0 ? "+" : ""}{point.trend.toFixed(1)}</span>
+        <span>Trend {point.trend == null ? "N/A" : `${point.trend > 0 ? "+" : ""}${point.trend.toFixed(1)}`}</span>
       </div>
       <p className={styles.tooltipSummary}>{point.summary}</p>
       <ul className={styles.tooltipList}>
@@ -303,7 +303,7 @@ export default function UnderlyingStatsQuadrantMap({
           <div className={styles.selectionMetrics}>
             <span>
               <small>Trend</small>
-              <strong>{formatSigned(activePoint.trend)}</strong>
+              <strong>{activePoint.trend == null ? "N/A" : formatSigned(activePoint.trend)}</strong>
             </span>
             <span>
               <small>Off process</small>

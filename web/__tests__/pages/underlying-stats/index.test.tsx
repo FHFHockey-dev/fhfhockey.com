@@ -643,6 +643,36 @@ describe("/underlying-stats landing page", () => {
     expect(within(table).getByRole("columnheader", { name: /Why it's moving/ })).toBeTruthy();
   });
 
+  it("T40 distinguishes unknown and measured zero in both table modes and keeps unknown last in both sorts", () => {
+    render(<TeamPowerRankingsPage availableDates={["2026-04-05"]} routeStatus={routeStatus}
+      initialSnapshot={buildSnapshot([buildRating("TOR",{trend10:null}),buildRating("VAN",{trend10:0}),buildRating("CAR",{trend10:2}),buildRating("PIT",{trend10:-2})])}/>);
+    const table=screen.getByRole("table",{name:"Detailed team table"});
+    const verify=()=>{
+      expect(within(within(table).getByText("TOR").closest("tr")!).getByTitle("Trend unavailable: no validated earlier comparison").textContent).toBe("N/A");
+      expect(within(within(table).getByText("VAN").closest("tr")!).getByTitle("Trend 0.0 versus the team's previous 10-snapshot average").textContent).toBe("0.0");
+    };
+    verify();
+    fireEvent.click(screen.getByRole("tab",{name:"Simple"})); verify();
+    const trend=screen.getByRole("button",{name:/Trend/});
+    fireEvent.click(trend);
+    expect(within(within(table).getAllByRole("row").at(-1)!).getByText("TOR")).toBeTruthy();
+    fireEvent.click(trend);
+    expect(within(within(table).getAllByRole("row").at(-1)!).getByText("TOR")).toBeTruthy();
+  });
+
+  it("T40 shows unknown in the selected quadrant team while keeping the measured zero distinct", async () => {
+    render(<TeamPowerRankingsPage availableDates={["2026-04-05"]} routeStatus={routeStatus}
+      initialSnapshot={buildSnapshot([buildRating("TOR",{trend10:null}),buildRating("VAN",{trend10:0})])}/>);
+    fireEvent.click(screen.getByRole("tab",{name:"Chart"}));
+    const quadrant=screen.getByRole("region",{name:"Process quadrant"});
+    fireEvent.keyDown(await within(quadrant).findByRole("button",{name:"Pin Toronto Maple Leafs"}),{key:"Enter",code:"Enter"});
+    const selected=await within(quadrant).findByLabelText("Toronto Maple Leafs selected-team context");
+    expect(within(selected).getByText("Trend").parentElement?.textContent).toBe("TrendN/A");
+    fireEvent.keyDown(await within(quadrant).findByRole("button",{name:"Pin Vancouver Canucks"}),{key:"Enter",code:"Enter"});
+    const zero=await within(quadrant).findByLabelText("Vancouver Canucks selected-team context");
+    expect(within(zero).getByText("Trend").parentElement?.textContent).toBe("Trend0.00");
+  });
+
   it("sorts simple mode rows by trend when the trend header is clicked", () => {
     render(
       <TeamPowerRankingsPage

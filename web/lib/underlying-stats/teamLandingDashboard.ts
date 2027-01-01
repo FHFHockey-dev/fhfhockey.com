@@ -17,7 +17,7 @@ type LandingDashboardSource = {
   pkTier: 1 | 2 | 3 | null;
   ppTier: 1 | 2 | 3 | null;
   teamAbbr: string;
-  trend10: number;
+  trend10: number | null;
 };
 
 export type UnderlyingStatsLandingQuadrantPoint = {
@@ -28,7 +28,7 @@ export type UnderlyingStatsLandingQuadrantPoint = {
   summary: string;
   teamAbbr: string;
   teamName: string;
-  trend: number;
+  trend: number | null;
 };
 
 export type UnderlyingStatsLandingMover = {
@@ -168,9 +168,9 @@ const buildQuadrantSummary = ({
     pieces.push("suppresses well");
   }
 
-  if (team.trend10 >= 1.5) {
+  if (team.trend10 != null && team.trend10 >= 1.5) {
     pieces.push("moving up");
-  } else if (team.trend10 <= -1.5) {
+  } else if (team.trend10 != null && team.trend10 <= -1.5) {
     pieces.push("cooling off");
   }
 
@@ -310,13 +310,13 @@ export const buildUnderlyingStatsLandingDashboard = (
       summary: buildQuadrantSummary({ team, trustType: derived.trustType }),
       teamAbbr: team.teamAbbr,
       teamName: getTeamName(team.teamAbbr),
-      trend: Number(team.trend10.toFixed(1))
+      trend: team.trend10 == null || !Number.isFinite(team.trend10) ? null : Number(team.trend10.toFixed(1))
     };
   });
 
   const risers = takeTop(
     ratings
-      .filter((team) => team.trend10 > 0)
+      .filter((team): team is LandingDashboardSource & { trend10: number } => team.trend10 != null && Number.isFinite(team.trend10) && team.trend10 > 0)
       .map((team) => ({
         archetypes: derivedByTeam.get(team.teamAbbr)?.archetypes ?? [],
         bullets: team.narrative?.slice(0, 2) ?? [],
@@ -332,7 +332,7 @@ export const buildUnderlyingStatsLandingDashboard = (
 
   const fallers = takeTop(
     ratings
-      .filter((team) => team.trend10 < 0)
+      .filter((team): team is LandingDashboardSource & { trend10: number } => team.trend10 != null && Number.isFinite(team.trend10) && team.trend10 < 0)
       .map((team) => ({
         archetypes: derivedByTeam.get(team.teamAbbr)?.archetypes ?? [],
         bullets: team.narrative?.slice(0, 2) ?? [],

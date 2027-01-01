@@ -5,6 +5,7 @@ import {
   mergeUnderlyingStatsLandingRatings,
   resolveUnderlyingStatsLandingSnapshot
 } from "./teamLandingRatings";
+import type { TeamFormContext } from "../teamRatingsTrend";
 import type { TeamRating } from "../teamRatingsService";
 
 const buildRating = (teamAbbr: string, date: string): TeamRating => ({
@@ -33,6 +34,13 @@ const buildRating = (teamAbbr: string, date: string): TeamRating => ({
   varianceFlag: null
 });
 
+const form = (trendDelta: number, trendSeries: TeamFormContext["trendSeries"]): TeamFormContext => ({
+  currentPdo: null, currentPdoZ: null, trendDelta, trendSeries, varianceFlag: 0, varianceSeries: []
+});
+const twoPoints = (delta: number) => [
+  { date: "2026-04-03", value: 100 }, { date: "2026-04-05", value: 100 + delta }
+];
+
 const buildLandingRating = (
   teamAbbr: string,
   date: string,
@@ -40,7 +48,10 @@ const buildLandingRating = (
 ) =>
   mergeUnderlyingStatsLandingRatings({
     baseRatings: [{ ...buildRating(teamAbbr, date), ...overrides }],
-    trendOverrides: new Map(),
+
+    formContextByTeam: overrides.trend10 == null ? new Map() : new Map([[teamAbbr, form(overrides.trend10, [
+      { date: "2026-04-03", value: 100 }, { date, value: 100 + overrides.trend10 }
+    ])]]),
     scheduleStrengthByTeam: new Map()
   })[0]!;
 
@@ -144,6 +155,15 @@ describe("fetchTeamRatingHistoryForNarratives", () => {
 });
 
 describe("resolveUnderlyingStatsLandingSnapshot", () => {
+  it("T40 labels the returned snapshot date, not the requested date when the base reader already fell back", async () => {
+    const result = await resolveUnderlyingStatsLandingSnapshot({
+      requestedDate:"2026-04-05",availableDates:["2026-04-04"],
+      fetchRatings: async () => [buildLandingRating("TOR","2026-04-04")]
+    });
+    expect(result.resolvedDate).toBe("2026-04-04");
+    expect(result.ratings[0]?.trend10).toBeNull();
+  });
+
   it("falls back to the latest available date with data when the requested date is empty", async () => {
     const fetchRatings = async (date: string) => {
       if (date === "2026-04-05") {
@@ -177,6 +197,21 @@ describe("resolveUnderlyingStatsLandingSnapshot", () => {
     expect(result.dashboard.risers[0]?.teamAbbr).toBe("TOR");
   });
 
+  it("T40 never labels a noncalendar or mixed-date result as a valid snapshot", async () => {
+    const calls:string[]=[];
+    const result = await resolveUnderlyingStatsLandingSnapshot({
+      requestedDate:"2026-02-30",availableDates:["2026-04-05","2026-04-04"],
+      fetchRatings: async date => {
+        calls.push(date);
+        return date === "2026-04-05"
+          ? [buildLandingRating("TOR","2026-04-05"),buildLandingRating("VAN","2026-04-04")]
+          : [buildLandingRating("TOR","2026-04-04")];
+      }
+    });
+    expect(calls).toEqual(["2026-04-05","2026-04-04"]);
+    expect(result.resolvedDate).toBe("2026-04-04");
+  });
+
   it("returns the first valid available date when the requested date is invalid", async () => {
     const fetchRatings = async (date: string) => [
       buildLandingRating("DET", date, {
@@ -200,12 +235,44 @@ describe("resolveUnderlyingStatsLandingSnapshot", () => {
 });
 
 describe("mergeUnderlyingStatsLandingRatings", () => {
+  it("T40 never treats no, single, invalid, duplicate, future or stale comparison points as real movement", () => {
+    const date = "2026-04-05";
+    const cases: [string, TeamFormContext | undefined, number | null, string?][] = [
+      ["AAA", undefined, null],
+      ["BBB", form(0, [{date, value: 101}]), null],
+      ["CCC", form(0, twoPoints(0)), 0],
+      ["DDD", form(2, twoPoints(2)), 2],
+      ["EEE", form(-2, twoPoints(-2)), -2],
+      ["FFF", form(4, [{date, value: 100},{date, value: 104}]), null],
+      ["GGG", form(5, [{date:"2026-02-30",value:100},{date,value:105}]), null],
+      ["HHH", form(5, [{date,value:100},{date:"2026-04-06",value:105}]), null],
+      ["III", form(2, twoPoints(2)), null, "2026-04-04"],
+      ["JJJ", form(Number.NaN, twoPoints(1)), null],
+      ["KKK", form(1, [{date:"2026-04-03",value:Number.NaN},{date,value:101}]), null],
+    ];
+    const result = mergeUnderlyingStatsLandingRatings({
+      baseRatings: cases.map(([id,,,sourceThroughDate]) => ({...buildRating(id,date),trend10: 99, sourceThroughDate})),
+      formContextByTeam: new Map(cases.flatMap(([id,c]) => c ? [[id,c] as const] : [])),
+      scheduleStrengthByTeam: new Map()
+    });
+    expect(result.map(row=>row.trend10)).toEqual(cases.map(([, , expected])=>expected));
+  });
+
+  it("T40 withholds a comparison from a different requested date even if its points otherwise look valid", () => {
+    const row = mergeUnderlyingStatsLandingRatings({
+      baseRatings: [{...buildRating("TOR","2026-04-05"),trend10:99}],
+      comparisonDate:"2026-04-04",
+      formContextByTeam:new Map([["TOR",form(2,twoPoints(2))]]),
+      scheduleStrengthByTeam:new Map()
+    })[0];
+    expect(row?.trend10).toBeNull();
+    expect(row?.date).toBe("2026-04-05");
+  });
+
   it("merges repaired trend and sos values into landing-page rows", () => {
     const result = mergeUnderlyingStatsLandingRatings({
       baseRatings: [buildRating("TOR", "2026-04-05"), buildRating("DET", "2026-04-05")],
-      trendOverrides: new Map([
-        ["TOR", 2.34]
-      ]),
+      formContextByTeam: new Map([["TOR", form(2.34, twoPoints(2.34))]]),
       scheduleStrengthByTeam: new Map([
         [
           "TOR",
@@ -251,7 +318,7 @@ describe("mergeUnderlyingStatsLandingRatings", () => {
         narrative: [],
         scheduleTexture: null,
         teamAbbr: "DET",
-        trend10: 0,
+        trend10: null,
         sos: null,
         sosFuture: null,
         sosPast: null
@@ -321,7 +388,7 @@ describe("mergeUnderlyingStatsLandingRatings", () => {
           ]
         ]
       ]),
-      trendOverrides: new Map(),
+
       scheduleStrengthByTeam: new Map([
         [
           "TOR",
