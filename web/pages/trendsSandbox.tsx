@@ -1909,6 +1909,52 @@ function BrushableStreakChart({
   );
 }
 
+/** L1 is a view of already-loaded appearances, not a new model window. */
+function SingleGameMetricChart({ rows, metricKey, label, windowCode, emptyMessage }: {
+  rows: SkaterTrendGameRow[]; metricKey: string; label: string; windowCode: string; emptyMessage: string;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(640);
+  const points = rows.flatMap(row => {
+    const value = asFiniteNumber(getSkaterMetricValue(row, metricKey));
+    const date = new Date(`${row.date}T12:00:00Z`);
+    return value == null || !Number.isFinite(date.getTime()) ? [] : [{ value, date, key: row.date }];
+  });
+  const hasPoints = points.length > 0;
+  useEffect(() => {
+    const element = containerRef.current;
+    if (!element) return;
+    const update = (measured: number) => setWidth(previous => measured > 0 && Math.abs(measured - previous) > 1 ? measured : previous);
+    update(element.clientWidth);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(entries => update(entries[0]?.contentRect.width ?? 0));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hasPoints]);
+  const chartWidth = Math.max(width, 280), chartHeight = 240;
+  const left = 44, right = chartWidth - 18, top = 14, bottom = chartHeight - 30;
+  const dates = rows.map(row => new Date(`${row.date}T12:00:00Z`)).filter(date => Number.isFinite(date.getTime()));
+  const [first, last] = d3.extent(dates);
+  const firstMs = first?.getTime() ?? 0, lastMs = last?.getTime() ?? 0;
+  const x = d3.scaleTime().domain(firstMs === lastMs ? [new Date(firstMs - 86400000), new Date(lastMs + 86400000)] : [first!, last!]).range([left + 4, right - 4]);
+  const min = Math.min(0, ...points.map(point => point.value)), max = Math.max(0, ...points.map(point => point.value));
+  const y = d3.scaleLinear().domain(min === max ? [min, min + 1] : [min, max]).nice().range([bottom - 4, top + 4]);
+  const dateTicks = first && last ? x.ticks(Math.max(2, Math.floor(chartWidth / 95))) : [];
+  const dateText = d3.timeFormat("%b %d");
+  return <div ref={containerRef} className={styles.chartWrapper}>
+    <div className={styles.chartMeta}><h2>Single-game {label}</h2></div>
+    <p>Other panels continue to use {getWindowLabel(windowCode)} games. Each dot is one recorded game; unavailable values are omitted.</p>
+    {!hasPoints ? <div className={styles.chartPlaceholder}>{emptyMessage}</div> : <>
+      <svg className={styles.chartSvg} viewBox={`0 0 ${chartWidth} ${chartHeight}`} role="img" aria-label={`Single-game ${label}: ${points.length} recorded game values.`}>
+        <g className="x-axis"><line x1={left} y1={bottom} x2={right} y2={bottom}/>{dateTicks.map(date => <text key={date.getTime()} x={x(date)} y={bottom + 20} textAnchor="middle">{dateText(date)}</text>)}</g>
+        <g className="y-axis"><line x1={left} y1={top} x2={left} y2={bottom}/>{y.ticks(4).map(value => <text key={value} x={left - 6} y={y(value)+4} textAnchor="end">{value}</text>)}</g>
+        {points.map(point => <circle key={point.key} className="game-point" cx={x(point.date)} cy={y(point.value)} r={4} data-game-value={point.value}><title>{point.key}: {point.value}</title></circle>)}
+      </svg>
+      <details><summary>Read individual game values</summary><ul>{points.map(point => <li key={point.key}>{point.key}: {point.value}</li>)}</ul></details>
+    </>}
+  </div>;
+}
+
 export default function TrendsSandboxPage() {
   const router = useRouter();
   const hasHydratedQuery = useRef(false);
@@ -1947,6 +1993,10 @@ export default function TrendsSandboxPage() {
   const [windowCode, setWindowCode] = useState<(typeof WINDOW_OPTIONS)[number]>(
     "l5"
   );
+  const [rawSingleGame, setRawSingleGame] = useState(false);
+  const singleGameAvailable = entityType === "skater" && chartSurfaceTab === "metricStreaks";
+  const showSingleGame = singleGameAvailable && rawSingleGame;
+  useEffect(() => { setRawSingleGame(false); }, [entityType, chartSurfaceTab, windowCode]);
   const [selectedMetric, setSelectedMetric] = useState(
     SANDBOX_ENTITY_CONFIG.skater.metrics[0]?.key ?? "ixg_per_60"
   );
@@ -2749,6 +2799,7 @@ export default function TrendsSandboxPage() {
     setSearchResults([]);
     setSelectedEntity(null);
     setRequestedDate(viewerDay());
+    setRawSingleGame(false);
     setWindowCode("l5");
     setSelectedMetric(SANDBOX_ENTITY_CONFIG.skater.metrics[0]?.key ?? "ixg_per_60");
     setScoreData(null);
@@ -2922,19 +2973,20 @@ export default function TrendsSandboxPage() {
                 role="group"
                 aria-labelledby="sandbox-window-label"
               >
+                {singleGameAvailable ? <button type="button" className={showSingleGame ? styles.windowButtonActive : styles.windowButton} aria-pressed={showSingleGame} aria-label="L1 (single-game chart only)" onClick={() => setRawSingleGame(true)}>L1</button> : null}
                 {WINDOW_OPTIONS.map((option) => (
                   <button
                     key={option}
                     type="button"
                     className={
-                      option === windowCode
+                      option === windowCode && !showSingleGame
                         ? styles.windowButtonActive
                         : styles.windowButton
                     }
-                    aria-pressed={option === windowCode}
+                    aria-pressed={option === windowCode && !showSingleGame}
                     // Name starts with the visible "L5" (WCAG 2.5.3), then spells it out.
                     aria-label={`${option.toUpperCase()} (${getWindowLabel(option).toLowerCase()} games)`}
-                    onClick={() => setWindowCode(option)}
+                    onClick={() => { setRawSingleGame(false); setWindowCode(option); }}
                   >
                     {option.toUpperCase()}
                   </button>
@@ -3275,7 +3327,7 @@ export default function TrendsSandboxPage() {
                 (selectedMetricConfig.key !== "ixg_per_60" &&
                   selectedMetricConfig.key !== "points_per_60_5v5")) &&
                 `: ${selectedMetricConfig.description}`}
-              {entityType === "skater" && selectedEntity && !skaterTrendLoading && !skaterTrendError && (
+              {entityType === "skater" && !showSingleGame && selectedEntity && !skaterTrendLoading && !skaterTrendError && (
                 <strong style={{ display: "block" }}>
                   This season through {requestedDate} · Game average{" "}
                   {formatNumber(metricSample.length ? mean(metricSample) : null)} · {metricSample.length} of {sampleSize} games
@@ -3297,7 +3349,10 @@ export default function TrendsSandboxPage() {
               error={bandError}
             />
           ) : chartSurfaceTab === "metricStreaks" ? (
-            entityType === "skater" ? (
+            entityType === "skater" ? (showSingleGame ? <SingleGameMetricChart
+                rows={skaterTrendRows} metricKey={selectedMetric} label={selectedMetricConfig?.label ?? "Metric"} windowCode={windowCode}
+                emptyMessage={skaterTrendLoading ? "Loading full-season metric history…" : skaterTrendError ?? (selectedEntity ? "No single-game metric values for this skater yet." : "Pick a skater to see their single-game values.")}
+              /> :
               <BrushableStreakChart
                 data={metricHistoryBundle}
                 emptyMessage={

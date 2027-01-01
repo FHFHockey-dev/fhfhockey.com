@@ -348,6 +348,33 @@ describe("sandbox expectation presentation", () => {
       render(<TrendsSandboxPage />);
     }
 
+
+    it("switches to raw single-game values without asking for an unqualified model window and returns", async () => {
+      showGames([count(9,0),count(10,.25),count(11,null),count(12,.75)], [], "l3");
+      await screen.findByRole("img", {name:/L3 Avg/});
+      const before=(fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.length;
+      const rawButton=screen.getByRole("button",{name:/L1.*single.game/i});
+      fireEvent.click(rawButton);
+      const chart=await screen.findByRole("img",{name:/Single.game.*ixG/i});
+      expect(rawButton.getAttribute("aria-pressed")).toBe("true");
+      expect([...chart.querySelectorAll("circle[data-game-value]")].map(el=>el.getAttribute("data-game-value"))).toEqual(["0","1","3"]);
+      expect(chart.getAttribute("aria-label")).not.toMatch(/rolling|baseline|percentile|band|streak/i);
+      expect(screen.getByText(/other panels.*Last 3/i)).toBeTruthy();
+      expect((fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBe(before);
+      expect((fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.some(([url])=>String(url).includes("windowCode=l1"))).toBe(false);
+      fireEvent.click(screen.getByRole("button",{name:/L3.*last 3/i}));
+      expect(await screen.findByRole("img",{name:/L3 Avg/})).toBeTruthy();
+      expect(rawButton.getAttribute("aria-pressed")).toBe("false");
+      expect(screen.queryByRole("img",{name:/Single.game.*ixG/i})).toBeNull();
+      fireEvent.click(screen.getByRole("tab",{name:"Usual Range"}));
+      expect(screen.queryByRole("button",{name:/L1.*single.game/i})).toBeNull();
+      fireEvent.click(screen.getByRole("tab",{name:"Metric Streaks"}));
+      expect(screen.getByRole("button",{name:/L1.*single.game/i}).getAttribute("aria-pressed")).toBe("false");
+      fireEvent.click(screen.getByRole("button",{name:"Teams"}));
+      fireEvent.click(screen.getByRole("tab",{name:"Metric Streaks"}));
+      expect(screen.queryByRole("button",{name:/L1.*single.game/i})).toBeNull();
+    });
+
     it("keeps the historical NST sample when only a future box score exists", async () => {
       showGames(games, [box(19, 2)]);
       expect(await screen.findByText(/2\.00 · 3 of 5 games/)).toBeTruthy();
