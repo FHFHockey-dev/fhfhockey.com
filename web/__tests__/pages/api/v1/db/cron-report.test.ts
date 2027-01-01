@@ -355,6 +355,17 @@ describe("/api/v1/db/cron-report", () => {
     expect(html).toContain("Line combos: <strong>1,400</strong>");
     expect(html).toContain("Day-over-day changes are not installed yet");
   });
+  it("reports unknown late insert even when stored coverage is now healthy and the ordinary audit preview is cut",async()=>{
+    const coverage={status:"healthy",checkedAt:"2026-03-20T12:10:00Z",cutoffDate:"2026-03-19",expected:2,matched:2,missing:[],warnings:[]};
+    readGoalieFreshnessMock.mockResolvedValueOnce(coverage);
+    const prefix=JSON.stringify({lateGoaliePairs:[{date:"2026-03-16",table:"nst_gamelog_goalie_5v5_counts",result:"write_unknown",rows:null,at:"2026-03-20T08:31:00Z"}],lateGoalieStatus:"write_unknown",lateGoalieReason:"late_write_unknown"});
+    cronJobAuditSelectMock.mockResolvedValue({data:[{job_name:"/api/v1/db/update-nst-goalies",run_time:"2026-03-20T08:31:00Z",status:"success",
+      details:{url:"/api/v1/db/update-nst-goalies",method:"GET",statusCode:200,responseTruncated:true,response:prefix.slice(0,-1)+',"success":true,"ordinary":"cut'}}],error:null});
+    const res=createMockRes();await handler({method:"GET"} as any,res);
+    expect(res.body.goalieFreshness.status).toBe("warning");
+    expect(res.body.goalieFreshness.warnings.join("\n")).toContain("2026-03-16 nst_gamelog_goalie_5v5_counts: write outcome unknown");
+    expect(cronAuditEmailMock.mock.calls.at(-1)![0].goalieFreshness.warnings).toEqual(res.body.goalieFreshness.warnings);
+  });
   it("reports goalie coverage independently when writer audit receipts are missing", async () => {
     const coverage = { status: "critical", checkedAt: "2026-03-20T13:00:00Z", cutoffDate: "2026-03-19", expected: 60, matched: 0,
       missing: [{ season: "20252026", goalieId: 1, date: "2026-03-17", reason: "missing_row" }], oldestGap: "2026-03-17", warnings: ["Writer audit is missing."] };

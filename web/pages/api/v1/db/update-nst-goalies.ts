@@ -1,7 +1,8 @@
 import { withNstJobLifecycle } from "lib/nst/jobLifecycle.server";
 import { createHash } from "node:crypto";
 import { NstExecutionLimitError, type NstRequestControl } from "lib/nst/requestBudget";
-import { completedGoalieDate } from "lib/nst/goalieCatchup";
+import { readLateGoalieCoverage, readLastNightGoalieProof, latePageMatches, goalieLateTable, type LateGoalieDay } from "lib/nst/goalieLateCoverage.server";
+import { completedGoalieDate, type GoalieDataset } from "lib/nst/goalieCatchup";
 import { runGoalieCatchupStep, type GoalieSourceResult } from "lib/nst/goalieCatchup.server";
 import { prepareGoalieCatchup } from "lib/nst/goaliePreparation.server";
 // /Users/tim/Desktop/FHFH/fhfhockey.com/web/pages/api/v1/db/update-nst-goalies.ts
@@ -75,7 +76,7 @@ import { prepareGoalieCatchup } from "lib/nst/goaliePreparation.server";
 
 import { withCronJobAudit } from "lib/cron/withCronJobAudit";
 import { withNhlOffSeasonSkip } from "lib/cron/nhlOffSeason";
-import adminOnly from "utils/adminOnlyMiddleware";
+import adminOnly, { invokedByCron } from "utils/adminOnlyMiddleware";
 import {
   DEFAULT_MAX_PENDING_URLS_PER_RUN,
   NST_GOALIES_REQUEST_INTERVAL_MS,
@@ -484,6 +485,8 @@ function constructGoalieUrlsForDate(
   return urls;
 }
 
+class NstGoaliePageFormatError extends Error {}
+
 async function fetchAndParseData(
   url: string,
   datasetType: string,
@@ -503,23 +506,23 @@ async function fetchAndParseData(
       const $ = cheerio.load(text);
       const table = $("table").first();
       if (table.length === 0) {
-        throw new Error("NST response did not contain a goalie table.");
+        throw proof ? new NstGoaliePageFormatError("NST response did not contain a goalie table.") : new Error("NST response did not contain a goalie table.");
       }
       const headers: string[] = [];
       table.find("thead tr th").each((_, th) => {
         headers.push($(th).text().trim());
       });
 
-      if (!headers.includes("Player") || !headers.includes("Team")) throw new Error("NST goalie table headers are invalid.");
+      if (!headers.includes("Player") || !headers.includes("Team")) throw proof ? new NstGoaliePageFormatError("NST goalie table headers are invalid.") : new Error("NST goalie table headers are invalid.");
       const mappedHeaders = headers.map((header) =>
         mapGoalieHeaderToColumn(header, datasetType)
       );
-      if (proof) {
-        const required = datasetType.endsWith("Counts")
+      const required = datasetType.endsWith("Counts")
           ? ["gp", "toi", "shots_against", "saves", "goals_against", "xg_against", "hd_shots_against", "hd_saves"]
           : ["gp", "toi", "toi_per_gp", "shots_against_per_60", "saves_per_60", "gaa", "xg_against_per_60", "hd_shots_against_per_60", "hd_saves_per_60"];
+      if (proof) {
         if (required.some(field => !mappedHeaders.includes(field)) || new Set(headers).size !== headers.length) {
-          throw new Error("NST checkpoint headers are incomplete or ambiguous.");
+          throw new NstGoaliePageFormatError("NST checkpoint headers are incomplete or ambiguous.");
         }
         proof.sourceFingerprint = createHash("sha256").update(text).digest("hex");
       }
@@ -548,7 +551,7 @@ async function fetchAndParseData(
               cellText = null;
             }
             if (cellText !== null) {
-              if (proof && !/^-?[\d,]+(?:\.\d+)?%?$/.test(cellText)) throw new Error("NST checkpoint numeric cell is invalid.");
+              if (proof && !/^-?(?:[\d,]+(?:\.\d+)?|\.\d+)%?$/.test(cellText)) throw new NstGoaliePageFormatError("NST checkpoint numeric cell is invalid.");
               const num = Number(cellText.replace(/[^0-9.-]+/g, ""));
               rowData[column] = isNaN(num) ? cellText : num;
             } else {
@@ -556,6 +559,7 @@ async function fetchAndParseData(
             }
           });
 
+        if(proof && required.some(field=>rowData[field]!==null&&(typeof rowData[field]!=="number"||!Number.isFinite(rowData[field]))))throw new NstGoaliePageFormatError("NST checkpoint required cell is missing or invalid.");
         if (playerName && team && Object.keys(rowData).length > 0) {
           rowData["player_name"] = playerName;
           rowData["team"] = team;
@@ -567,7 +571,8 @@ async function fetchAndParseData(
         }
       });
 
-      if (dataRowsCollected.length !== table.find("tbody tr").length) throw new Error("NST goalie rows could not be completely parsed.");
+      if (dataRowsCollected.length !== table.find("tbody tr").length) throw proof ? new NstGoaliePageFormatError("NST goalie rows could not be completely parsed.") : new Error("NST goalie rows could not be completely parsed.");
+      if(proof&&dataRowsCollected.length&&required.some(field=>dataRowsCollected.every(row=>row[field]===null)))throw new NstGoaliePageFormatError("NST checkpoint required column is empty.");
       // Every URL covers one date, so a goalie can have at most one game. NST answers a
       // no-game date after the season's last game with season totals (2026-04-17 rows).
       if (dataRowsCollected.some(row => typeof row.gp === "number" && row.gp > 1)) {
@@ -737,6 +742,57 @@ async function processUrlsSequentially(
     stoppedEarly: nextCursor < urlsQueue.length, unattemptedUrls: urlsQueue.length - nextCursor - (failed ? 1 : 0), urlProgress };
 }
 
+type LatePair = {date:string; dataset:GoalieDataset; goalies:Set<number>};
+type LateReceipt = {date:string; table:string; result:string; rows:number|null; at:string};
+// Strict acknowledgement for late-only absence. Keep ordinary checkDataExists
+// unchanged: malformed or null success body is NOT proof of a missing pair.
+async function checkLateDataExists(dataset:GoalieDataset,date:string,deadlineAt:number):Promise<boolean|null> {
+  try {
+    const {data,error}=await boundedGoalieQuery(supabase.from(goalieLateTable(dataset)).select("player_id").eq("date_scraped",date).limit(1),deadlineAt);
+    if(error||!Array.isArray(data)||data.length>1||data.some(row=>!row||!Number.isSafeInteger(row.player_id)||row.player_id<=0))return null;
+    return data.length>0;
+  }catch{return null;}
+}
+async function processLatePairs(pairs:LatePair[],seasonId:string,control:NstRequestControl):Promise<{receipts:LateReceipt[]; uncertain:boolean}> {
+  const receipts:LateReceipt[]=[];
+  for(const pair of pairs) {
+    const table=goalieLateTable(pair.dataset);
+    const record=(result:string,rows:number|null=0)=>receipts.push({date:pair.date,table,result,rows,at:new Date().toISOString()});
+    let writeStarted=false;
+    try {
+      if(Date.now()+control.minIntervalMs+35_000>=control.deadlineAt){record("deadline");break;}
+      const before=await checkLateDataExists(pair.dataset,pair.date,control.deadlineAt);
+      if(before===null){record("coverage_unknown");continue;}
+      if(before){record("already_filled");continue;}
+      if(control.minIntervalMs>0)await delay(control.minIntervalMs);
+      const proof:{sourceFingerprint?:string}={};
+      const rows=await fetchAndParseData(constructGoalieUrlsForDate(pair.date,seasonId)[pair.dataset],pair.dataset,pair.date,seasonId,1,control,proof);
+      for(const row of rows){
+        const id=await getGoalieIdByName(row.player_name,row.team,pair.date,control.deadlineAt-20_000,true);
+        if(!id)throw Error("late goalie identity unverified");
+        row.player_id=id;
+      }
+      if(!latePageMatches(pair.dataset,pair.goalies,rows.map(row=>row.player_id))){record(!rows.length&&!/^(pp|pk)/.test(pair.dataset)?"empty_core":"page_incomplete");continue;}
+      if(!rows.length){record("empty_valid");continue;}
+      const after=await checkLateDataExists(pair.dataset,pair.date,control.deadlineAt);
+      if(after===null){record("coverage_unknown");continue;}
+      if(after){record("already_filled");continue;}
+      if(Date.now()+20_000>=control.deadlineAt){record("deadline");break;}
+      writeStarted=true;
+      const {data,error}=await boundedGoalieQuery(supabase.from(table).upsert(rows,{onConflict:"player_id,date_scraped",ignoreDuplicates:true}).select("player_id"),control.deadlineAt,15000);
+      if(error||!Array.isArray(data)||new Set(data.map(row=>row.player_id)).size!==data.length||data.some(row=>!rows.some(sent=>sent.player_id===row.player_id)))throw Error("late insert acknowledgement unknown");
+      record(data.length===rows.length?"inserted":"race",data.length);
+    } catch(error){
+      if(writeStarted){record("write_unknown",null);return {receipts,uncertain:true};}
+      if(isNstRateLimitError(error)){record("rate_limited");break;}
+      if(error instanceof NstExecutionLimitError){record("admission_refused");break;}
+      if(isNstAuthError(error)||isNstConfigError(error)){record("source_unavailable");break;}
+      record(error instanceof NstGoaliePageFormatError?"page_format":"page_unavailable");
+    }
+  }
+  return {receipts,uncertain:false};
+}
+
 async function main(
   options: {
     maxPendingUrls?: number;
@@ -751,6 +807,7 @@ async function main(
     plannedUrls?: number;
     deadlineAt?: number;
     season?: number;
+    lateNightly?: boolean;
   } = {}
 ) {
   const startedAt = Date.now();
@@ -810,7 +867,9 @@ async function main(
       console.log(
         `Start date ${startDate.toISOString().split("T")[0]} is after regular season end ${regularSeasonEndDateIso}. No regular-season NST goalie dates to scrape.`
       );
+      if(options.lateNightly)console.warn("Late goalie repair: no_regular_season_dates");
       return {
+        ...(options.lateNightly ? {lateGoaliePairs:[],lateGoalieStatus:"no_eligible_capacity",lateGoalieReason:"no_regular_season_dates",lateGoaliePlannedUrls:0}:{}),
         success: true, complete: true, operationStatus: "complete", requiresReview: false,
         message: "No regular-season NST goalie dates to scrape.",
         pendingUrlsProcessed: 0,
@@ -850,7 +909,9 @@ async function main(
     }
     if (datesToScrape.length === 0) {
       console.log("No new dates to scrape.");
+      if(options.lateNightly)console.warn("Late goalie repair: no_regular_season_dates");
       return {
+        ...(options.lateNightly ? {lateGoaliePairs:[],lateGoalieStatus:"no_eligible_capacity",lateGoalieReason:"no_regular_season_dates",lateGoaliePlannedUrls:0}:{}),
         success: true, complete: true, operationStatus: "complete", requiresReview: false,
         message: "No new dates to scrape.",
         pendingUrlsProcessed: 0,
@@ -923,17 +984,53 @@ async function main(
       maxPendingUrls: maxPendingUrls ?? urlsQueue.length,
       explicitRequestIntervalMs: options.requestIntervalMs
     });
+    let lateDays:LateGoalieDay[]=[];
+    let latePairs:LatePair[]=[];
+    let lateStatus = options.lateNightly ? "ordinary_or_time_capacity" : undefined;
+    let lateReason = options.lateNightly ? "ordinary_plan_or_time_capacity" : undefined;
+    const cutoff = new Date(startedAt); cutoff.setUTCHours(8,45,0,0);
+    const lateDeadlineAt=Math.min(deadlineAt,cutoff.getTime());
+    let combinedRequestPlan=nstRequestPlan;
+    if(options.lateNightly && plannedUrls===pendingUrlsAtStart && plannedUrls<=20 && Date.now()+50_000<lateDeadlineAt){
+      lateDays=await readLateGoalieCoverage(supabase,Number(seasonId),seasonInfo.startDate,regularSeasonEndDateIso,new Date(startedAt),3,8,Math.min(lateDeadlineAt-35_000,Date.now()+15_000));
+      const old=lateDays.filter(day=>day.age>=3&&day.state==="played").flatMap(day=>day.pairs.filter(p=>p.state==="missing"&&!urlsQueue.some(u=>u.date===day.date&&u.datasetType===p.dataset)).map(p=>({date:day.date,dataset:p.dataset,goalies:day.goalies})));
+      latePairs=old.slice(0,Math.min(10,Math.max(0,(maxPendingUrls??20)-plannedUrls),20-plannedUrls));
+      if(latePairs.length){
+        const combined=resolveGoalieNstRequestPlan({queuedDates:queuedDates.length+new Set(latePairs.map(p=>p.date)).size,totalQueuedUrls:urlsQueue.length+latePairs.length,plannedRequestCount:plannedUrls+latePairs.length,maxPendingUrls:maxPendingUrls??20,explicitRequestIntervalMs:options.requestIntervalMs});
+        if(combined.burstAllowed || plannedUrls+latePairs.length<=NST_STRICT_MAX_URLS_PER_RUN)combinedRequestPlan=combined;
+        else latePairs=[];
+      }
+      lateStatus=latePairs.length?"reserved":lateDays.some(day=>day.age>=3&&day.state==="unknown"||day.age>=3&&day.pairs.some(p=>p.state==="unknown")&&day.state==="played")?"old_coverage_unknown":"no_eligible_capacity";
+      lateReason=latePairs.length?"old_pairs_reserved":lateStatus==="old_coverage_unknown"?"old_day_coverage_unknown":old.length?"no_capacity":"nothing_to_repair";
+    }
     const requestIntervalMs = nstRequestPlan.requestIntervalMs;
-
+    const control:NstRequestControl={deadlineAt,maxAttempts:Math.max(1,combinedRequestPlan.plannedRequestCount*3),attemptsStarted:0,minIntervalMs:combinedRequestPlan.requestIntervalMs,plannedRequestCount:combinedRequestPlan.plannedRequestCount};
     const result = await processUrlsSequentially(urlsQueue, {
       requestIntervalMs,
       maxPendingUrls,
       overwrite,
       startIndex,
       existing,
-      requestControl: { deadlineAt, maxAttempts: Math.max(1, plannedUrls * 3),
-        attemptsStarted: 0, minIntervalMs: requestIntervalMs, plannedRequestCount: plannedUrls }
+      requestControl: control
     });
+    let lateReceipts:LateReceipt[]=[];
+    if(latePairs.length){
+      const yesterday=completedGoalieDate(new Date(startedAt));
+      const ordinarySettled=!result.failed&&!result.stoppedEarly&&!result.requiresReview;
+      const post=ordinarySettled && Date.now()+35_000<lateDeadlineAt
+        ? await readLastNightGoalieProof(supabase,Number(seasonId),yesterday,new Date(startedAt),Math.min(lateDeadlineAt-35_000,Date.now()+15_000),result.urlProgress.filter(p=>p.date===yesterday),noGameDates.has(yesterday))
+        : undefined;
+      if(ordinarySettled&&(post?.state==="played"||post?.state==="no_games")){
+        control.deadlineAt=lateDeadlineAt;
+        const late=await processLatePairs(latePairs,seasonId,control);
+        lateReceipts=late.receipts;lateStatus=late.uncertain?"write_unknown":late.receipts.some(r=>["deadline","rate_limited","admission_refused","source_unavailable"].includes(r.result))?"stopped":"finished";
+        lateReason=late.uncertain?"late_write_unknown":lateStatus==="stopped"?late.receipts.at(-1)?.result:"eligible_pairs_attempted";
+      }else {
+        lateStatus=!ordinarySettled?"ordinary_not_complete":(!post||post.state==="unknown")?"last_night_coverage_unknown":"last_night_incomplete";
+        lateReason=!ordinarySettled?"ordinary_not_complete":post?.reason??"last_night_proof_time_budget";
+      }
+    }
+    if(options.lateNightly && lateStatus!=="finished")console.warn("Late goalie repair:",lateStatus,lateReason);
 
     if (troublesomePlayers.length > 0) {
       const uniqueTroublesomePlayers = [...new Set(troublesomePlayers)];
@@ -953,6 +1050,7 @@ async function main(
       ...(options.requestIntervalMs !== undefined ? {requestIntervalMs:String(options.requestIntervalMs)}:{}) };
 
     return {
+      ...(options.lateNightly ? {lateGoaliePairs:lateReceipts,lateGoalieStatus:lateStatus,lateGoalieReason:lateReason,lateGoaliePlannedUrls:combinedRequestPlan.plannedRequestCount-plannedUrls} : {}),
       success: !result.stoppedEarly && !result.failed,
       complete: !result.stoppedEarly && !result.failed,
       operationStatus: result.failed ? "failed" : canResume ? "partial" : "complete",
@@ -1061,7 +1159,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const overwrite =
       overwriteParam ?? (runMode === "incremental" ? false : true);
 
+    const now = new Date();
+    const utcMinute = now.getUTCHours()*60+now.getUTCMinutes();
     const result = await main({
+      lateNightly: Object.keys(req.query).length===0 && utcMinute>=8*60+30 && utcMinute<8*60+45 &&
+        typeof req.headers.authorization === "string" && invokedByCron(req.headers.authorization),
       runMode,
       overwrite,
       ...(pastSeason ? { season: pastSeason.season } : {}),

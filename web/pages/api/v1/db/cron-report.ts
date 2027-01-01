@@ -5,6 +5,7 @@ import vercelConfiguration from "../../../../vercel.json";
 
 import { CronAuditEmail } from "components/CronReportEmail/CronAuditEmail";
 import { readGoalieFreshness } from "lib/nst/goalieFreshness.server";
+import { lateGoalieAuditWarnings } from "lib/nst/goalieLateCoverage.server";
 import { assessCatchupDays, isRollingCatchup } from "lib/cron/rollingCatchupReport";
 import { vercelRunEvidence } from "lib/cron/vercelRunEvidence";
 import { readPollerHealth } from "lib/cron/xPollerHealth.server";
@@ -2165,6 +2166,15 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     return lastNormalSkip ? { ...run, lastNormalSkip } : run;
   };
   const goalieFreshness = await goalieFreshnessPromise;
+  // Separate uncertain late write/deferral receipts from the persisted
+  // coverage assessment; a subsequent successful write cannot erase the event.
+  for(const row of auditRows.filter(row=>row.parsed.routePath==="/api/v1/db/update-nst-goalies")){
+    const details=parseJsonMaybe(row.details);
+    if(!details||typeof details!=="object"||Array.isArray(details))continue;
+    const warnings=lateGoalieAuditWarnings((details as Record<string,unknown>).response);
+    goalieFreshness.warnings.push(...warnings);
+    if(warnings.some(warning=>warning.includes("write outcome unknown"))&&goalieFreshness.status==="healthy")goalieFreshness.status="warning";
+  }
   const [pollerHealth, tweetBacklog] = await Promise.all([pollerHealthPromise, tweetBacklogPromise]);
   const forgeServing = await forgeServingPromise;
   const skaterAlarms = await skaterAlarmsPromise;

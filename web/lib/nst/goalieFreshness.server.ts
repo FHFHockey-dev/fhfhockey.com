@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readReportSource, reportRowIdentity } from "lib/cron/reportSource";
+import { readLateGoalieCoverage } from "./goalieLateCoverage.server";
 import { completedGoalieDate, goalieDateMillis, GOALIE_DATASETS } from "./goalieCatchup";
 import { assessGoalieFreshness, type GoalieFreshness, type GoalieCheckpointProgress } from "./goalieFreshness";
 
@@ -84,6 +85,22 @@ export async function readGoalieFreshness(input: {
     const start = Math.max(goalieDateMillis(season.startDate), end - 13 * 86_400_000);
     if (start > end) return withProgress(unavailable("No completed regular-season dates are due.", "not_due"));
     const startDate = new Date(start).toISOString().slice(0, 10);
+    const lateCoverage = readLateGoalieCoverage(input.client, seasonId, season.startDate, season.regularSeasonEndDate, input.now, 2, 14, deadlineAt);
+    const finish = async (result:GoalieFreshness) => {
+      const days=await lateCoverage;
+      for (const day of days) {
+        if (day.state === "unknown") {
+          result.warnings.push(`${day.date} goalie table coverage unknown (game finality or WGO evidence).`);
+          if (result.status === "healthy") result.status="unknown";
+          continue;
+        }
+        if (day.state !== "played") continue;
+        const pairs = day.pairs.filter(pair => pair.state !== "present");
+        for (const pair of pairs) result.warnings.push(`${day.date} ${pair.dataset}: ${pair.state}${day.age >= 9 ? "; no more automatic tries" : ""}.`);
+        if (pairs.length && result.status === "healthy") result.status = "warning";
+      }
+      return withProgress(result);
+    };
     const [games, wgo, nst] = await Promise.all([
       readReportSource<Game>((from, to, signal, query) => input.client
         .from("games").select("id,date", { count: query.count }).eq("seasonId", seasonId).eq("type", 2)
@@ -101,10 +118,10 @@ export async function readGoalieFreshness(input: {
       reportRowIdentity, 500, 4, 15_000, options)
     ]);
     if (![games, wgo, nst].every(source => source.complete)) {
-      return withProgress(unavailable("Game calendar, WGO or NST reads are incomplete; goalie coverage is unknown."));
+      return finish(unavailable("Game calendar, WGO or NST reads are incomplete; goalie coverage is unknown."));
     }
     if (wgo.rows.some(row => !Number.isSafeInteger(row.games_played) || row.games_played! < 0)) {
-      return withProgress(unavailable("WGO appearance counts are missing or invalid."));
+      return finish(unavailable("WGO appearance counts are missing or invalid."));
     }
     const appearances = wgo.rows.filter(row => row.games_played! > 0);
     const scheduledByDate = new Map<string, number>();
@@ -113,7 +130,7 @@ export async function readGoalieFreshness(input: {
     // comparison. This catches stale/empty dates, not every upstream omission.
     if ([...scheduledByDate].some(([date, count]) =>
       new Set(appearances.filter(row => row.date === date).map(row => row.goalie_id)).size < 2 * count)) {
-      return withProgress(unavailable("WGO appearances do not yet cover the scheduled completed-date slate."));
+      return finish(unavailable("WGO appearances do not yet cover the scheduled completed-date slate."));
     }
     const result = assessGoalieFreshness({ now: input.now, season: String(seasonId),
       seasonStartDate: season.startDate, regularSeasonEndDate: season.regularSeasonEndDate,
@@ -123,7 +140,7 @@ export async function readGoalieFreshness(input: {
       calendarComplete: true, wgoComplete: true, nstComplete: true,
       noProgressWindows: (await progress).noProgressWindows ?? 0, writerAuditPresent: input.writerAuditPresent, writerAuditExpected: true });
     result.warnings.push("Coverage compares retained WGO appearances with NST; upstream completeness and game finality are not independently verified.");
-    return withProgress(result);
+    return finish(result);
   } catch {
     return withProgress(unavailable("Goalie freshness source could not be read or validated."));
   }
