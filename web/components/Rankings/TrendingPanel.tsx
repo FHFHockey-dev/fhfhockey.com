@@ -53,8 +53,31 @@ const FALLING_SIGNALS = new Set<OpportunitySignal["type"]>([
   "pp2_to_pp1_threat",
 ]);
 
-function Row({ row }: { row: TrendingRow }) {
+function peerCountKnown(metric: TrendingMetricSummary, window: "last5" | "last20") {
+  const count = metric[window]?.qualifiedPeerCount;
+  return typeof count === "number" && Number.isSafeInteger(count) && count >= 0;
+}
+
+function enoughPeers(metric: TrendingMetricSummary) {
+  return (["last5", "last20"] as const).every(window =>
+    peerCountKnown(metric, window) && metric[window]!.qualifiedPeerCount! >= 5);
+}
+
+function opportunityEvidence(row: TrendingRow, signal: OpportunitySignal, skater: boolean) {
+  if (!skater || signal.type !== "shot_volume_spike") return signal.evidence;
+  const shot = row.metrics.find(metric => metric.metricKey === "shot_attempts_per_60") ??
+    row.metrics.find(metric => metric.metricKey === "sog_per_60");
+  // Cached pre-peer-count payloads may still contain the old numerical
+  // evidence. Do not show that text or its hover before we know the counts.
+  return shot && peerCountKnown(shot, "last5") && peerCountKnown(shot, "last20") ? signal.evidence : "–";
+}
+
+function Row({ row, skater }: { row: TrendingRow; skater: boolean }) {
   const primary = primaryMetric(row);
+  const primaryHidden = skater && (!primary || !enoughPeers(primary));
+  const noEligibleScore = skater && !row.metrics.some(metric =>
+    enoughPeers(metric) && metric.deltaLast5VsLast20 != null && Number.isFinite(metric.deltaLast5VsLast20));
+  const mixedScore = skater && !noEligibleScore && row.metrics.some(metric => !enoughPeers(metric));
   const supportingMetrics = row.metrics
     .filter((metric) => metric.metricKey !== row.primaryMetricKey)
     .slice(0, 3);
@@ -70,16 +93,17 @@ function Row({ row }: { row: TrendingRow }) {
       <td>{row.team.abbreviation ?? "-"}</td>
       <td>{formatDeploymentLabel(row.deployment)}</td>
       <td>
-        <strong className={deltaClass(row.trendScore)}>
-          {formatScore(row.trendScore)}
+        <strong className={deltaClass(noEligibleScore ? null : row.trendScore)}>
+          {noEligibleScore ? "–" : formatScore(row.trendScore)}
         </strong>
+        {mixedScore ? <small> includes small groups</small> : null}
       </td>
       <td>{primary?.label ?? row.primaryMetricKey}</td>
       <td>{primary ? formatMetricValue(primary, "last5") : "-"}</td>
       <td>{primary ? formatMetricValue(primary, "last20") : "-"}</td>
       <td>
-        <strong className={deltaClass(row.primaryDeltaLast5VsLast20)}>
-          {formatDelta(row.primaryDeltaLast5VsLast20, " pct")}
+        <strong className={deltaClass(primaryHidden ? null : row.primaryDeltaLast5VsLast20)}>
+          {primaryHidden ? "–" : formatDelta(row.primaryDeltaLast5VsLast20, " pct")}
         </strong>
       </td>
       <td>{formatToiClock(row.toiTrend.last5Seconds)}</td>
@@ -93,10 +117,10 @@ function Row({ row }: { row: TrendingRow }) {
                 className={`${styles.opportunitySignal} ${
                   FALLING_SIGNALS.has(signal.type) ? styles.opportunitySignalFalling : ""
                 }`}
-                title={signal.evidence}
+                title={opportunityEvidence(row, signal, skater)}
               >
                 {signal.label}
-                <span className={styles.opportunityEvidence}>{signal.evidence}</span>
+                <span className={styles.opportunityEvidence}>{opportunityEvidence(row, signal, skater)}</span>
               </span>
             ))
           ) : (
@@ -108,7 +132,7 @@ function Row({ row }: { row: TrendingRow }) {
         <div className={styles.trendingMiniMetrics}>
           {supportingMetrics.map((metric) => (
             <span key={metric.metricKey}>
-              {metric.shortLabel}: {formatDelta(metric.deltaLast5VsLast20, " pct")}
+              {metric.shortLabel}: {skater && !enoughPeers(metric) ? "–" : formatDelta(metric.deltaLast5VsLast20, " pct")}
             </span>
           ))}
         </div>
@@ -172,7 +196,7 @@ export default function TrendingPanel({
           {!isLoading && !errorMessage && payload && payload.rows.length > 0 ? (
             <tbody>
               {payload.rows.map((row) => (
-                <Row key={row.entity.id} row={row} />
+                <Row key={row.entity.id} row={row} skater={payload.request.entity === "skaters"} />
               ))}
             </tbody>
           ) : null}

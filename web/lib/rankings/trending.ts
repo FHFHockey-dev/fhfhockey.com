@@ -36,6 +36,8 @@ export type TrendingMetricWindowValue = {
   formattedValue: string | null;
   percentile: number | null;
   rank: number | null;
+  /** Exact qualified peers of this existing skater metric/window row, not a substitute from another window. */
+  qualifiedPeerCount?: number | null;
 };
 
 export type TrendingMetricSummary = {
@@ -323,13 +325,14 @@ function windowRequest(args: {
   };
 }
 
-function metricValue(row: ContextualRankingApiRow | null): TrendingMetricWindowValue | null {
+function metricValue(row: ContextualRankingApiRow | null, includePeerCount: boolean): TrendingMetricWindowValue | null {
   if (!row) return null;
   return {
     value: row.metric.value,
     formattedValue: row.metric.formattedValue,
     percentile: row.metric.percentile,
     rank: row.metric.rawRank,
+    ...(includePeerCount ? {qualifiedPeerCount: row.metric.qualifiedPeerCount ?? null} : {}),
   };
 }
 
@@ -578,10 +581,10 @@ export async function buildTrendingSurface(
         last10: rowMapsByWindowMetric.get(`last10:${metricKey}`)?.get(entityId) ?? null,
         last5: rowMapsByWindowMetric.get(`last5:${metricKey}`)?.get(entityId) ?? null,
       };
-      const season = metricValue(windowRows.season);
-      const last20 = metricValue(windowRows.last20);
-      const last10 = metricValue(windowRows.last10);
-      const last5 = metricValue(windowRows.last5);
+      const season = metricValue(windowRows.season, request.entity === "skaters");
+      const last20 = metricValue(windowRows.last20, request.entity === "skaters");
+      const last10 = metricValue(windowRows.last10, request.entity === "skaters");
+      const last5 = metricValue(windowRows.last5, request.entity === "skaters");
       return {
         metricKey,
         label: definition?.displayName ?? metricKey,

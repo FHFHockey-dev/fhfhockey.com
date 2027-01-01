@@ -1202,7 +1202,7 @@ describe("matrix peer presentation", () => {
     const rendered=screen.getByLabelText(/Points\/60.*Value 3\.20.*Overall Rank 1/);
     expect(rendered.textContent).toContain(label);
     expect(rendered.textContent).toContain("#1");
-    if(count<10) expect(rendered.textContent).toContain(count+" peers");
+    if(count<10) expect(rendered.textContent).toContain((count<5?"Very small: ":"Small: ")+count+" peers");
     expect(JSON.stringify(invented)).toBe(before);
   });
 });

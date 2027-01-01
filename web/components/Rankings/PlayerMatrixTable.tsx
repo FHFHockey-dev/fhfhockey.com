@@ -231,7 +231,7 @@ function MatrixMetricCell({
             <span className={`${styles.metricRankLine}${cell.availabilityState !== "planned" && (unavailable || (rank.rank == null && rank.percentile == null)) ? " " + styles.matrixMissingValue : ""}`}>
               {cell.availabilityState === "planned" ? "N/A" : unavailable ? "Not available" : rankLabel}
             </span>
-            {caution && !unavailable ? <small title={caution}>Small: {rank.qualifiedPeerCount} peers</small> : null}
+            {caution && !unavailable ? <small title={caution}>{rank.qualifiedPeerCount < 5 ? "Very small" : "Small"}: {rank.qualifiedPeerCount} peers</small> : null}
           </div>
         </div>
       )}

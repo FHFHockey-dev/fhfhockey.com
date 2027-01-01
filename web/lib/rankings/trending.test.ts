@@ -450,6 +450,15 @@ it("uses exact shot-window peer counts for display without changing numerical op
     })));
   const result=await buildTrendingSurface(parseTrendingRequest({entity:"skaters",season:"20252026",strength:"5v5",metrics:"points_per_60,shot_attempts_per_60"}));
   const signal=(id:number)=>result.rows.find(r=>r.entity.id===id)!.opportunitySignals.find(s=>s.type==="shot_volume_spike")!;
+  for (let ix=0;ix<cases.length;ix++) {
+    const entry=result.rows.find(r=>r.entity.id===ix+1)!;
+    const shot=entry.metrics.find(m=>m.metricKey==="shot_attempts_per_60")!;
+    const primary=entry.metrics.find(m=>m.metricKey==="points_per_60")!;
+    expect(shot.last20).toHaveProperty("qualifiedPeerCount",cases[ix][0]);
+    expect(shot.last5).toHaveProperty("qualifiedPeerCount",cases[ix][1]);
+    expect(primary.last20).toHaveProperty("qualifiedPeerCount",20);
+    expect(primary.last5).toHaveProperty("qualifiedPeerCount",20);
+  }
   for(let id=1;id<=5;id++) {
     expect(signal(id)).toMatchObject({baselineValue:49.4,currentValue:99.6,delta:50.2});
     expect(result.rows.find(r=>r.entity.id===id)?.trendScore).toBe(50.2);
