@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import StatsTableRowChart, { formatGameMeanLabel, gameLogMean, niceGameLogTicks } from "./StatsTableRowChart";
@@ -80,4 +80,16 @@ describe("StatsTableRowChart", () => {
     expect(niceGameLogTicks(0.62, false)).toEqual([0, 0.2, 0.4, 0.6, 0.8]);
     expect(niceGameLogTicks(0, true)).toEqual([0, 1]);
   });
+});
+
+it("labels the actual plotted season and spells out every reference period without changing the count denominator", () => {
+  const { container } = render(<StatsTableRowChart playerId={1} seasonId={20252026} statLabel="Goals" tableType="COUNTS"
+    isLoading={false} error={null} gameLogData={[{date:"2026-01-01",value:2}]} averages={{STD:10,LY:7,L5:5,L10:10,L20:12,"3YA":20,CA:30}}
+    gpData={{STD:4,LY:3,L5:5,L10:10,L20:20,"3YA":10,CA:15}} />);
+  expect(within(container).getByText("Games: 2025–26")).toBeTruthy();
+  for (const label of ["Season to date","Last season","Career average","3-year average","Last 5 games","Last 10 games","Last 20 games"]) {
+    expect(within(container).getByRole("button",{name:`Toggle ${label} reference`})).toBeTruthy();
+  }
+  expect(within(container).getByTitle("STD: 2.50 /GP")).toBeTruthy();
+  expect(within(container).getByTitle("LY: 2.33 /GP")).toBeTruthy();
 });

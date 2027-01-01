@@ -14,6 +14,7 @@ import { GameLogDataPoint } from "utils/fetchWigoPlayerStats";
 import styles from "styles/wigoCharts.module.scss";
 import { TableAggregateData } from "./types";
 import { formatGameMeanLabel, gameLogMean } from "./gameLogMean";
+import { formatSeasonRange } from "./tableUtils";
 import { WIGO_CHART_ROLES } from "styles/wigoColors";
 import {
   formatWigoStatValue,
@@ -59,6 +60,11 @@ const availableAverages: AverageKey[] = [
   "L20"
 ];
 
+const referencePeriodNames: Record<AverageKey, string> = {
+  STD: "Season to date", LY: "Last season", CA: "Career average",
+  "3YA": "3-year average", L5: "Last 5 games", L10: "Last 10 games", L20: "Last 20 games"
+};
+
 // One meaning per colour (U8): the left period is blue and the right amber,
 // as in the band; every other period is the same quiet grey.
 const referenceColor = (key: AverageKey, left?: string, right?: string) =>
@@ -86,6 +92,7 @@ export function niceGameLogTicks(max: number, wholeNumbers: boolean): number[] {
 
 const GameLogChart: React.FC<GameLogChartProps> = ({
   playerId,
+  seasonId,
   statLabel,
   gameLogData,
   averages,
@@ -196,6 +203,7 @@ const GameLogChart: React.FC<GameLogChartProps> = ({
 
   return (
     <div className={styles.gameLogChartContainer}>
+      {!fill && <p>Games: {seasonId > 0 ? formatSeasonRange(seasonId) : "Season unavailable"}</p>}
       <div className={styles.averageToggleButtons}>
         {availableAverages.map((key) => {
           const avgValue = averages[key];
@@ -231,7 +239,7 @@ const GameLogChart: React.FC<GameLogChartProps> = ({
               <button
                 key={key}
                 aria-pressed={isActive}
-                aria-label={`Toggle ${key} reference`}
+                aria-label={`Toggle ${referencePeriodNames[key]} reference`}
                 // The value is in the band already; the chip names the line only.
                 title={`${key}: ${formatDisplayValue(valueForButton, formattingType)}${suffix ? ` ${suffix}` : ""}`}
                 onClick={() => handleAverageToggle(key)}
@@ -244,7 +252,7 @@ const GameLogChart: React.FC<GameLogChartProps> = ({
                     : {}
                 }
               >
-                {key}
+                {referencePeriodNames[key]}
               </button>
             );
           }
