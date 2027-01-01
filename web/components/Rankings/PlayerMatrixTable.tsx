@@ -6,6 +6,7 @@ import type {
   PlayerMatrixRankScopes,
 } from "lib/rankings/playerMatrix";
 import { gamesKnownNote } from "lib/rankings/gamesKnown";
+import { getContextualRankingMetricDefinition } from "lib/rankings/metricDefinitions";
 import {
   formatDeploymentLabel,
   formatToiClock,
@@ -234,9 +235,13 @@ function metricHeaderTitle(args: {
   column: PlayerMatrixResponse["meta"]["metricColumns"][number];
   displayMode: RankingsFilterState["displayMode"];
 }) {
-  return args.displayMode === "metric_value"
+  const title = args.displayMode === "metric_value"
     ? `${args.column.fullLabel} novel score value`
     : args.column.tooltip;
+  const definition = getContextualRankingMetricDefinition(args.column.metricKey);
+  return definition?.entityType === "skater" && ["Results", "Process", "Regression"].includes(definition.category)
+    ? `${definition.category}: ${title}`
+    : title;
 }
 
 function metricHeaderLabel(args: {

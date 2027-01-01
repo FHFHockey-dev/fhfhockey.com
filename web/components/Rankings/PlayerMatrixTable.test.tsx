@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PlayerMatrixResponse } from "lib/rankings/playerMatrix";
 
 import PlayerMatrixTable from "./PlayerMatrixTable";
+import { getMatrixMetricColumns, getDefaultMatrixMetricColumns, MATRIX_METRIC_GROUPS } from "lib/rankings/matrixMetricRegistry";
 
 // Score labels render the % sign in its own span (hidden in the compact heatmap).
 const scoreText = (label: string) => (_content: string, element: Element | null) =>
@@ -773,3 +774,391 @@ describe("PlayerMatrixTable", () => {
     expect(screen.getByLabelText("BEAST Tier: no tier").textContent).toBe("–");
   });
 });
+
+// CW1932: the semantic category comes from the existing skater definitions.
+// A matrix presentation group (such as Offense) does not distinguish a result
+// from its underlying process, and no label may be invented for an unknown key.
+describe("skater matrix metric header help categories", () => {
+  const expectedTitles: Record<string, {category: string; old: string[]; new: string[]}> = {
+    "goals_per_60": {
+      "category": "Results",
+      "old": [
+        "Goals per 60 minutes in the selected window.",
+        "Goals/60 novel score value"
+      ],
+      "new": [
+        "Results: Goals per 60 minutes in the selected window.",
+        "Results: Goals/60 novel score value"
+      ]
+    },
+    "points_per_60": {
+      "category": "Results",
+      "old": [
+        "Total points per 60 minutes in the selected window.",
+        "Points/60 novel score value"
+      ],
+      "new": [
+        "Results: Total points per 60 minutes in the selected window.",
+        "Results: Points/60 novel score value"
+      ]
+    },
+    "pp_points_per_60": {
+      "category": "Special Teams",
+      "old": [
+        "Power-play points per 60 minutes in the selected PP window.",
+        "PP Points/60 novel score value"
+      ],
+      "new": [
+        "Power-play points per 60 minutes in the selected PP window.",
+        "PP Points/60 novel score value"
+      ]
+    },
+    "ixg_per_60": {
+      "category": "Process",
+      "old": [
+        "Individual expected goals per 60 minutes.",
+        "Individual xG/60 novel score value"
+      ],
+      "new": [
+        "Process: Individual expected goals per 60 minutes.",
+        "Process: Individual xG/60 novel score value"
+      ]
+    },
+    "assists_per_60": {
+      "category": "Results",
+      "old": [
+        "Total assists per 60 minutes.",
+        "Assists/60 novel score value"
+      ],
+      "new": [
+        "Results: Total assists per 60 minutes.",
+        "Results: Assists/60 novel score value"
+      ]
+    },
+    "primary_assists_per_60": {
+      "category": "Process",
+      "old": [
+        "Primary assists per 60 minutes.",
+        "Primary Assists/60 novel score value"
+      ],
+      "new": [
+        "Process: Primary assists per 60 minutes.",
+        "Process: Primary Assists/60 novel score value"
+      ]
+    },
+    "sog_per_60": {
+      "category": "Process",
+      "old": [
+        "Shots on goal per 60 minutes.",
+        "Shots/60 novel score value"
+      ],
+      "new": [
+        "Process: Shots on goal per 60 minutes.",
+        "Process: Shots/60 novel score value"
+      ]
+    },
+    "shot_attempts_per_60": {
+      "category": "Process",
+      "old": [
+        "Individual shot attempts per 60 minutes.",
+        "Shot Attempts/60 novel score value"
+      ],
+      "new": [
+        "Process: Individual shot attempts per 60 minutes.",
+        "Process: Shot Attempts/60 novel score value"
+      ]
+    },
+    "xga_per_60": {
+      "category": "Defense",
+      "old": [
+        "Raw on-ice expected goals against per 60 minutes. Lower raw values are better.",
+        "xGA/60 novel score value"
+      ],
+      "new": [
+        "Raw on-ice expected goals against per 60 minutes. Lower raw values are better.",
+        "xGA/60 novel score value"
+      ]
+    },
+    "on_ice_gf_percentage": {
+      "category": "Results",
+      "old": [
+        "Share of on-ice goals that were goals for.",
+        "On-ice GF% novel score value"
+      ],
+      "new": [
+        "Results: Share of on-ice goals that were goals for.",
+        "Results: On-ice GF% novel score value"
+      ]
+    },
+    "on_ice_xgf_percentage": {
+      "category": "Process",
+      "old": [
+        "Share of on-ice expected goals that were expected goals for.",
+        "On-ice xGF% novel score value"
+      ],
+      "new": [
+        "Process: Share of on-ice expected goals that were expected goals for.",
+        "Process: On-ice xGF% novel score value"
+      ]
+    },
+    "hits_per_60": {
+      "category": "Fantasy composite",
+      "old": [
+        "Hits per 60 minutes.",
+        "Hits/60 novel score value"
+      ],
+      "new": [
+        "Hits per 60 minutes.",
+        "Hits/60 novel score value"
+      ]
+    },
+    "blocks_per_60": {
+      "category": "Fantasy composite",
+      "old": [
+        "Blocked shots per 60 minutes.",
+        "Blocks/60 novel score value"
+      ],
+      "new": [
+        "Blocked shots per 60 minutes.",
+        "Blocks/60 novel score value"
+      ]
+    },
+    "expected_shooting_percentage": {
+      "category": "Regression",
+      "old": [
+        "Individual xG divided by individual unblocked attempts (Fenwick), 0–100.",
+        "Expected Shooting % novel score value"
+      ],
+      "new": [
+        "Regression: Individual xG divided by individual unblocked attempts (Fenwick), 0–100.",
+        "Regression: Expected Shooting % novel score value"
+      ]
+    },
+    "sax_percentage": {
+      "category": "Regression",
+      "old": [
+        "Goals minus individual xG, per 100 unblocked attempts (Fenwick), on the same games.",
+        "Shooting Above Expected novel score value"
+      ],
+      "new": [
+        "Regression: Goals minus individual xG, per 100 unblocked attempts (Fenwick), on the same games.",
+        "Regression: Shooting Above Expected novel score value"
+      ]
+    },
+    "goals_above_expected": {
+      "category": "Regression",
+      "old": [
+        "Goals minus individual expected goals over the window, counted in goals.",
+        "Goals Above Expected (goals) novel score value"
+      ],
+      "new": [
+        "Regression: Goals minus individual expected goals over the window, counted in goals.",
+        "Regression: Goals Above Expected (goals) novel score value"
+      ]
+    },
+    "unrealized_xg": {
+      "category": "Regression",
+      "old": [
+        "Individual expected goals minus goals over the window, counted in goals.",
+        "Unrealized xG (goals) novel score value"
+      ],
+      "new": [
+        "Regression: Individual expected goals minus goals over the window, counted in goals.",
+        "Regression: Unrealized xG (goals) novel score value"
+      ]
+    },
+    "goals_above_expected_per_60": {
+      "category": "Regression",
+      "old": [
+        "Goals minus individual expected goals per 60 minutes on the same games.",
+        "Goals Above Expected/60 novel score value"
+      ],
+      "new": [
+        "Regression: Goals minus individual expected goals per 60 minutes on the same games.",
+        "Regression: Goals Above Expected/60 novel score value"
+      ]
+    },
+    "unrealized_xg_per_60": {
+      "category": "Regression",
+      "old": [
+        "Individual expected goals minus goals per 60 minutes on the same games.",
+        "Unrealized xG/60 novel score value"
+      ],
+      "new": [
+        "Regression: Individual expected goals minus goals per 60 minutes on the same games.",
+        "Regression: Unrealized xG/60 novel score value"
+      ]
+    },
+    "penalties_taken_per_60": {
+      "category": "Discipline",
+      "old": [
+        "Total penalties taken per 60 minutes. Lower raw values are better.",
+        "Penalties Taken/60 novel score value"
+      ],
+      "new": [
+        "Total penalties taken per 60 minutes. Lower raw values are better.",
+        "Penalties Taken/60 novel score value"
+      ]
+    },
+    "rel_5v5_gf_percentage": {
+      "category": "Results",
+      "old": [
+        "Planned team-without-player relative goal-share metric.",
+        "Relative 5v5 GF% novel score value"
+      ],
+      "new": [
+        "Results: Planned team-without-player relative goal-share metric.",
+        "Results: Relative 5v5 GF% novel score value"
+      ]
+    },
+    "rel_5v5_xgf_percentage": {
+      "category": "Process",
+      "old": [
+        "Planned team-without-player relative xG-share metric.",
+        "Relative 5v5 xGF% novel score value"
+      ],
+      "new": [
+        "Process: Planned team-without-player relative xG-share metric.",
+        "Process: Relative 5v5 xGF% novel score value"
+      ]
+    },
+    "results_luck_index": {
+      "category": "Regression",
+      "old": [
+        "Current 100-centered Results Luck Index; values above 100 mean current results are running hotter than a selected-window-excluded baseline.",
+        "Results Luck Index novel score value"
+      ],
+      "new": [
+        "Regression: Current 100-centered Results Luck Index; values above 100 mean current results are running hotter than a selected-window-excluded baseline.",
+        "Regression: Results Luck Index novel score value"
+      ]
+    },
+    "offense_rating": {
+      "category": "Composite",
+      "old": [
+        "Offensive output composite in context; describes production, not isolated impact.",
+        "Offense Rating novel score value"
+      ],
+      "new": [
+        "Offensive output composite in context; describes production, not isolated impact.",
+        "Offense Rating novel score value"
+      ]
+    },
+    "defense_rating": {
+      "category": "Composite",
+      "old": [
+        "Defensive results in context from raw on-ice inputs; not isolated defensive talent.",
+        "Defensive Impact novel score value"
+      ],
+      "new": [
+        "Defensive results in context from raw on-ice inputs; not isolated defensive talent.",
+        "Defensive Impact novel score value"
+      ]
+    },
+    "mcm_score": {
+      "category": "Fantasy composite",
+      "old": [
+        "Multi-category fantasy score from percentile components, including power-play points where available.",
+        "MCM Score novel score value"
+      ],
+      "new": [
+        "Multi-category fantasy score from percentile components, including power-play points where available.",
+        "MCM Score novel score value"
+      ]
+    },
+    "beast_tier": {
+      "category": "Fantasy composite",
+      "old": [
+        "Fantasy tier from MCM score thresholds, including power-play points where available.",
+        "BEAST Tier novel score value"
+      ],
+      "new": [
+        "Fantasy tier from MCM score thresholds, including power-play points where available.",
+        "BEAST Tier novel score value"
+      ]
+    }
+  };
+  const expected5v5 = [
+    "goals_per_60",
+    "points_per_60",
+    "ixg_per_60",
+    "assists_per_60",
+    "primary_assists_per_60",
+    "sog_per_60",
+    "shot_attempts_per_60",
+    "xga_per_60",
+    "on_ice_gf_percentage",
+    "on_ice_xgf_percentage",
+    "hits_per_60",
+    "blocks_per_60",
+    "expected_shooting_percentage",
+    "sax_percentage",
+    "goals_above_expected",
+    "unrealized_xg",
+    "penalties_taken_per_60",
+    "offense_rating",
+    "defense_rating",
+    "mcm_score",
+    "beast_tier"
+  ];
+  it.each([
+    ["both", "all"], ["metric_value", "all"],
+    ["both", "5v5"], ["metric_value", "5v5"],
+  ] as const)("keeps exact old/new header titles in %s mode for %s", (displayMode, scope) => {
+      const all = getMatrixMetricColumns().filter((column) => column.playerTypes.includes("skater"));
+      expect(all.map((column) => column.metricKey)).toEqual(Object.keys(expectedTitles));
+      const registry = scope === "5v5" ? getDefaultMatrixMetricColumns({strength: "5v5"}) : all;
+      if (scope === "5v5") expect(registry.map((column) => column.metricKey)).toEqual(expected5v5);
+      const unknown = {
+        ...registry[0],
+        metricKey: "invented_unknown_metric",
+        shortLabel: "Unknown fixture",
+        fullLabel: "Unknown fixture metric",
+        tooltip: "Original unknown help",
+        definition: undefined,
+      } as unknown as PlayerMatrixResponse["meta"]["metricColumns"][number];
+      const columns = scope === "all" ? [...registry, unknown] : registry;
+      const fixture: PlayerMatrixResponse = {
+        ...payload,
+        rows: [],
+        selectedPlayerId: null,
+        meta: {
+          ...payload.meta,
+          rowCount: 0,
+          totalRankedRows: 0,
+          metricGroups: MATRIX_METRIC_GROUPS,
+          metricColumns: columns,
+        },
+      };
+      const { container } = render(
+        <PlayerMatrixTable
+          payload={fixture}
+          isLoading={false}
+          selectedPlayerId={null}
+          onSelectPlayer={vi.fn()}
+          onSortMetric={vi.fn()}
+          onPageChange={vi.fn()}
+          onPageSizeChange={vi.fn()}
+          displayMode={displayMode}
+        />,
+      );
+      const buttons = [...container.querySelectorAll("thead tr:last-child th button")];
+      expect(buttons).toHaveLength(columns.length);
+      const modeIndex = displayMode === "metric_value" ? 1 : 0;
+      const expected = columns.map((column) => {
+        const previous = displayMode === "metric_value"
+          ? `${column.fullLabel} novel score value`
+          : column.tooltip;
+        const contract = expectedTitles[column.metricKey];
+        if (contract) expect(previous).toBe(contract.old[modeIndex]);
+        return contract ? contract.new[modeIndex] : previous;
+      });
+      expect(buttons.map(button => button.getAttribute("title"))).toEqual(expected);
+      columns.forEach((column, index) => {
+        const label = displayMode === "metric_value" ? `${column.shortLabel} Val` : column.shortLabel;
+        expect(buttons[index].querySelector("span")?.textContent).toBe(label);
+      });
+    },
+  );
+});
+
