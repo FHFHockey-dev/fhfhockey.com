@@ -801,6 +801,14 @@ $border-strong: rgba(v.$primary-color, 0.36);
   padding: 12px;
   background: $surface-flat;
   box-shadow: v.$shadow-panel-hover;
+  @media (max-width: v.$screen-small-max) {
+    // Header.module.scss: mobile header 56px; bottom nav is a 56px button
+    // plus 4px top padding, 1px border and max(4px, safe-area) bottom padding.
+    $phone-clearance: $top - 56px;
+    $phone-inset: $top + $phone-clearance + 56px + 4px + 1px;
+    max-height: calc(100vh - $phone-inset - max(4px, env(safe-area-inset-bottom, 0px)));
+    max-height: calc(100dvh - $phone-inset - max(4px, env(safe-area-inset-bottom, 0px)));
+  }
 }
 
 .methodologyClose {
