@@ -97,7 +97,7 @@ function Row({ row, skater }: { row: TrendingRow; skater: boolean }) {
         <strong className={deltaClass(noEligibleScore ? null : row.trendScore)}>
           {noEligibleScore ? "–" : formatScore(row.trendScore)}
         </strong>
-        {mixedScore ? <small> includes small groups</small> : null}
+        {mixedScore ? <small style={{display: "block"}}> includes small groups</small> : null}
       </td>
       <td>{primary?.label ?? row.primaryMetricKey}</td>
       <td>{primary ? formatMetricValue(primary, "last5") : "-"}</td>

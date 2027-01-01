@@ -49,6 +49,7 @@ it("hides skater tiny/unknown peer deltas and qualifies mixed scores without cha
   for(const ix of [2,3,4]){
     expect(row(ix)[3].textContent).toContain("+15.0");
     expect(row(ix)[3].textContent?.toLowerCase()).toContain("includes small groups");
+    expect(row(ix)[3].querySelector("small")?.style.display).toBe("block");
   }
   expect(row(2)[7].textContent).toBe("–");
   expect(row(3)[7].textContent).toBe("–");

@@ -269,12 +269,12 @@ describe("trending", () => {
     );
     const result = await buildTrendingSurface(parseTrendingRequest({entity:"skaters", season:"20252026", strength:"5v5", metrics:"points_per_60,shot_attempts_per_60"}));
     const signal = (id: number, type: string) => result.rows.find(r => r.entity.id === id)?.opportunitySignals.find(s => s.type === type)?.evidence;
-    expect(signal(1,"toi_up")).toContain("over the last 10 games");
-    expect(signal(1,"shot_volume_spike")).toContain("over the last 12 games");
-    expect(signal(2,"toi_up")).toContain("over the last 20 games");
-    expect(signal(2,"shot_volume_spike")).toContain("over the last 20 games");
-    expect(signal(3,"toi_up")).toContain("over up to 20 games");
-    expect(signal(3,"shot_volume_spike")).toContain("over up to 20 games");
+    expect(signal(1,"toi_up")).toContain("in all of the last 10 games");
+    expect(signal(1,"shot_volume_spike")).toContain("in all of the last 12 games");
+    expect(signal(2,"toi_up")).toContain("in all of the last 20 games");
+    expect(signal(2,"shot_volume_spike")).toContain("in all of the last 20 games");
+    expect(signal(3,"toi_up")).toContain("in up to 20 games");
+    expect(signal(3,"shot_volume_spike")).toContain("in up to 20 games");
     expect(result.rows.map(r=>r.trendScore)).toEqual([40,40,40]);
     expect(result.rows.every(r=>r.sample.gamesPlayed===5)).toBe(true);
   });
@@ -428,11 +428,10 @@ it("T28 describes actual overlapping last20 and last5 opportunity values", () =>
   const signals = buildOpportunitySignals({
     toiTrend:{seasonSeconds:950,last20Seconds:920,last10Seconds:960,last5Seconds:1025,deltaLast5VsLast20Seconds:105},
     metrics:[{metricKey:"shot_attempts_per_60",label:"Shot Attempts/60",shortLabel:"Attempts/60",season:null,last20:{value:1,formattedValue:"1",percentile:0,rank:100},last10:null,last5:{value:2,formattedValue:"2",percentile:10,rank:90},deltaLast5VsLast20:10,deltaLast5VsSeason:null}],
+    skaterPeerCounts:new Map([["shot_attempts_per_60",{last20:100,last5:100}]]),
   });
-  expect(signals[0].evidence).toContain("Ice time 15:20 over up to 20 games, 17:05 over the last 5.");
-  expect(signals[0].evidence).toContain("The last-5 window is part of this window.");
-  expect(signals[1].evidence).toContain("0.0% over up to 20 games, 10.0% over the last 5.");
-  expect(signals[1].evidence).toContain("The last-5 window is part of this window.");
+  expect(signals[0].evidence).toBe("17:05 in the last 5, 15:20 in up to 20 games.");
+  expect(signals[1].evidence).toBe("Attempts/60 percentile: 10% in the last 5, 0% in up to 20 games.");
 });
 
 it("uses exact shot-window peer counts for display without changing numerical opportunity results", async () => {
@@ -463,20 +462,10 @@ it("uses exact shot-window peer counts for display without changing numerical op
     expect(signal(id)).toMatchObject({baselineValue:49.4,currentValue:99.6,delta:50.2});
     expect(result.rows.find(r=>r.entity.id===id)?.trendScore).toBe(50.2);
   }
-  expect(signal(1).evidence).toContain("N/A over the last 12 games");
-  expect(signal(1).evidence).toContain("99% over the last 5");
-  expect(signal(1).evidence).toContain("4 qualified peers");
-  expect(signal(1).evidence).not.toContain("+50.2");
-  expect(signal(2).evidence).toContain("49% over the last 12 games");
-  expect(signal(2).evidence).toContain("99% over the last 5");
-  expect(signal(2).evidence).toContain("5 qualified peers");
-  expect(signal(2).evidence).toContain("9 qualified peers");
-  expect(signal(3).evidence).toContain("N/A over the last 5");
-  expect(signal(3).evidence).not.toContain("+50.2");
-  expect(signal(4).evidence).toContain("49% over the last 12 games, 99% over the last 5");
-  expect(signal(4).evidence).toContain("+50.2");
-  expect(signal(4).evidence).not.toContain("qualified peers");
-  expect(signal(5).evidence).toContain("N/A over the last 12 games");
-  expect(signal(5).evidence).toContain("Peer count unavailable");
-  expect(signal(5).evidence).not.toContain("+50.2");
+  expect(signal(1).evidence).toBe("Shot Attempts/60 percentile: 99% in the last 5, N/A in all of the last 12 games. Only 4 peers (last 20).");
+  expect(signal(2).evidence).toBe("Shot Attempts/60 percentile: 99% in the last 5, 49% in all of the last 12 games. Only 5 peers (last 20). Only 9 peers (last 5).");
+  expect(signal(3).evidence).toBe("Shot Attempts/60 percentile: N/A in the last 5, 49% in all of the last 12 games. Only 4 peers (last 5).");
+  expect(signal(4).evidence).toBe("Shot Attempts/60 percentile: 99% in the last 5, 49% in all of the last 12 games.");
+  expect(signal(5).evidence).toBe("Shot Attempts/60 percentile: 99% in the last 5, N/A in all of the last 12 games. Peer count unknown.");
+  for(let id=1;id<=5;id++) expect(signal(id).evidence).not.toMatch(/50\.2 points|part of this window/);
 });
