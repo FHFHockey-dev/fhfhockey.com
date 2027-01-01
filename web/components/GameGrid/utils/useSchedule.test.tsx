@@ -45,3 +45,14 @@ describe("selected schedule metadata", () => {
     expect(result.current[3]).not.toHaveProperty("sourceObservedAt");
   });
 });
+
+it("keeps the known future game yet removes a covered date with contradictory explicit zero", async () => {
+  mocks.getSchedule.mockResolvedValue({...window(),numGamesPerDay:Array(7).fill(0)});
+  const {result}=renderHook(()=>useSchedule(dates[0]));
+  await waitFor(()=>expect(result.current[2]).toBe(false));
+  expect(result.current[0].find(x=>x.teamId===1)?.THU?.id).toBe(1);
+  expect(result.current[1][3]).toBe(1);
+  expect(result.current[3].coveredDates).not.toContain(dates[3]);
+  expect(result.current[3].coverage).toEqual({known:6,expected:7});
+  expect(result.current[3].error).toBeNull();
+});

@@ -173,9 +173,17 @@ export default function useSchedule(
           })
         );
 
+        // The source count is indexed Monday–Sunday (not offset from the requested start).
+        // A recorded regular game contradicts a claimed covered zero slate: keep the game,
+        // but don't certify that day's coverage or permit the complete-slate grades.
+        const contradictoryDates = new Set([...uniqueGames.values()].filter(game => isRegularScheduleGame(game) &&
+          windows.some(window => window.coveredDates?.includes(game.gameDate!) &&
+            window.numGamesPerDay[(parseISO(game.gameDate!).getDay() + 6) % 7] === 0)).map(game => game.gameDate!));
+        const consistentCoveredDates = coveredDates.filter(date => !contradictoryDates.has(date));
+        contradictoryDates.forEach(date => { delete retrievedAtByDate[date]; });
         setScheduleArray(result);
         setNumGamesPerDay(getRegularGamesPerDay(result, days));
-        setCalendar({ coveredDates, retrievedAtByDate, coverage: { known: coveredDates.length, expected: days.length }, error: null });
+        setCalendar({ coveredDates: consistentCoveredDates, retrievedAtByDate, coverage: { known: consistentCoveredDates.length, expected: days.length }, error: null });
         setLoadedKey(key);
         setLoading(false);
       }

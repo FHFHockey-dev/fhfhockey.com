@@ -45,7 +45,7 @@ vi.mock("lib/NHL/client", () => ({ getTeams: async () => teamList, getSchedule: 
   }
   const noGames = nhl.schedule === "incomplete bye" || nhl.schedule === "zero";
   return { data: noGames ? {} : { 1: row },
-    numGamesPerDay: Array(7).fill(noGames ? 0 : 1), coveredDates: coverage,
+    numGamesPerDay: Array.from({length:7},(_,i)=>noGames || (nhl.schedule==="contradictory zero" && start==="2026-11-16" && i===1) ? 0 : 1), coveredDates: coverage,
     retrievedAt: "2026-11-01T00:00:00Z" };
 } }));
 
@@ -201,4 +201,18 @@ it("renders one standalone partial table with one date header row at phone width
   expect(within(region).getByRole("rowheader",{name:"Team 1"}).textContent).toBe("T1");
   expect(within(region).getByText(/Known games only.*rankings are unavailable/)).toBeTruthy();
   expect(within(region).getAllByText("vs T2").length).toBeGreaterThan(0);
+});
+
+it("retains a known future game when a covered slate reports zero; grade and rank unavailable",async()=>{
+  nhl.schedule="contradictory zero";nhl.answer={data:[],total:0};
+  const {default:GameGrid}=await import("./GameGrid");
+  render(<GameGrid mode="10-Day-Forecast" setMode={vi.fn()}/>);
+  await act(async()=>{});
+  expect(screen.getByText(/Selected schedule incomplete: 9\/10/)).toBeTruthy();
+  const grid=within(screen.getByRole("region",{name:"Known schedule games"}));
+  expect(grid.getByText(/Week Score and rankings are unavailable/)).toBeTruthy();
+  expect(grid.getAllByLabelText(/Nov 17.*Recorded game.*coverage unknown/).length).toBeGreaterThan(0);
+  expect(grid.queryByRole("columnheader",{name:/Score|Rank|Total GP|Off Nights/})).toBeNull();
+  expect(table.props.scheduleReady).toBe(false);
+  expect(table.props.scheduleRows).toEqual([]);
 });

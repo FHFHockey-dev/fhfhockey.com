@@ -53,6 +53,11 @@ export function normalizeCalendarWeek(schedule: ScheduleData, start: string) {
     }
     games.set(game.id, game);
   }));
+  // Keep known games, but a covered date whose reported Monday–Sunday count
+  // is explicitly zero cannot certify a full weekly schedule.
+  games.forEach(game => {
+    if (schedule.numGamesPerDay[(parseISO(game.gameDate!).getDay() + 6) % 7] === 0) covered.delete(game.gameDate!);
+  });
   const data: Record<number, WeekData> = {};
   if (valid) games.forEach((game) => {
     const day = DAYS[dates.indexOf(game.gameDate!)];

@@ -266,3 +266,11 @@ it("loads four independent windows in two bounded waves", async () => {
     expect(maxActive).toBe(2);
   } finally { vi.useRealTimers(); }
 });
+
+it("keeps known regular future game on contradictory reported zero but invalidates complete-week coverage",()=>{
+  const start="2026-10-05",schedule=payload(start);
+  schedule.numGamesPerDay[2]=0;
+  const result=normalizeCalendarWeek(schedule,start);
+  expect(result.data[1].WED?.gameDate).toBe("2026-10-07");
+  expect(result.coverage).toEqual({known:6,expected:7});
+});
