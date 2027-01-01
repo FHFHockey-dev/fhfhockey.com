@@ -170,6 +170,15 @@ describe("PlayerUnderlyingStatsLandingPage", () => {
     );
   });
 
+  it("B88 explains the skater landing in visitor language without changing the data request", async () => {
+    render(<PlayerUnderlyingStatsLandingPage />);
+    await waitFor(() => expect(screen.getByText("Test Player")).toBeTruthy());
+    expect(screen.getByText("Compare skaters across seasons, teams and game situations.")).toBeTruthy();
+    expect(screen.getByText("Stats shown")).toBeTruthy();
+    expect(screen.queryByText(/staged loading|daily skater products/)).toBeNull();
+    expect(getPlayerLandingFetchCalls()).toHaveLength(1);
+  });
+
   it("blocks invalid date-range state until the user resets the landing filters", async () => {
     routerMock.query = {
       fromSeasonId: "20252026",
@@ -928,7 +937,7 @@ describe("PlayerUnderlyingStatsLandingPage", () => {
     render(<PlayerUnderlyingStatsLandingPage />);
 
     await waitFor(() => {
-      expect(screen.getByText("Query error")).toBeTruthy();
+      expect(screen.getByText("Unable to load stats")).toBeTruthy();
     });
 
     expect(screen.getAllByText("Server query failed.").length).toBeGreaterThan(

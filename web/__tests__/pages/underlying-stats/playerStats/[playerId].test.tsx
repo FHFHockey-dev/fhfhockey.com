@@ -101,7 +101,7 @@ describe("PlayerUnderlyingStatsDetailPage", () => {
     render(<PlayerUnderlyingStatsDetailPage />);
 
     await waitFor(() => {
-      expect(screen.getAllByText("Player 8478401").length).toBeGreaterThan(0);
+      expect(screen.getByRole("heading", { name: "Pavel Zacha", level: 1 })).toBeTruthy();
     });
 
     await waitFor(() => {
@@ -126,6 +126,13 @@ describe("PlayerUnderlyingStatsDetailPage", () => {
     expect(await screen.findByRole("heading", { name: "Pavel Zacha", level: 1 })).toBeTruthy();
     expect(screen.getAllByText("Pavel Zacha").length).toBeGreaterThanOrEqual(2);
     expect(fetch).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Season stats")).toBeTruthy();
+    expect(screen.getByText("Explore this player’s season stats. Choose a season, game situation or opponent to narrow the results.")).toBeTruthy();
+    expect(screen.queryByText("Player ID")).toBeNull();
+    expect(screen.queryByText("Player 8478401")).toBeNull();
+    expect(screen.queryByText("Server query ready")).toBeNull();
+    expect(screen.getByText("Stats shown")).toBeTruthy();
+    expect(screen.getByText("2025-26 · Pavel Zacha")).toBeTruthy();
   });
 
   it.each([undefined, " ", "Player 8478401", "Example Skater"])(
@@ -144,6 +151,8 @@ describe("PlayerUnderlyingStatsDetailPage", () => {
       render(<PlayerUnderlyingStatsDetailPage />);
       await waitFor(() => expect(fetch).toHaveBeenCalled());
       expect(await screen.findByRole("heading", { name: "Player 8478401", level: 1 })).toBeTruthy();
+      expect(screen.getByText("Player ID")).toBeTruthy();
+      expect(screen.queryByText("Server query ready")).toBeNull();
       expect(screen.queryByRole("heading", { name: "Example Skater", level: 1 })).toBeNull();
     },
   );
@@ -156,12 +165,12 @@ describe("PlayerUnderlyingStatsDetailPage", () => {
     render(<PlayerUnderlyingStatsDetailPage />);
 
     await waitFor(() => {
-      expect(screen.getAllByText("Invalid player route").length).toBeGreaterThan(0);
+      expect(screen.getAllByText("Invalid player ID").length).toBeGreaterThan(0);
     });
 
     expect(
       screen.getAllByText(
-        "A numeric playerId is required in the detail route before the season-log query can run."
+        "Choose a player from the player list."
       ).length
     ).toBeGreaterThan(0);
   });
@@ -181,7 +190,8 @@ describe("PlayerUnderlyingStatsDetailPage", () => {
     render(<PlayerUnderlyingStatsDetailPage />);
 
     await waitFor(() => {
-      expect(screen.getAllByText("Loading player detail underlying stats...").length).toBeGreaterThan(0);
+      expect(screen.getAllByText("Loading player stats...").length).toBeGreaterThan(0);
+      expect(screen.queryByText("Server query loading")).toBeNull();
     });
 
     const flushFetch:
@@ -233,7 +243,7 @@ describe("PlayerUnderlyingStatsDetailPage", () => {
     await waitFor(() => {
       expect(
         screen.getAllByText(
-          "No season rows matched the current detail filter combination."
+          "No season stats match these filters."
         ).length
       ).toBeGreaterThan(0);
     });

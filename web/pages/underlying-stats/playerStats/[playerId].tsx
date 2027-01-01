@@ -108,35 +108,36 @@ function getDetailPageShell(variant: DetailPageVariant): DetailPageShell {
   return {
     title: "Player Underlying Detail | FHFHockey",
     metaDescription:
-      "Review one player through the shared underlying-stat filter contract with live season-level detail aggregation.",
-    loadingFiltersMessage: "Preparing player detail filters...",
-    invalidRouteTitle: "Invalid player route",
+      "Explore a player’s season stats by season, situation and opponent.",
+    loadingFiltersMessage: "Preparing player filters...",
+    invalidRouteTitle: "Invalid player ID",
     invalidRouteMessage:
-      "A numeric playerId is required in the detail route before the season-log query can run.",
-    loadingRowsMessage: "Loading player detail underlying stats...",
+      "Choose a player from the player list.",
+    loadingRowsMessage: "Loading player stats...",
     apiErrorFallback:
-      "Unable to load player detail underlying stats from the server.",
+      "Unable to load player stats.",
     emptyRowsMessage:
-      "No season rows matched the current detail filter combination.",
+      "No season stats match these filters.",
     breadcrumbLabel: "Underlying Stats",
     landingPath: "/underlying-stats/playerStats",
     landingLabel: "Players",
-    heroEyebrow: "Player Season Log Route",
+    heroEyebrow: "Season stats",
     heroTitle: "Player Detail",
     heroDescription:
-      "This drill-down route reuses the shared filter and table contracts from the landing page, but swaps the landing team filter for the detail-only against-team context and loads season-level detail rows from the native summary query path.",
-    routePlayerLabel: "Route Player",
+      "Explore this player’s season stats. Choose a season, game situation or opponent to narrow the results.",
+    routePlayerLabel: "Player ID",
     routePlayerHint:
-      "The detail route reads the dynamic player id from the URL and hydrates detail filters from shared query-state parsing.",
-    initialFamilyLabel: "Initial Table Family",
+      "",
+    initialFamilyLabel: "Stats shown",
     initialFamilyHint:
-      "The detail route reuses the same family resolution contract as the landing surface.",
-    sectionTitle: "Detail Controls",
+      "",
+    sectionTitle: "Filters",
     sectionCopy:
-      "Detail defaults now hydrate from the canonical detail filter model. Carried landing context now feeds a live server-backed season detail query.",
+      "Change filters to explore this player’s stats.",
+    headerHintOverride: "Choose which stats to display.",
     surfaceLabel: "Player detail",
     footnote:
-      "The detail route now reconstructs carried query state for one player and resolves season-level rows through the same native summary contract used by the landing page."
+      ""
   };
 }
 
@@ -294,9 +295,11 @@ export default function PlayerUnderlyingStatsDetailPage({
   const teamOptions = useMemo(() => buildTeamOptions(), []);
 
   const summaryChips = [
-    playerId != null
-      ? `${variant === "goalie" ? "Goalie" : "Player"} ${playerId}`
-      : `${variant === "goalie" ? "Goalie" : "Player"} pending`,
+    ...(variant === "goalie" || !playerName
+      ? [playerId != null
+        ? `${variant === "goalie" ? "Goalie" : "Player"} ${playerId}`
+        : variant === "goalie" ? "Goalie pending" : "Player ID unavailable"]
+      : []),
     formatSeasonRange(
       filterState.primary.seasonRange.fromSeasonId,
       filterState.primary.seasonRange.throughSeasonId
@@ -307,7 +310,7 @@ export default function PlayerUnderlyingStatsDetailPage({
     formatMode(filterState.primary.statMode, filterState.primary.displayMode),
     formatAgainstTeam(filterState.expandable.againstTeamId),
     formatTradeMode(filterState.expandable.tradeMode, variant),
-    isLoading ? "Server query loading" : "Server query ready"
+    ...(variant === "goalie" ? [isLoading ? "Server query loading" : "Server query ready"] : [])
   ];
 
   useEffect(() => {
@@ -448,7 +451,7 @@ export default function PlayerUnderlyingStatsDetailPage({
           tableState.kind === "warning"
             ? (tableState.title ?? "Invalid filter combination")
             : tableState.kind === "error"
-              ? "Query error"
+              ? variant === "goalie" ? "Query error" : "Unable to load stats"
               : tableState.kind === "empty"
                 ? variant === "goalie"
                   ? "No goalie seasons"
@@ -529,15 +532,17 @@ export default function PlayerUnderlyingStatsDetailPage({
               </div>
 
               <div className={styles.heroMeta}>
+                {variant === "goalie" || !playerName ? (
                 <div className={styles.metaCard}>
                   <p className={styles.metaLabel}>
                     {pageShell.routePlayerLabel}
                   </p>
                   <p className={styles.metaValue}>
-                    {playerId != null ? playerId : "Invalid route"}
+                    {playerId != null ? playerId : variant === "goalie" ? "Invalid route" : "Unavailable"}
                   </p>
-                  <p className={styles.metaHint}>{pageShell.routePlayerHint}</p>
+                  {pageShell.routePlayerHint ? <p className={styles.metaHint}>{pageShell.routePlayerHint}</p> : null}
                 </div>
+                ) : null}
                 <div className={styles.metaCard}>
                   <p className={styles.metaLabel}>
                     {pageShell.initialFamilyLabel}
@@ -545,9 +550,9 @@ export default function PlayerUnderlyingStatsDetailPage({
                   <p className={styles.metaValue}>
                     {formatTableFamily(tableFamily)}
                   </p>
-                  <p className={styles.metaHint}>
-                    {pageShell.initialFamilyHint}
-                  </p>
+                  {pageShell.initialFamilyHint ? (
+                    <p className={styles.metaHint}>{pageShell.initialFamilyHint}</p>
+                  ) : null}
                 </div>
               </div>
             </div>
@@ -876,7 +881,7 @@ export default function PlayerUnderlyingStatsDetailPage({
                   }}
                 />
 
-                <p className={styles.footnote}>{pageShell.footnote}</p>
+                {pageShell.footnote ? <p className={styles.footnote}>{pageShell.footnote}</p> : null}
               </div>
             </div>
           </section>

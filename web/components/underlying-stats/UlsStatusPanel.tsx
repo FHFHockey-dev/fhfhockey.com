@@ -241,7 +241,9 @@ export default function UlsStatusPanel({ status, variant }: UlsStatusPanelProps)
         ))}
       </div>
       <p className={styles.note}>
-        Player props remain deferred for now. The route family is wired to surface ratings and model outputs as soon as those daily products are populated.
+        {variant === "skater"
+          ? "The dates above identify the latest available ratings and model snapshots."
+          : "Player props remain deferred for now. The route family is wired to surface ratings and model outputs as soon as those daily products are populated."}
       </p>
     </div>
   );
