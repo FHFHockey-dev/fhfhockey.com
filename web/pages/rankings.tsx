@@ -557,7 +557,7 @@ function WorkstationMethodologyPanel({
         <section>
           <h3>Active Metric Contract</h3>
           <ul>
-            {"metricNote" in active && active.metricNote ? <li><span>{active.metricNote}</span></li> : null}
+            {"metricNote" in active && typeof active.metricNote === "string" && active.metricNote ? <li><span>{active.metricNote}</span></li> : null}
             {active.denominator ? <li><strong>Denominator</strong><span>{active.denominator}</span></li> : null}
             {active.sample ? <li><strong>Sample</strong><span>{active.sample}</span></li> : null}
             {"applicableStrengths" in active && active.applicableStrengths ? (
