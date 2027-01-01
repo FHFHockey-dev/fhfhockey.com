@@ -255,7 +255,7 @@ function metricHeaderTitle(args: {
     ? `${definition.category}: ${title}`
     : title;
   const contract = skaterMetricMethodology({filters:args.filters,matrixData:args.payload,metricOverride:args.column.metricKey});
-  return `${categoryTitle} | ${methodologyHeaderText(contract)}`;
+  return [categoryTitle, methodologyHeaderText(contract)].filter(Boolean).join("\n");
 }
 
 function metricHeaderLabel(args: {

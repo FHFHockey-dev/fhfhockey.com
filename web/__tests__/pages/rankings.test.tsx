@@ -1649,6 +1649,20 @@ describe("RankingsPage interactions", () => {
     vi.unstubAllGlobals();
   });
 
+  it("CW1604 R3 withholds builder metadata outside development but retains it for developer inspection",()=>{
+    vi.stubEnv("NODE_ENV","production");
+    try {
+      const {rerender}=render(<RankingsPage/>);
+      fireEvent.click(screen.getByText("Legend & Methodology"));
+      expect(screen.queryByText("Durable snapshot: entity_metric_rankings")).toBeNull();
+      expect(screen.queryByText("Methodology",{exact:true})).toBeNull();
+      vi.stubEnv("NODE_ENV","development");
+      rerender(<RankingsPage/>);
+      expect(screen.getByText("Durable snapshot: entity_metric_rankings")).toBeTruthy();
+      expect(screen.getByText("Methodology",{exact:true})).toBeTruthy();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it.each([
     ["metric_explorer", "Loading rankings..."],
     ["deployment_tiers", "Loading deployment summaries..."],
@@ -2224,9 +2238,7 @@ describe("RankingsPage interactions", () => {
     ).toBeTruthy();
     expect(screen.getByText(/Raw rank uses dense-rank semantics/)).toBeTruthy();
     expect(screen.getByText("Better-than percentile")).toBeTruthy();
-    expect(
-      screen.getByText("Durable snapshot: entity_metric_rankings"),
-    ).toBeTruthy();
+    expect(screen.queryByText("Durable snapshot: entity_metric_rankings")).toBeNull();
 
     fireEvent.change(screen.getByLabelText("Search"), {
       target: { value: "Savoie" },
@@ -2330,9 +2342,7 @@ describe("RankingsPage interactions", () => {
     ).toBeTruthy();
     expect(screen.getAllByText("Goals/60").length).toBeGreaterThan(0);
     fireEvent.click(screen.getByText("Legend & Methodology"));
-    expect(
-      screen.getByText("Durable snapshot: entity_metric_rankings"),
-    ).toBeTruthy();
+    expect(screen.queryByText("Durable snapshot: entity_metric_rankings")).toBeNull();
     expect(screen.queryByText(/Adjusted Defensive Impact/i)).toBeNull();
     expect(screen.queryByText(/Adjusted xG Impact/i)).toBeNull();
     expect(screen.getAllByText("Matt Savoie").length).toBeGreaterThan(0);

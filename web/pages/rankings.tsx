@@ -11,7 +11,7 @@ import GoalieMatrixTable from "components/Rankings/GoalieMatrixTable";
 import {goalieMetricMethodology} from "components/Rankings/goalieMetricMethodology";
 import { ServedRoleObservation } from "components/Rankings/SkaterRoleObservation";
 import PlayerMatrixTable from "components/Rankings/PlayerMatrixTable";
-import {skaterMetricMethodology} from "components/Rankings/skaterMetricMethodology";
+import {skaterMetricMethodology,formatMethodologyNotes} from "components/Rankings/skaterMetricMethodology";
 import PlayerSnapshotPanel from "components/Rankings/PlayerSnapshotPanel";
 import RankingsFilters, {
   type RankingsFilterState,
@@ -557,38 +557,29 @@ function WorkstationMethodologyPanel({
         <section>
           <h3>Active Metric Contract</h3>
           <ul>
-            <li>
-              <strong>Denominator</strong>
-              <span>{active.denominator}</span>
-            </li>
-            <li>
-              <strong>Sample</strong>
-              <span>{active.sample}</span>
-            </li>
+            {"metricNote" in active && active.metricNote ? <li><span>{active.metricNote}</span></li> : null}
+            {active.denominator ? <li><strong>Denominator</strong><span>{active.denominator}</span></li> : null}
+            {active.sample ? <li><strong>Sample</strong><span>{active.sample}</span></li> : null}
             {"applicableStrengths" in active && active.applicableStrengths ? (
               <li>
                 <strong>Applicable strengths</strong>
                 <span>{active.applicableStrengths}</span>
               </li>
             ) : null}
-            <li>
-              <strong>Methodology</strong>
-              <span>{active.methodologyVersion}</span>
-            </li>
-            <li>
-              <strong>Source</strong>
-              <span>{active.source}</span>
-            </li>
+            {process.env.NODE_ENV === "development" ? <>
+              {active.methodologyVersion ? <li><strong>Methodology</strong><span>{active.methodologyVersion}</span></li> : null}
+              {active.source ? <li><strong>Source</strong><span>{active.source}</span></li> : null}
+            </> : null}
             {active.sourceQualityFlags.length ? (
               <li>
                 <strong>Source Flags</strong>
-                <span>{formatCaveats(active.sourceQualityFlags)}</span>
+                <span>{formatMethodologyNotes(active.sourceQualityFlags)}</span>
               </li>
             ) : null}
             {active.sourceWarnings.length ? (
               <li>
                 <strong>Source Warnings</strong>
-                <span>{formatCaveats(active.sourceWarnings)}</span>
+                <span>{formatMethodologyNotes(active.sourceWarnings)}</span>
               </li>
             ) : null}
             {glossaryItems.map((entry) => (

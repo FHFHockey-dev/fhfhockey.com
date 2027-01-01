@@ -76,12 +76,12 @@ export function skaterMetricMethodology({filters,matrixData,explorerData,metricO
     label: definition?.displayName ?? metricKey,
     strengthContext: (servedRequest?.strength ?? filters.strength) === "all" ? "All" : (servedRequest?.strength ?? filters.strength).toUpperCase(),
     denominator:
-      definition?.denominatorDescription ?? "Metric-specific denominator.",
-    methodologyVersion: definition?.methodologyVersion ?? "Source Pending",
+      definition?.denominatorDescription ?? undefined,
+    methodologyVersion: definition?.methodologyVersion ?? undefined,
     sample: scopedMethodology
       ? `${servedRequest ? "" : "Selected: "}Min ${activeMinGp} GP · Min ${formatToiClock(activeMinToi)} TOI${servedRequest ? (definition?.sampleRequirements?.windowSource ? " · " + definition.sampleRequirements.windowSource : "") : " · Strength " + (filters.strength === "all" ? "All" : filters.strength.toUpperCase())}`
       : originalSample,
-    ...(scopedMethodology && servedRequest ? { applicableStrengths: definition?.applicableStrengthStates?.map(strength => strength === "all" ? "All" : strength.toUpperCase()).join(", ") || "Not available" } : {}),
+    ...(scopedMethodology && servedRequest ? { applicableStrengths: definition?.applicableStrengthStates?.map(strength => strength === "all" ? "All" : strength.toUpperCase()).join(", ") || undefined } : {}),
     source:
       filters.tab === "rankings"
         ? matrixSource
@@ -109,13 +109,25 @@ export function skaterMetricMethodology({filters,matrixData,explorerData,metricO
   };
 }
 
-export function methodologyHeaderText(contract:{denominator:string;sample:string;applicableStrengths?:string;strengthContext?:string;sourceQualityFlags:readonly string[];sourceWarnings:readonly string[]}) {
+// Keep the factual caveat, but use visitor names for known internal source identifiers.
+export function formatMethodologyNotes(keys: readonly string[]) {
+  return formatCaveats(keys)
+    .replaceAll("entity_metric_rankings", "published rankings")
+    .replaceAll("rolling_player_game_metrics", "rolling game data")
+    .replaceAll("skater_composite_ratings", "published composite ratings")
+    .replaceAll("team_unit_toi", "team unit-usage data")
+    .replaceAll("goalie_stats_unified", "goalie statistics");
+}
+
+export function methodologyHeaderText(contract:{denominator?:string;sample?:string;applicableStrengths?:string;strengthContext?:string;sourceQualityFlags:readonly string[];sourceWarnings:readonly string[]}) {
+  const notes = formatMethodologyNotes([...contract.sourceQualityFlags, ...contract.sourceWarnings]);
+  const strengths = contract.applicableStrengths
+    ? `${contract.applicableStrengths}${contract.strengthContext ? ` (selected ${contract.strengthContext})` : ""}`
+    : contract.strengthContext ? `Selected ${contract.strengthContext}` : undefined;
   return [
-    `Denominator: ${contract.denominator}`,
-    `Sample: ${contract.sample}`,
-    `Applicable strengths: ${contract.applicableStrengths ?? "Not available for this response"}`,
-    contract.strengthContext ? `Selected strength: ${contract.strengthContext}` : null,
-    contract.sourceQualityFlags.length ? `Table-wide source flags: ${formatCaveats([...contract.sourceQualityFlags])}` : null,
-    contract.sourceWarnings.length ? `Table-wide source warnings: ${formatCaveats([...contract.sourceWarnings])}` : null,
-  ].filter(Boolean).join(" | ");
+    contract.denominator ? `Per: ${contract.denominator}` : null,
+    contract.sample ? `Minimum: ${contract.sample}` : null,
+    strengths ? `Strengths: ${strengths}` : null,
+    notes ? `Notes: Table-wide: ${notes}` : null,
+  ].filter(Boolean).join("\n");
 }

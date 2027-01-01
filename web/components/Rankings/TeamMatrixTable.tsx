@@ -326,7 +326,7 @@ export default function TeamMatrixTable({
                         }),
                       )
                     }
-                    title={`${column.description} | ${methodologyHeaderText(teamMetricMethodology(methodologyFilters,payload,column.metricKey))}`}
+                    title={[column.description, methodologyHeaderText(teamMetricMethodology(methodologyFilters,payload,column.metricKey))].filter(Boolean).join("\n")}
                   >
                     {column.label}
                   </button>

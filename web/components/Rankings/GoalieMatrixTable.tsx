@@ -253,7 +253,11 @@ export default function GoalieMatrixTable({
                         }),
                       )
                     }
-                    title={`${column.description} | ${methodologyHeaderText(goalieMetricMethodology(methodologyFilters,payload,column.metricKey))}`}
+                    title={(() => {
+                      const contract = goalieMetricMethodology(methodologyFilters,payload,column.metricKey);
+                      const description = column.metricKey === "start_share" ? contract.metricNote ?? column.label : column.description;
+                      return [description, methodologyHeaderText(contract)].filter(Boolean).join("\n");
+                    })()}
                   >
                     {column.label}
                   </button>

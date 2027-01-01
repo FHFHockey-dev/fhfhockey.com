@@ -1153,12 +1153,15 @@ describe("skater matrix metric header help categories", () => {
         if (contract) expect(previous).toBe(contract.old[modeIndex]);
         return contract ? contract.new[modeIndex] : previous;
       });
-      expect(buttons.map(button => button.getAttribute("title")?.split(" | ")[0])).toEqual(expected.map(text => text.replace(" novel score value", ". Shows the metric's value instead of its percentile or rank.")));
-      buttons.forEach(button => {
+      expect(buttons.map(button => button.getAttribute("title")?.split("\n")[0])).toEqual(expected.map(text => text.replace(" novel score value", ". Shows the metric's value instead of its percentile or rank.")));
+      buttons.forEach((button,index) => {
         const title = button.getAttribute("title") ?? "";
-        expect(title).toContain(" | Denominator:");
-        expect(title).toContain(" | Sample:");
-        expect(title).toContain(" | Applicable strengths:");
+        const denominator = columns[index].definition?.denominatorDescription;
+        if (denominator) expect(title).toContain(`\nPer: ${denominator}`);
+        else expect(title).not.toContain("\nPer:");
+        expect(title).toContain("\nMinimum:");
+        expect(title).toContain("\nStrengths:");
+        expect(title).not.toContain(" | ");
       });
       columns.forEach((column, index) => {
         const label = displayMode === "metric_value" ? `${column.shortLabel} Val` : column.shortLabel;
@@ -1220,10 +1223,10 @@ it("CW1604 includes the exact served scope, denominator and caveats in every col
   const help = (name: string) => [...container.querySelectorAll("thead button")].find(button=>button.textContent?.startsWith(name))?.getAttribute("title") ?? "";
   for (const metric of ["P/60", "xGA/60"]) {
     const title = help(metric);
-    expect(title).toContain("Denominator:");
+    expect(title).toContain("Per:");
     expect(title).toContain("Min 1 GP · Min 5:00 TOI");
-    expect(title).toContain("Applicable strengths:");
-    expect(title).toContain("Selected strength: 5V5");
+    expect(title).toContain("Strengths:");
+    expect(title).toContain("selected 5V5");
     expect(title).toContain("On-ice result, not adjusted for teammates or opponents");
     expect(title).toContain("Partial source coverage");
   }
