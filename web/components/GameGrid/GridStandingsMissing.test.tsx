@@ -8,7 +8,7 @@ const { table, router, nhl, opponentData } = vi.hoisted(() => ({
   table: { props: null as any }, router: { query: { startDate: "2026-11-16", endDate: "2026-11-22" }, isReady: true, pathname: "/game-grid/[mode]", replace: vi.fn() },
   nhl: { answer: null as unknown, schedule: "complete" },
   opponentData: { statsByAbbreviation: {}, entries: [], metricsByTeamId: {}, coverageByTeamId: {}, leagueAverages: {}, leagueCoverage: {}, metricColumns: [], statsLoading: false, statsError: null, sourceLabel: "" } }));
-const teamList = [1, 2].map((id) => ({ id, name: `Team ${id}`, abbreviation: `T${id}`, logo: "" }));
+const teamList = [1, 2].map((id) => ({ id, name: `Team ${id}`, abbreviation: `T${id}`, logo: id === 1 ? "/teamLogos/BOS.png" : "/teamLogos/MTL.png" }));
 /** Team 1 hosts Team 2 on each of the seven dates from `start`. */
 const week = (start: string) => Object.fromEntries(Array.from({ length: 7 }, (_, i) => {
   const date = format(addDays(parseISO(start), i), "yyyy-MM-dd");
@@ -138,8 +138,9 @@ it.each(["incomplete", "incomplete game", "incomplete bye"])("retains only known
   if(state==="incomplete bye"){
     expect(grid.getByText(/No games were returned/)).toBeTruthy();
   }else{
-    expect(grid.getByText("Team 1")).toBeTruthy();
-    expect(grid.getByText("Team 2")).toBeTruthy();
+    expect(grid.getByRole("rowheader",{name:"Team 1"}).textContent).toBe("T1");
+    expect(grid.getByRole("rowheader",{name:"Team 2"}).textContent).toBe("T2");
+    expect(grid.getByRole("rowheader",{name:"Team 1"}).querySelector("img")).toBeTruthy();
     expect(grid.getAllByText("vs T2").length).toBeGreaterThan(0);
     if(state==="incomplete game") expect(grid.getAllByLabelText(/Nov 24.*Recorded game.*coverage unknown/).length).toBeGreaterThan(0);
     else expect(grid.getAllByLabelText(/Nov 24.*Schedule coverage unknown/).length).toBeGreaterThan(0);
@@ -165,11 +166,13 @@ it("renders the recorded rows through the actual desktop and transposed incomple
   const {default:Master}=await vi.importActual<typeof import("./DesktopMasterTable")>("./DesktopMasterTable");
   render(<Master {...props}/>);
   expect(within(screen.getByRole("region",{name:"Known schedule games"})).getAllByText("vs T2").length).toBeGreaterThan(0);
+  expect(screen.getByRole("region",{name:"Known schedule games"}).closest("table")).toBeNull();
   cleanup();
   const {default:Transposed}=await import("./TransposedGrid");
   render(<Transposed partialSchedule={props.partialSchedule} scheduleReady={false} scheduleLoading={false} sortedTeams={[]}
     games={[]} excludedDays={[]} setExcludedDays={vi.fn()} extended start="2026-11-16" mode="10-Day-Forecast"/>);
   expect(within(screen.getByRole("region",{name:"Known schedule games"})).getAllByText("vs T2").length).toBeGreaterThan(0);
+  expect(screen.getByRole("region",{name:"Known schedule games"}).closest("table")).toBeNull();
 });
 it("keeps the existing goalie-view incomplete state unchanged",async()=>{
   nhl.schedule="incomplete"; nhl.answer={data:[],total:0};
@@ -180,4 +183,22 @@ it("keeps the existing goalie-view incomplete state unchanged",async()=>{
   expect(table.props.scheduleReady).toBe(false);
   expect(table.props.partialSchedule).toBeNull();
   expect(screen.queryByRole("region",{name:"Known schedule games"})).toBeNull();
+});
+
+it("renders one standalone partial table with one date header row at phone width",async()=>{
+  window.innerWidth=390;
+  vi.stubGlobal("matchMedia",(query:string)=>({matches:false,media:query,addEventListener(){},removeEventListener(){},addListener(){},removeListener(){}}));
+  nhl.schedule="incomplete"; nhl.answer={data:[],total:0};
+  const {default:GameGrid}=await import("./GameGrid");
+  render(<GameGrid mode="10-Day-Forecast" setMode={vi.fn()}/>);
+  await act(async()=>{});
+  const region=screen.getByRole("region",{name:"Known schedule games"});
+  expect(region.closest("table")).toBeNull();
+  expect(region.querySelectorAll("table thead tr")).toHaveLength(1);
+  const table=within(region).getByRole("table",{name:"Recorded matchups"});
+  expect(table.style.getPropertyValue("--known-schedule-width")).toBe("800px");
+  expect(table.querySelector("colgroup col")?.getAttribute("style")).toContain("80px");
+  expect(within(region).getByRole("rowheader",{name:"Team 1"}).textContent).toBe("T1");
+  expect(within(region).getByText(/Known games only.*rankings are unavailable/)).toBeTruthy();
+  expect(within(region).getAllByText("vs T2").length).toBeGreaterThan(0);
 });

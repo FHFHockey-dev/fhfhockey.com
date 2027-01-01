@@ -5320,3 +5320,35 @@
     }
   }
 }
+
+// A standalone schedule-only table when coverage is incomplete. Its note stays outside the scroll region.
+.knownSchedule {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.knownScheduleNote {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.knownScheduleScroller {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.knownScheduleTable {
+  height: auto;
+  min-width: var(--known-schedule-width) !important;
+  th:not(:first-child), td {
+    min-width: 56px;
+    white-space: nowrap;
+  }
+}
+.knownScheduleTeam {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  min-width: 62px;
+  padding-inline: 3px;
+}

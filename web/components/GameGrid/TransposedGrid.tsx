@@ -169,6 +169,8 @@ export default function TransposedGrid({
       : baseClass;
   };
 
+  if (!scheduleReady && partialSchedule) return <>{partialSchedule}</>;
+
   return (
     <div className={styles.gridWrapper}>
       <div className={styles.tableScroller} tabIndex={goalieView ? 0 : undefined}
@@ -228,7 +230,7 @@ export default function TransposedGrid({
           </tr>
         </thead>
         <tbody>
-          {!scheduleReady ? (partialSchedule ? <tr><td colSpan={34}>{partialSchedule}</td></tr> : <LoadingRows columns={34} rows={daysToRender.length + 3} teamColumn={-1} rowHeight={40} waiting={scheduleLoading} />) : <>
+          {!scheduleReady ? <LoadingRows columns={34} rows={daysToRender.length + 3} teamColumn={-1} rowHeight={40} waiting={scheduleLoading} /> : <>
           {sortedDays.map((day, dayIndex) => {
             const date = addDays(parseISO(start), dayIndex);
             const cellDate = format(date, "M/d");

@@ -345,7 +345,7 @@ export default function GoalieMatrixTable({
         {payload?.meta.sampleFloor ? `${goalieVisitorSampleFloor(payload)}${(payload.meta.strength ?? payload.request.strength) === "5v5" ? "." : ""} ` : ""}
         Roles use this season’s starts so far, divided by the team’s games so far when available; otherwise verified starts in the latest team’s selected game window.
         {payload?.meta.sampleFloor && (payload.meta.strength ?? payload.request.strength) === "5v5" ? " Lower rows show Insufficient sample." : ""}
-        Workload notes are estimates, not injury news.
+        {" Workload notes are estimates, not injury news."}
         {payload?.meta.sourceWarnings.length
           ? ` Data notes: ${formatCaveats(payload.meta.sourceWarnings)}.`
           : ""}

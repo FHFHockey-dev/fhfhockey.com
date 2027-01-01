@@ -1048,6 +1048,8 @@ export default function DesktopMasterTable({
       </MetricInfoDisclosure>
   );
 
+  if (!scheduleReady && partialSchedule) return <>{partialSchedule}</>;
+
   return (
     <div className={styles.masterTableShell} data-schedule-state={scheduleLoading ? "loading" : scheduleReady ? "ready" : "unavailable"}>
       {stickyHeader.active && (
@@ -1095,7 +1097,7 @@ export default function DesktopMasterTable({
           {renderColGroup()}
           {renderTableHeader()}
           <tbody>
-            {!scheduleReady ? (partialSchedule ? <tr><td colSpan={visibleMetricColumns.length + 1 + dayKeys.length + 3 + fourWeekColumnSpan}>{partialSchedule}</td></tr> : <LoadingRows columns={visibleMetricColumns.length + 1 + dayKeys.length + 3 + fourWeekColumnSpan} teamColumn={visibleMetricColumns.length} waiting={scheduleLoading} />) : <>
+            {!scheduleReady ? <LoadingRows columns={visibleMetricColumns.length + 1 + dayKeys.length + 3 + fourWeekColumnSpan} teamColumn={visibleMetricColumns.length} waiting={scheduleLoading} /> : <>
             <tr className={styles.masterTotalsRow}>
               {visibleMetricColumns.map((column, index) => (
                 <td

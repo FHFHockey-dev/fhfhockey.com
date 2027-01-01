@@ -534,6 +534,7 @@ describe("GoalieMatrixTable and TeamMatrixTable", () => {
 
     expect(screen.getByText("Rank")).toBeTruthy();
     expect(screen.getByText("Test Goalie")).toBeTruthy();
+    expect(screen.getByText(/Roles use this season/).textContent).toContain("selected game window. Workload notes");
     expect(screen.getByLabelText(/^G1 Workhorse role/)).toBeTruthy();
     expect(screen.getByText("83.0%")).toBeTruthy();
     expect(screen.getByText("100.0%")).toBeTruthy();
