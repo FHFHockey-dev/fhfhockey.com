@@ -21,8 +21,8 @@
 - Separate rank drivers from descriptive context. Do not let PDO, Scoring, or Goaltending explain a rise or fall unless they are clearly labeled as context rather than direct ranking inputs.
 - Sort visible labels by hidden numeric values. For example, `Hot/Cold/Normal` must sort by the underlying PDO-derived number, not alphabetically.
 - Use the repo’s existing targeted test flow and avoid broad verification when file-scoped tests are sufficient.
-- `Pace` remains a first-class ranking driver in the current model, but the UX now treats it as advanced-only context. Recommendation: keep the formula unchanged for now, and revisit only if ranking validation shows pace is overwhelming true team strength.
-- PP and PK remain tier bonuses for now because the cutoff model is easy to explain and already baked into `computeTeamPowerScore`. Recommendation: keep the current bonus until a deeper scoring-model pass can swap it for a continuous percentile bonus without changing the historical surface midstream.
+- Pace is displayed for context; it is not a component of the live Power Score.
+- The live Power Score uses offense and defense ratings only; PP and PK tier labels are shown separately.
 - If the model changes later, the main migration work is in `web/lib/power-ratings.ts`, `web/lib/dashboard/teamContext.ts`, and any historical backfill path that materializes `team_power_ratings_daily`.
 
 ## Tasks

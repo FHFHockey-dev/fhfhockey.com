@@ -145,6 +145,8 @@ describe("commandCenterData", () => {
 
     expect(data.modules.teamPower.status).toBe("ready");
     expect(data.modules.focusedSlate.status).toBe("stale");
+    expect(data.routeState.date).toBe("2026-03-14");
+    expect(data.routeState.resolvedDate).toBe("2026-03-13");
     expect(data.modules.topAdds.status).toBe("ready");
     expect(data.modules.goalieContext.status).toBe("ready");
     expect(data.mixedState.hasMixedDates).toBe(true);
@@ -156,7 +158,7 @@ describe("commandCenterData", () => {
     );
   });
 
-  it("keeps partial module state when one dependency fails", async () => {
+  it("keeps an error when one dependency fails and the other is empty", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
@@ -177,5 +179,54 @@ describe("commandCenterData", () => {
     expect(data.modules.teamPower.error).toBe("Request failed.");
     expect(data.modules.teamPower.error).not.toMatch(/500|\/api\//);
     expect(data.modules.playerInsight.status).toBe("empty");
+  });
+});
+
+describe("T36 partial data and exact fallback", () => {
+  beforeEach(() => clearClientFetchCache());
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+  const rating = { teamAbbr: "AAA", date: "2026-03-14", offRating: 81, defRating: 79,
+    paceRating: 80, ppTier: 1, pkTier: 2, trend10: 1 };
+  const ctpi = { teams: [{ team: "AAA", ctpi_0_to_100: 70 }] };
+  it.each(["ratings", "ctpi"] as const)("keeps valid %s when the other feed fails", async which => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/team-ratings")) return which === "ratings" ? jsonResponse([rating]) : jsonResponse({}, false, 500);
+      if (url.includes("team-ctpi")) return which === "ctpi" ? jsonResponse(ctpi) : jsonResponse({}, false, 500);
+      return jsonResponse({ success: true, rows: [], data: [], games: [] });
+    }));
+    const data = await loadCommandCenterData(routeState);
+    expect(data.modules.teamPower.status).toBe("partial");
+    expect(data.modules.teamPower.error).toBe("Request failed.");
+    expect(which === "ratings" ? data.modules.teamPower.data.ratings : data.modules.teamPower.data.ctpi.teams).toHaveLength(1);
+    expect(data.modules.playerInsight.status).toBe("empty");
+  });
+  it.each(["2026-03-13", undefined, "2026-02-30"])("T36 R2 CTPI-only uses explicit source date or unknown (%s)", async dateUsed => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/team-ratings")) return jsonResponse({}, false, 500);
+      if (url.includes("team-ctpi")) return jsonResponse({ ...ctpi, dateUsed, generatedAt: "2026-03-14T12:00:00Z" });
+      return jsonResponse({ success: true, rows: [], data: [], games: [] });
+    }));
+    const data = await loadCommandCenterData(routeState);
+    const actual = dateUsed === "2026-03-13" ? dateUsed : null;
+    expect(data.modules.teamPower.status).toBe("partial");
+    expect(data.modules.teamPower.resolvedDate).toBe(actual);
+    expect(data.modules.teamPower.data.ctpi.dateUsed).toBe(actual);
+    expect(data.modules.teamPower.fallbackApplied).toBe(actual !== null);
+    expect(data.mixedState.fallbackModuleIds.includes("team_power")).toBe(actual !== null);
+    expect(data.modules.teamPower.data.ctpi.teams).toHaveLength(1);
+  });
+  it("keeps an error when both feeds fail and clears stale URL fallback on an exact slate", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/team-ratings") || url.includes("team-ctpi")) return jsonResponse({}, false, 500);
+      if (url.startsWith("/api/v1/start-chart")) return jsonResponse({ requestedDate: routeState.date, dateUsed: routeState.date, fallbackApplied: false, games: [] });
+      return jsonResponse({ success: true, rows: [], data: [], games: [] });
+    }));
+    const data = await loadCommandCenterData({ ...routeState, resolvedDate: "2026-03-13" });
+    expect(data.modules.teamPower.status).toBe("error");
+    expect(data.modules.focusedSlate.status).toBe("empty");
+    expect(data.routeState.resolvedDate).toBeNull();
   });
 });

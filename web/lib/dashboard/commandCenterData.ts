@@ -1,3 +1,4 @@
+import { parseForgeResolvedDateParam } from "./forgeLinks";
 import { fetchCachedJson } from "./clientFetchCache";
 import type {
   CommandCenterMixedState,
@@ -187,10 +188,10 @@ function moduleState<T>(args: {
   message?: string | null;
 }): CommandCenterModuleState<T> {
   const fallbackApplied = Boolean(args.fallbackApplied);
-  const resolvedDate = args.resolvedDate ?? args.requestedDate;
+  const resolvedDate = args.resolvedDate === undefined ? args.requestedDate : args.resolvedDate;
   const status =
     args.error != null
-      ? "error"
+      ? (args.partial && args.rowCount > 0 ? "partial" : "error")
       : args.partial
         ? "partial"
         : fallbackApplied || resolvedDate !== args.requestedDate
@@ -329,7 +330,16 @@ export async function loadCommandCenterData(
   ]);
 
   const teamRatings = normalizeTeamRatings(settledValue(teamRatingsResult));
-  const ctpi = normalizeCtpiResponse(settledValue(ctpiResult));
+  const rawCtpi = settledValue(ctpiResult) as { dateUsed?: unknown } | null;
+  const ctpi = normalizeCtpiResponse(rawCtpi);
+  const ctpiOnly =
+    teamRatingsResult.status === "rejected" &&
+    teamRatings.length === 0 && ctpi.teams.length > 0;
+  // These rows are now usable independently. Only the explicit source date
+  // identifies their snapshot; generatedAt is not a substitute.
+  const ctpiOnlyDate = parseForgeResolvedDateParam(
+    typeof rawCtpi?.dateUsed === "string" ? rawCtpi.dateUsed : undefined
+  );
   const startChart = normalizeStartChartResponse(settledValue(startChartResult));
   const forgeGoalies = normalizeGoalieResponse(settledValue(forgeGoaliesResult));
   const sustainable = normalizeSustainabilityResponse(settledValue(sustainableResult));
@@ -343,10 +353,11 @@ export async function loadCommandCenterData(
 
   const teamPower = moduleState({
     contract: COMMAND_CENTER_MODULE_CONTRACTS.team_power,
-    data: { ratings: teamRatings, ctpi },
+    data: { ratings: teamRatings, ctpi: ctpiOnly ? { ...ctpi, dateUsed: ctpiOnlyDate } : ctpi },
     rowCount: teamRatings.length + ctpi.teams.length,
     requestedDate: routeState.date,
-    resolvedDate: teamRatings[0]?.date ?? routeState.date,
+    resolvedDate: ctpiOnly ? ctpiOnlyDate : teamRatings[0]?.date ?? routeState.date,
+    fallbackApplied: ctpiOnly && ctpiOnlyDate != null && ctpiOnlyDate !== routeState.date,
     error: settledError(teamRatingsResult) ?? settledError(ctpiResult),
     partial:
       teamRatingsResult.status === "rejected" || ctpiResult.status === "rejected"
@@ -384,8 +395,8 @@ export async function loadCommandCenterData(
       settledError(ownershipTrendsResult) ??
       settledError(ownershipSnapshotsResult),
     partial:
-      forgePlayersResult.status === "rejected" ||
-      ownershipTrendsResult.status === "rejected" ||
+      forgePlayersResult.status === "fulfilled" &&
+      ownershipTrendsResult.status === "fulfilled" &&
       ownershipSnapshotsResult.status === "rejected"
   });
 
@@ -454,7 +465,16 @@ export async function loadCommandCenterData(
   };
 
   return {
-    routeState,
+    routeState: {
+      ...routeState,
+      resolvedDate:
+        startChartResult.status === "fulfilled" &&
+        startChart.fallbackApplied &&
+        startChart.requestedDate === routeState.date &&
+        startChart.dateUsed !== routeState.date
+          ? parseForgeResolvedDateParam(startChart.dateUsed ?? undefined)
+          : null,
+    },
     mixedState: buildMixedState({
       requestedDate: routeState.date,
       modules: Object.values(modules)

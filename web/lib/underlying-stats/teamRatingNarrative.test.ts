@@ -227,3 +227,30 @@ describe("goaltending sentence by calculation version (Astra #434 P1)", () => {
     expect(goalieBullet("team-power-v9-unknown", "2026-09-29")).toBeNull();
   });
 });
+
+describe("T36 genuine Power Score drivers", () => {
+  it.each([1, -1])("does not promote pace or PP/PK on a %s rating move", (direction) => {
+    const flat = { ga60: 3, gf60: 3, pace60: 56, sa60: 28, sf60: 28, xga60: 3.1, xgf60: 3 };
+    const baseline = { components: flat, date: "2026-04-03", defRating: 100, offRating: 100,
+      paceRating: 100, pkTier: 2, ppTier: 2 };
+    const row = { ...baseline, defRating: 100 + direction, offRating: 100 + 2 * direction,
+      paceRating: 100 + 50 * direction, pkTier: 1, ppTier: 1,
+      disciplineRating: 100, finishingRating: 100, goalieRating: 100, teamAbbr: "AAA" };
+    const result = buildTeamRatingNarrative({ history: [{ ...row, date: "2026-04-05" }, baseline],
+      leagueAverageFutureSos: null, row });
+    expect(result.bullets.slice(0, 2).join(" ")).not.toMatch(/pace|special teams|PP and PK/i);
+    expect(result.bullets[0]).toMatch(/offense/i);
+    expect(result.bullets[1]).toMatch(/defense/i);
+  });
+  it("does not describe unchanged offense and defense as improving on a pace-only shift", () => {
+    const flat = { ga60: 3, gf60: 3, pace60: 56, sa60: 28, sf60: 28, xga60: 3.1, xgf60: 3 };
+    const baseline = { components: flat, date: "2026-04-03", defRating: 100, offRating: 100,
+      paceRating: 100, pkTier: 2, ppTier: 2 };
+    const row = { ...baseline, paceRating: 150, pkTier: 1, ppTier: 1,
+      disciplineRating: 100, finishingRating: 100, goalieRating: 100, teamAbbr: "AAA" };
+    const result = buildTeamRatingNarrative({ history: [{ ...row, date: "2026-04-05" }, baseline],
+      leagueAverageFutureSos: null, row });
+    expect(result.bullets.slice(0, 2).join(" ")).not.toMatch(/pace|special teams|PP and PK|better than/i);
+    expect(result.bullets.join(" ")).toMatch(/unchanged/i);
+  });
+});

@@ -121,6 +121,33 @@ describe("PlayerUnderlyingStatsDetailPage", () => {
     expect(screen.getByLabelText("Against Specific Team")).toBeTruthy();
   });
 
+  it("T36 names the current skater in the heading and breadcrumb without a new request", async () => {
+    render(<PlayerUnderlyingStatsDetailPage />);
+    expect(await screen.findByRole("heading", { name: "Pavel Zacha", level: 1 })).toBeTruthy();
+    expect(screen.getAllByText("Pavel Zacha").length).toBeGreaterThanOrEqual(2);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([undefined, " ", "Player 8478401", "Example Skater"])(
+    "T36 keeps the route ID when identity is unavailable or mismatched (%s)", async (name) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          playerId: name === "Example Skater" ? 999 : 8478401,
+          family: "individualCounts",
+          rows: [{ rowKey: "detail:season:8478401:20252026", playerId: 8478401,
+            seasonId: 20252026, seasonLabel: "2025-26", playerName: name }],
+          sort: { sortKey: "totalPoints", direction: "desc" },
+          pagination: { page: 1, pageSize: 50, totalRows: 1, totalPages: 1 }, placeholder: false,
+        }),
+      }));
+      render(<PlayerUnderlyingStatsDetailPage />);
+      await waitFor(() => expect(fetch).toHaveBeenCalled());
+      expect(await screen.findByRole("heading", { name: "Player 8478401", level: 1 })).toBeTruthy();
+      expect(screen.queryByRole("heading", { name: "Example Skater", level: 1 })).toBeNull();
+    },
+  );
+
   it("shows an invalid-player warning when the route parameter is not numeric", async () => {
     routerMock.query = {
       playerId: "not-a-player",

@@ -8,6 +8,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  applyPlayerStatsModeChange,
   createDefaultDetailFilterState,
   createDefaultLandingFilterState
 } from "lib/underlying-stats/playerStatsFilters";
@@ -90,6 +91,32 @@ describe("PlayerStatsFilters", () => {
       target: { value: "rates" }
     });
     expect(onDisplayModeChange).toHaveBeenCalledWith("rates");
+  });
+
+  it.each(["landing", "detail"] as const)("T36 announces a mode-cleared filter on %s", surface => {
+    const initial = surface === "landing"
+      ? createDefaultLandingFilterState({ currentSeasonId: 20252026 })
+      : createDefaultDetailFilterState({ currentSeasonId: 20252026 });
+    const state = { ...initial, expandable: { ...initial.expandable, positionGroup: "centers" as const } };
+    const onModeChange = vi.fn((mode) => applyPlayerStatsModeChange(state, mode));
+    const props = {
+      seasonOptions: [{ value: 20252026, label: "2025-26" }], teamOptions: [],
+      onSeasonRangeChange: vi.fn(), onSeasonTypeChange: vi.fn(), onStrengthChange: vi.fn(),
+      onScoreStateChange: vi.fn(), onModeChange, onDisplayModeChange: vi.fn(),
+      onAdvancedOpenChange: vi.fn(), onTeamContextFilterChange: vi.fn(), onPositionGroupChange: vi.fn(),
+      onVenueChange: vi.fn(), onMinimumToiChange: vi.fn(), onScopeChange: vi.fn(), onTradeModeChange: vi.fn(),
+    };
+    const view = render(<PlayerStatsFilters {...props} state={state} />);
+    fireEvent.change(screen.getByLabelText("Stat Mode"), { target: { value: "goalies" } });
+    expect(screen.getByRole("status").textContent).toContain("Position filter cleared");
+    const next = applyPlayerStatsModeChange(state, "goalies").state;
+    expect(next.expandable.positionGroup).toBeNull();
+    view.rerender(<PlayerStatsFilters {...props} state={next} />);
+    // Any subsequent filter choice dismisses this historical notice.
+    fireEvent.change(screen.getByLabelText("Strength"), { target: { value: "powerPlay" } });
+    expect(screen.queryByText(/Position filter cleared/)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Stat Mode"), { target: { value: "individual" } });
+    expect(screen.queryByText(/Position filter cleared/)).toBeNull();
   });
 
   it("renders expandable filters and forwards advanced filter changes through one shared scope control", () => {

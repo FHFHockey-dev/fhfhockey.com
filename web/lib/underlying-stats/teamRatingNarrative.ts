@@ -1,4 +1,3 @@
-import { computeTeamPowerScore } from "../dashboard/teamContext";
 import type { TeamRating } from "../teamRatingsService";
 import {
   describeGoaltendingBasis,
@@ -39,7 +38,7 @@ export type TeamRatingNarrative = {
   bullets: string[];
 };
 
-type TeamNarrativeDriverKey = "defense" | "offense" | "pace" | "specialTeams";
+type TeamNarrativeDriverKey = "defense" | "offense";
 
 type TeamNarrativeDriver = {
   delta: number;
@@ -50,8 +49,6 @@ type TeamRatingNarrativeBaseline = {
   components: TeamRating["components"];
   defRating: number;
   offRating: number;
-  paceRating: number;
-  specialTeamsBonus: number;
 };
 
 const MIN_DRIVER_DELTA = 0.35;
@@ -59,33 +56,6 @@ const MIN_SOS_CONTEXT_DELTA = 0.015;
 
 const average = (values: number[]): number =>
   values.reduce((sum, value) => sum + value, 0) / values.length;
-
-const computeSpecialTeamsBonus = ({
-  defRating,
-  offRating,
-  paceRating,
-  pkTier,
-  ppTier
-}: {
-  defRating: number;
-  offRating: number;
-  paceRating: number;
-  pkTier: number | null;
-  ppTier: number | null;
-}): number =>
-  Number(
-    (
-      computeTeamPowerScore({
-        defRating,
-        offRating,
-        paceRating,
-        pkTier,
-        ppTier,
-        trend10: 0
-      }) -
-      (offRating + defRating + paceRating) / 3
-    ).toFixed(2)
-  );
 
 const buildBaseline = (
   history: TeamRatingNarrativeSnapshot[]
@@ -106,19 +76,7 @@ const buildBaseline = (
       xgf60: average(baselineWindow.map((entry) => entry.components.xgf60))
     },
     defRating: average(baselineWindow.map((entry) => entry.defRating)),
-    offRating: average(baselineWindow.map((entry) => entry.offRating)),
-    paceRating: average(baselineWindow.map((entry) => entry.paceRating)),
-    specialTeamsBonus: average(
-      baselineWindow.map((entry) =>
-        computeSpecialTeamsBonus({
-          defRating: entry.defRating,
-          offRating: entry.offRating,
-          paceRating: entry.paceRating,
-          pkTier: entry.pkTier,
-          ppTier: entry.ppTier
-        })
-      )
-    )
+    offRating: average(baselineWindow.map((entry) => entry.offRating))
   };
 };
 
@@ -135,7 +93,8 @@ const buildOffenseBullet = ({
   const sfDelta = current.components.sf60 - baseline.components.sf60;
   const gfDelta = current.components.gf60 - baseline.components.gf60;
 
-  if (delta >= 0) {
+  if (delta === 0) return "5v5 offense rating is unchanged from this team’s recent baseline.";
+  if (delta > 0) {
     if (xgfDelta > 0 && sfDelta > 0) {
       return "5v5 offense is rising as expected goals and shot volume improve.";
     }
@@ -173,7 +132,8 @@ const buildDefenseBullet = ({
   const saDelta = current.components.sa60 - baseline.components.sa60;
   const gaDelta = current.components.ga60 - baseline.components.ga60;
 
-  if (delta >= 0) {
+  if (delta === 0) return "Defense rating is unchanged from this team’s recent baseline.";
+  if (delta > 0) {
     if (xgaDelta < 0 && saDelta < 0) {
       return "Defensive form tightened with fewer shots and expected goals allowed.";
     }
@@ -196,38 +156,6 @@ const buildDefenseBullet = ({
     return "Defensive form slipped as more shots are turning into goals.";
   }
   return "Defense is trailing this team’s recent baseline.";
-};
-
-const buildPaceBullet = ({
-  baseline,
-  current,
-  delta
-}: {
-  baseline: TeamRatingNarrativeBaseline;
-  current: TeamRatingNarrativeSource;
-  delta: number;
-}): string => {
-  const paceDelta = current.components.pace60 - baseline.components.pace60;
-
-  if (delta >= 0) {
-    if (paceDelta > 0) {
-      return "Pace is ticking up, so this team’s games are getting faster than usual.";
-    }
-    return "Pace is helping the overall profile more than usual.";
-  }
-
-  if (paceDelta < 0) {
-    return "Pace has cooled, so this team’s games are slowing down versus recent form.";
-  }
-  return "Pace is contributing a little less than usual.";
-};
-
-const buildSpecialTeamsBullet = (delta: number): string => {
-  if (delta >= 0) {
-    return "Special teams are adding a bit more than usual through stronger PP and PK support.";
-  }
-
-  return "Special teams are adding a bit less than usual through weaker PP and PK support.";
 };
 
 const buildContextBullet = ({
@@ -312,8 +240,6 @@ const buildDrivers = ({
   baseline: TeamRatingNarrativeBaseline;
   row: TeamRatingNarrativeSource;
 }): TeamNarrativeDriver[] => {
-  const currentSpecialTeamsBonus = computeSpecialTeamsBonus(row);
-
   return [
     {
       delta: Number((row.offRating - baseline.offRating).toFixed(2)),
@@ -322,16 +248,6 @@ const buildDrivers = ({
     {
       delta: Number((row.defRating - baseline.defRating).toFixed(2)),
       key: "defense"
-    },
-    {
-      delta: Number((row.paceRating - baseline.paceRating).toFixed(2)),
-      key: "pace"
-    },
-    {
-      delta: Number(
-        (currentSpecialTeamsBonus - baseline.specialTeamsBonus).toFixed(2)
-      ),
-      key: "specialTeams"
     }
   ];
 };
@@ -358,14 +274,7 @@ const buildDriverBullet = ({
         current: row,
         delta: driver.delta
       });
-    case "pace":
-      return buildPaceBullet({
-        baseline,
-        current: row,
-        delta: driver.delta
-      });
-    case "specialTeams":
-      return buildSpecialTeamsBullet(driver.delta);
+
   }
 };
 

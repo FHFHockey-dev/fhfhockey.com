@@ -1166,6 +1166,30 @@ describe("PlayerUnderlyingStatsLandingPage", () => {
     expect(getPlayerLandingFetchCalls().every(([url]) => !String(url).includes("sortKey=defensiveRating"))).toBe(true);
   });
 
+  it("T36 R2 mode-cleared note does not change goalie request or table", async () => {
+    routerMock.query = { statMode: "individual", displayMode: "counts", positionGroup: "centers" };
+    render(<PlayerUnderlyingStatsLandingPage />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sort by Goals" })).toBeTruthy());
+    fireEvent.change(screen.getByLabelText("Stat Mode"), { target: { value: "goalies" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sort by Shots Against" })).toBeTruthy());
+    expect(screen.getByText(/Position filter cleared/)).toBeTruthy();
+    const switchedTable = screen.getByRole("table").outerHTML;
+    const switchedRequest = String(getPlayerLandingFetchCalls().at(-1)?.[0]);
+    expect(switchedRequest).toContain("statMode=goalies");
+    expect(switchedRequest).not.toContain("positionGroup=centers");
+    const switchedQuery = routerMock.replace.mock.calls.at(-1)?.[0]?.query as Record<string, string>;
+    expect(switchedQuery.statMode).toBe("goalies");
+    cleanup();
+    window.sessionStorage.clear();
+    vi.mocked(fetch).mockClear();
+    routerMock.query = switchedQuery;
+    render(<PlayerUnderlyingStatsLandingPage />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sort by Shots Against" })).toBeTruthy());
+    expect(screen.queryByText(/Position filter cleared/)).toBeNull();
+    expect(String(getPlayerLandingFetchCalls().at(-1)?.[0])).toBe(switchedRequest);
+    expect(screen.getByRole("table").outerHTML).toBe(switchedTable);
+  });
+
   it("T12 synthetic goalie table retains sortable rating and rank and records exact rows", async () => {
     routerMock.pathname = "/underlying-stats/goalieStats";
     routerMock.query = { statMode: "goalies", displayMode: "counts", sortKey: "goalieRating", sortDirection: "desc" };

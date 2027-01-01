@@ -138,6 +138,8 @@ especially strings that include `DATABASE_PASSWORD` or service-role keys.
 
 ## Sustainability read API
 
+See the [Sustainability feature dictionary](lib/sustainability/featureDictionary.ts) for the canonical feature definitions.
+
 - `GET /api/v1/sustainability/player/:playerId` retains the existing single-window response. Add `summary=true` for the deterministic latest `l3`, `l5`, `l10`, and `l20` scores plus stored model/config provenance.
 
 ### Sustainability version/config policy

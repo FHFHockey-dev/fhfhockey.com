@@ -94,6 +94,10 @@ Complete score runs persist one distribution row per populated canonical window 
 
 The legacy Python Sustainability package is offline-only. Its pure scoring functions may be used for fixtures and analysis, but its persistence, incremental, snapshot, run-log, lock, and retro entry points fail closed. Do not restore Python database writes or schedule those modules without a new approved ownership decision and executable schema proof.
 
+### Bulk trend-band rebuild
+
+`POST /api/v1/sustainability/rebuild-trend-bands` accepts query or body parameters: `offset` (default 0, minimum 0), `limit` (default 250, minimum 1), `game_limit` (default 40, minimum 1), and `dry` (boolean; returned as `dry_run`). Set `history=true` or supply explicit `start_date` and/or `end_date` to select history mode rather than the ordinary current snapshot. Use the same bounds for retries; this documentation does not authorize running the route.
+
 ### Operational response and audit field schema
 
 Every audited scheduled Sustainability route returns a JSON response with:

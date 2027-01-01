@@ -263,6 +263,19 @@ export default function PlayerUnderlyingStatsDetailPage({
           : buildPlayerStatsDetailApiPath(playerId, filterState),
     [filterState, playerId, variant]
   );
+  const playerName = (() => {
+    if (
+      variant !== "player" || playerId == null ||
+      detailData?.playerId !== playerId || detailData.placeholder ||
+      detailDataRequestPath !== detailRequestPath
+    ) return null;
+    if (detailData.rows.some((row) => row.playerId != null && row.playerId !== playerId)) return null;
+    const names = new Set(detailData.rows.flatMap((row) => {
+      const name = typeof row.playerName === "string" ? row.playerName.trim() : "";
+      return name && !/^Player\s+\d+$/i.test(name) ? [name] : [];
+    }));
+    return names.size === 1 ? Array.from(names)[0] : null;
+  })();
   const tableFamily = resolvePlayerStatsTableFamily(
     filterState.primary.statMode,
     filterState.primary.displayMode
@@ -496,7 +509,7 @@ export default function PlayerUnderlyingStatsDetailPage({
                   <span>/</span>
                   <span>
                     {playerId != null
-                      ? `${variant === "goalie" ? "Goalie" : "Player"} ${playerId}`
+                      ? (variant === "goalie" ? `Goalie ${playerId}` : playerName ?? `Player ${playerId}`)
                       : "Detail"}
                   </span>
                 </div>
@@ -505,9 +518,9 @@ export default function PlayerUnderlyingStatsDetailPage({
                   {variant === "goalie" ? (
                     pageShell.heroTitle
                   ) : (
-                    <>
-                      Player <span className={styles.accent}>Detail</span>
-                    </>
+                    playerId != null ? (playerName ?? `Player ${playerId}`) : (
+                      <>Player <span className={styles.accent}>Detail</span></>
+                    )
                   )}
                 </h1>
                 <p className={styles.description}>

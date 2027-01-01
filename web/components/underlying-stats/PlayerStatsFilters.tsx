@@ -1,5 +1,8 @@
+import { useState } from "react";
 import {
   isPlayerStatsScopeModifierActive,
+  applyPlayerStatsModeChange,
+  type PlayerStatsFilterResetReason,
   getDefaultLandingSortState,
   type PlayerStatsFilterNormalizationResult,
 } from "lib/underlying-stats/playerStatsFilters";
@@ -116,6 +119,7 @@ export default function PlayerStatsFilters({
   onScopeChange,
   onTradeModeChange
 }: PlayerStatsFiltersProps) {
+  const [resetReasons, setResetReasons] = useState<PlayerStatsFilterResetReason[]>([]);
   const { primary } = state;
   const { expandable } = state;
   const tableFamily = resolvePlayerStatsTableFamily(
@@ -151,9 +155,16 @@ export default function PlayerStatsFilters({
     <section
       className={styles.root}
       aria-label={`${surfaceLabel} primary controls`}
+      onChangeCapture={() => { if (resetReasons.length > 0) setResetReasons([]); }}
     >
       <div className={styles.headerRow}>
         <p className={styles.hint}>{headerHint}</p>
+        {!hideModeControl && resetReasons.length > 0 ? (
+          <p role="status" className={styles.hint}>
+            {resetReasons.includes("positionGroupClearedForMode") ? "Position filter cleared because it does not apply to this stat mode. " : ""}
+            {resetReasons.includes("displayModeResetForMode") ? "Display mode reset because it does not apply to this stat mode." : ""}
+          </p>
+        ) : null}
         <button
           type="button"
           className={styles.advancedToggle}
@@ -278,9 +289,11 @@ export default function PlayerStatsFilters({
             <select
               className={styles.select}
               value={primary.statMode}
-              onChange={(event) =>
-                onModeChange(event.target.value as PlayerStatsMode)
-              }
+              onChange={(event) => {
+                const mode = event.target.value as PlayerStatsMode;
+                setResetReasons(applyPlayerStatsModeChange(state, mode).resetReasons);
+                onModeChange(mode);
+              }}
             >
               {MODE_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>

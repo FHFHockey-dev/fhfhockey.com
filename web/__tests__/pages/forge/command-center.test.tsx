@@ -1,6 +1,6 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { clearClientFetchCache } from "lib/dashboard/clientFetchCache";
 import type { CommandCenterData } from "lib/dashboard/commandCenterData";
@@ -477,6 +477,51 @@ describe("Forge command center page", () => {
       undefined,
       expect.anything()
     );
+  });
+
+  it("T36 publishes focused fallback date once without changing the requested date or reloading", async () => {
+    const fallback = buildCommandData() as unknown as CommandCenterData;
+    fallback.routeState.resolvedDate = "2026-03-13";
+    loadCommandCenterDataMock.mockResolvedValue(fallback);
+    render(<ForgeCommandCenterPage />);
+    await waitFor(() => expect(routerState.replace).toHaveBeenCalledWith(
+      expect.stringContaining("resolvedDate=2026-03-13"), undefined, expect.anything()));
+    expect((screen.getByLabelText("Date") as HTMLInputElement).value).toBe("2026-03-14");
+    expect(loadCommandCenterDataMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("T36 preserves the valid CTPI feed and a plain partial-data note when team ratings fail", async () => {
+    const partial = buildCommandData() as unknown as CommandCenterData;
+    partial.modules.teamPower = {
+      ...partial.modules.teamPower,
+      status: "partial",
+      error: "Request failed.",
+      data: { ...partial.modules.teamPower.data, ratings: [] },
+    };
+    loadCommandCenterDataMock.mockResolvedValue(partial);
+    render(<ForgeCommandCenterPage />);
+    expect(await screen.findByText("CTPI only; Power Score unavailable.")).toBeTruthy();
+    expect(screen.getByText("CAR: 78")).toBeTruthy();
+    expect(screen.getByText(/Some of this data didn't load/)).toBeTruthy();
+  });
+
+  it.each(["2026-03-13", null])("T36 R2 CTPI-only page identifies source date or unknown (%s)", async actual => {
+    const partial = buildCommandData() as unknown as CommandCenterData;
+    partial.modules.teamPower = {
+      ...partial.modules.teamPower,
+      status: "partial",
+      error: "Request failed.",
+      resolvedDate: actual,
+      data: { ...partial.modules.teamPower.data, ratings: [],
+        ctpi: { ...partial.modules.teamPower.data.ctpi, dateUsed: actual } },
+    };
+    loadCommandCenterDataMock.mockResolvedValue(partial);
+    render(<ForgeCommandCenterPage />);
+    const panel = (await screen.findByRole("heading", { name: "Power + CTPI" })).closest("section")!;
+    expect(await within(panel).findByText(actual ? "CTPI data date: 2026-03-13." : "CTPI data date unknown.")).toBeTruthy();
+    expect(within(panel).getByText(actual ?? "Date unknown")).toBeTruthy();
+    expect(within(panel).queryByText("2026-03-14", { exact: true })).toBeNull();
+    expect(within(panel).getByText("CAR: 78")).toBeTruthy();
   });
 
   it("offers a retry when player insight fails, in plain words, and loads again", async () => {

@@ -140,13 +140,13 @@ const ForgeCommandCenterPage: NextPage = () => {
   const routeState = useMemo<CommandCenterRouteState>(
     () => ({
       date,
-      resolvedDate,
+      resolvedDate: null,
       team,
       position,
       slateMode,
       addMode: "tonight", // Base modules do not depend on Adds display mode.
     }),
-    [date, position, resolvedDate, slateMode, team],
+    [date, position, slateMode, team],
   );
 
   useEffect(() => {
@@ -199,12 +199,7 @@ const ForgeCommandCenterPage: NextPage = () => {
       .then((data) => {
         if (!active) return;
         setCommandData(data);
-        if (
-          data.routeState.resolvedDate &&
-          data.routeState.resolvedDate !== resolvedDate
-        ) {
-          setResolvedDate(data.routeState.resolvedDate);
-        }
+        setResolvedDate(data.routeState.resolvedDate);
       })
       .catch((error: unknown) => {
         if (!active) return;
@@ -223,7 +218,7 @@ const ForgeCommandCenterPage: NextPage = () => {
     return () => {
       active = false;
     };
-  }, [loadAttempt, resolvedDate, routeState, routeStateHydrated, router.isReady]);
+  }, [loadAttempt, routeState, routeStateHydrated, router.isReady]);
 
   const resetFilters = () => {
     setDate(todayEt);
@@ -256,7 +251,7 @@ const ForgeCommandCenterPage: NextPage = () => {
           position={position}
           addMode={addMode}
           teamOptions={teamOptions}
-          onDateChange={(next) => { setDate(next); setWeekRequestedDate(null); }}
+          onDateChange={(next) => { setDate(next); setResolvedDate(null); setWeekRequestedDate(null); }}
           onTeamChange={(value) => setTeam(value === "all" ? "all" : value)}
           onPositionChange={setPosition}
           onAddModeChange={(mode) => { setAddMode(mode); setWeekRequestedDate(mode === "week" ? date : null); }}
@@ -279,16 +274,36 @@ const ForgeCommandCenterPage: NextPage = () => {
           <CommandCenterPanel
             eyebrow="Team Power Terminal"
             title="Power + CTPI"
-            meta={commandData?.modules.teamPower.resolvedDate ?? date}
+            meta={commandData?.modules.teamPower.status === "partial" &&
+              commandData.modules.teamPower.data.ratings.length === 0 &&
+              commandData.modules.teamPower.data.ctpi.teams.length > 0
+                ? commandData.modules.teamPower.resolvedDate ?? "Date unknown"
+                : commandData?.modules.teamPower.resolvedDate ?? date}
             className={styles.teamPanel}
           >
             {commandData ? (
+              commandData.modules.teamPower.status === "partial" &&
+              commandData.modules.teamPower.data.ratings.length === 0 &&
+              commandData.modules.teamPower.data.ctpi.teams.length > 0 ? (
+                <ModuleState module={commandData.modules.teamPower}>
+                  <p>CTPI only; Power Score unavailable.</p>
+                  <p>{commandData.modules.teamPower.data.ctpi.dateUsed
+                    ? `CTPI data date: ${commandData.modules.teamPower.data.ctpi.dateUsed}.`
+                    : "CTPI data date unknown."}</p>
+                  <ul>
+                    {commandData.modules.teamPower.data.ctpi.teams.map((row) => (
+                      <li key={row.team}>{row.team}: {row.ctpi_0_to_100 ?? "--"}</li>
+                    ))}
+                  </ul>
+                </ModuleState>
+              ) : (
               <TeamPowerTerminal
                 module={commandData.modules.teamPower}
                 slateModule={commandData.modules.focusedSlate}
                 selectedTeam={team}
                 teamHref={destinations.team}
               />
+              )
             ) : (
               <ModuleState
                 module={{
