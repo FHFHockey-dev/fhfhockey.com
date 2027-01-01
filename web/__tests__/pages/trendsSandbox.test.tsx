@@ -375,6 +375,18 @@ describe("sandbox expectation presentation", () => {
       expect(screen.queryByRole("button",{name:/L1.*single.game/i})).toBeNull();
     });
 
+    it("limits single-game tooltip and list precision without rounding the recorded dot value", async () => {
+      showGames([count(9, 0), count(10, 1.234567 / 4), count(11, null), count(12, .75)], [], "l3");
+      await screen.findByRole("img", {name:/L3 Avg/});
+      fireEvent.click(screen.getByRole("button", {name:/L1.*single.game/i}));
+      const chart = await screen.findByRole("img", {name:/Single.game.*ixG/i});
+      const dots = [...chart.querySelectorAll("circle[data-game-value]")];
+      expect(dots.map(dot=>dot.getAttribute("data-game-value"))).toEqual(["0","1.234567","3"]);
+      expect(dots.map(dot=>dot.querySelector("title")?.textContent)).toEqual(["2026-10-09: 0","2026-10-10: 1.235","2026-10-12: 3"]);
+      const list = screen.getByText("Read individual game values").parentElement!;
+      expect([...list.querySelectorAll("li")].map(item=>item.textContent)).toEqual(["2026-10-09: 0","2026-10-10: 1.235","2026-10-12: 3"]);
+    });
+
     it("keeps the historical NST sample when only a future box score exists", async () => {
       showGames(games, [box(19, 2)]);
       expect(await screen.findByText(/2\.00 · 3 of 5 games/)).toBeTruthy();

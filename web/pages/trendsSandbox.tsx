@@ -1941,6 +1941,7 @@ function SingleGameMetricChart({ rows, metricKey, label, windowCode, emptyMessag
   const y = d3.scaleLinear().domain(min === max ? [min, min + 1] : [min, max]).nice().range([bottom - 4, top + 4]);
   const dateTicks = first && last ? x.ticks(Math.max(2, Math.floor(chartWidth / 95))) : [];
   const dateText = d3.timeFormat("%b %d");
+  const pointValueText = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3, useGrouping: false });
   return <div ref={containerRef} className={styles.chartWrapper}>
     <div className={styles.chartMeta}><h2>Single-game {label}</h2></div>
     <p>Other panels continue to use {getWindowLabel(windowCode)} games. Each dot is one recorded game; unavailable values are omitted.</p>
@@ -1948,9 +1949,9 @@ function SingleGameMetricChart({ rows, metricKey, label, windowCode, emptyMessag
       <svg className={styles.chartSvg} viewBox={`0 0 ${chartWidth} ${chartHeight}`} role="img" aria-label={`Single-game ${label}: ${points.length} recorded game values.`}>
         <g className="x-axis"><line x1={left} y1={bottom} x2={right} y2={bottom}/>{dateTicks.map(date => <text key={date.getTime()} x={x(date)} y={bottom + 20} textAnchor="middle">{dateText(date)}</text>)}</g>
         <g className="y-axis"><line x1={left} y1={top} x2={left} y2={bottom}/>{y.ticks(4).map(value => <text key={value} x={left - 6} y={y(value)+4} textAnchor="end">{value}</text>)}</g>
-        {points.map(point => <circle key={point.key} className="game-point" cx={x(point.date)} cy={y(point.value)} r={4} data-game-value={point.value}><title>{point.key}: {point.value}</title></circle>)}
+        {points.map(point => <circle key={point.key} className="game-point" cx={x(point.date)} cy={y(point.value)} r={4} data-game-value={point.value}><title>{point.key}: {pointValueText.format(point.value)}</title></circle>)}
       </svg>
-      <details><summary>Read individual game values</summary><ul>{points.map(point => <li key={point.key}>{point.key}: {point.value}</li>)}</ul></details>
+      <details><summary>Read individual game values</summary><ul>{points.map(point => <li key={point.key}>{point.key}: {pointValueText.format(point.value)}</li>)}</ul></details>
     </>}
   </div>;
 }
