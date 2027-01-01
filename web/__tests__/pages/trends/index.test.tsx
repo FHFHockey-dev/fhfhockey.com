@@ -353,7 +353,7 @@ describe("Trends dashboard", () => {
     fireEvent.submit(field.closest("form")!);
     await act(async () => {});
     expect(routerFixture.push).not.toHaveBeenCalled();
-    expect(screen.getByText("No players found. Try another name.")).toBeTruthy();
+    expect(screen.getByText("No players or teams found. Try another name.")).toBeTruthy();
     expect(searchFixture.calls.at(-1)?.at(-1)).toBe(20);
   });
   it("T30 distinguishes a known shared missing team from T5 unknown fallback, without false highlight or URL rewrite", () => {

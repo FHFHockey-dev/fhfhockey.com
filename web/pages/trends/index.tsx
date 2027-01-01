@@ -756,7 +756,7 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate, initialVi
       }
 
       if (mapped.length === 0 && teamSuggestions.length === 0) {
-        setSearchError("No players found. Try another name.");
+        setSearchError("No players or teams found. Try another name.");
         return;
       }
 
