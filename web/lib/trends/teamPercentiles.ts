@@ -132,11 +132,16 @@ function ensureSeriesEntry(
 }
 
 function buildRankingsFromSeries(series: CategorySeries): RankingEntry[] {
+  // Compare rounded scores at nine decimal places for places only. A complete
+  // cohort's real percentile steps are much larger; this removes floating-point
+  // addition-order noise without rounding the returned percentile or series.
+  const rankScore = (percentile: number) => Math.round(percentile * 1e9);
   const latestEntries: Array<{
     team: string;
     percentile: number;
     gp: number;
-    previousPercentile: number | null;
+    rankScore: number;
+    previousRankScore: number | null;
   }> = [];
 
   Object.entries(series).forEach(([team, points]) => {
@@ -147,27 +152,38 @@ function buildRankingsFromSeries(series: CategorySeries): RankingEntry[] {
       team,
       percentile: latest.percentile,
       gp: latest.gp,
-      previousPercentile: previous ? previous.percentile : null
+      rankScore: rankScore(latest.percentile),
+      previousRankScore: previous ? rankScore(previous.percentile) : null
     });
   });
 
   latestEntries.sort(
-    (a, b) => b.percentile - a.percentile || a.team.localeCompare(b.team)
+    (a, b) => b.rankScore - a.rankScore || a.team.localeCompare(b.team)
   );
   const rankings: RankingEntry[] = [];
 
   const prevSorted = latestEntries
-    .filter((entry) => entry.previousPercentile !== null)
+    .filter((entry) => entry.previousRankScore !== null)
     .sort(
       (a, b) =>
-        b.previousPercentile! - a.previousPercentile! || a.team.localeCompare(b.team)
+        b.previousRankScore! - a.previousRankScore! || a.team.localeCompare(b.team)
     );
-  const prevRankMap = new Map(
-    prevSorted.map((entry, idx) => [entry.team, idx + 1])
-  );
+  // Competition ranks (e.g. 7, 7, 9): alphabetical order stabilizes only
+  // presentation, never the current or prior place used for movement.
+  const prevRankMap = new Map<string, number>();
+  let priorPlace = 0;
+  prevSorted.forEach((entry, idx) => {
+    if (idx === 0 || entry.previousRankScore !== prevSorted[idx - 1].previousRankScore) {
+      priorPlace = idx + 1;
+    }
+    prevRankMap.set(entry.team, priorPlace);
+  });
 
+  let currentRank = 0;
   latestEntries.forEach((entry, idx) => {
-    const currentRank = idx + 1;
+    if (idx === 0 || entry.rankScore !== latestEntries[idx - 1].rankScore) {
+      currentRank = idx + 1;
+    }
     const prevRank = prevRankMap.get(entry.team) ?? null;
     const delta = prevRank === null ? 0 : prevRank - currentRank; // positive = moved up
     rankings.push({
