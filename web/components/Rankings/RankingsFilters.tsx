@@ -914,7 +914,7 @@ export default function RankingsFilters({
                         </button>
                         <p role="status" className={styles.columnChooserCount}>
                           {value.metricColumns === ""
-                            ? `All columns shown (${availableColumnKeys.size})`
+                            ? `All ${availableColumnKeys.size} columns chosen`
                             : `${chosenColumnCount} of ${availableColumnKeys.size} chosen`}
                         </p>
                       </div>

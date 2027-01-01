@@ -336,16 +336,19 @@ describe("T32 column search and chosen count", () => {
   it("preserves the existing empty CSV all-columns sentinel through search and toggles", () => {
     const x = setup("");
     expect(x.checkboxes().filter((box) => box.checked)).toHaveLength(5);
-    x.count("All columns shown (5)");
+    x.count("All 5 columns chosen");
+    const metricGroup = screen.getByRole("group", { name: "Metric Groups" });
+    expect((within(metricGroup).getByRole("checkbox", { name: "Offense" }) as HTMLInputElement).checked).toBe(true);
+    expect((within(metricGroup).getByRole("checkbox", { name: "Defense / On-Ice" }) as HTMLInputElement).checked).toBe(false);
     x.filter("nothing");
-    x.count("All columns shown (5)");
+    x.count("All 5 columns chosen");
     expect(x.onChange).not.toHaveBeenCalled();
     x.filter("Blocks/60");
     fireEvent.click(x.checkboxes()[0]);
     x.count("4 of 5 chosen");
     expect(x.onChange.mock.calls[0]).toEqual([{ metricColumns: initial + ",hits_per_60" }]);
     fireEvent.click(x.checkboxes()[0]);
-    x.count("All columns shown (5)");
+    x.count("All 5 columns chosen");
     expect(x.onChange.mock.calls[1]).toEqual([{ metricColumns: "" }]);
   });
 

@@ -250,6 +250,35 @@ describe("trending", () => {
     );
   });
 
+  it("uses the actual last20 sample for each opportunity, never the context or another metric row", async () => {
+    const counts: Record<string, (number | null)[]> = {
+      points_per_60: [10, 20, null],
+      shot_attempts_per_60: [12, 20, null],
+    };
+    buildContextualRankingsSurfacesMock.mockImplementation(async (request: ContextualRankingsRequest, metricKeys: string[]) =>
+      new Map(metricKeys.map((metricKey) => {
+        const current = request.window === "last5";
+        const rows = [1, 2, 3].map((id) => {
+          const fixture = row({id, name: "Invented " + id, metric: metricKey as ContextualRankingsRequest["metric"],
+            value: current ? 4 : 2, percentile: current ? 90 : 50, toiPerGameSeconds: current ? 900 : 700});
+          fixture.sample.gamesPlayed = request.window === "last20" ? counts[metricKey][id - 1] : current ? 5 : 30;
+          return fixture;
+        });
+        return [metricKey, response({ request: {...request, metric: metricKey as ContextualRankingsRequest["metric"]}, rows })];
+      })),
+    );
+    const result = await buildTrendingSurface(parseTrendingRequest({entity:"skaters", season:"20252026", strength:"5v5", metrics:"points_per_60,shot_attempts_per_60"}));
+    const signal = (id: number, type: string) => result.rows.find(r => r.entity.id === id)?.opportunitySignals.find(s => s.type === type)?.evidence;
+    expect(signal(1,"toi_up")).toContain("over the last 10 games");
+    expect(signal(1,"shot_volume_spike")).toContain("over the last 12 games");
+    expect(signal(2,"toi_up")).toContain("over the last 20 games");
+    expect(signal(2,"shot_volume_spike")).toContain("over the last 20 games");
+    expect(signal(3,"toi_up")).toContain("over up to 20 games");
+    expect(signal(3,"shot_volume_spike")).toContain("over up to 20 games");
+    expect(result.rows.map(r=>r.trendScore)).toEqual([40,40,40]);
+    expect(result.rows.every(r=>r.sample.gamesPlayed===5)).toBe(true);
+  });
+
   it("builds typed opportunity signals with source-pending contracts for unsupported histories", () => {
     const signals = buildOpportunitySignals({
       toiTrend: {
@@ -400,8 +429,8 @@ it("T28 describes actual overlapping last20 and last5 opportunity values", () =>
     toiTrend:{seasonSeconds:950,last20Seconds:920,last10Seconds:960,last5Seconds:1025,deltaLast5VsLast20Seconds:105},
     metrics:[{metricKey:"shot_attempts_per_60",label:"Shot Attempts/60",shortLabel:"Attempts/60",season:null,last20:{value:1,formattedValue:"1",percentile:0,rank:100},last10:null,last5:{value:2,formattedValue:"2",percentile:10,rank:90},deltaLast5VsLast20:10,deltaLast5VsSeason:null}],
   });
-  expect(signals[0].evidence).toContain("Ice time 15:20 over the last 20 games, 17:05 over the last 5.");
-  expect(signals[0].evidence).toContain("The last 5 are part of the last 20.");
-  expect(signals[1].evidence).toContain("0.0% over the last 20 games, 10.0% over the last 5.");
-  expect(signals[1].evidence).toContain("The last 5 are part of the last 20.");
+  expect(signals[0].evidence).toContain("Ice time 15:20 over up to 20 games, 17:05 over the last 5.");
+  expect(signals[0].evidence).toContain("The last-5 window is part of this window.");
+  expect(signals[1].evidence).toContain("0.0% over up to 20 games, 10.0% over the last 5.");
+  expect(signals[1].evidence).toContain("The last-5 window is part of this window.");
 });

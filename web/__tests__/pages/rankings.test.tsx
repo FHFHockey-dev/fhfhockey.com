@@ -2367,7 +2367,7 @@ describe("RankingsPage interactions", () => {
 
     expect(screen.getByRole("region", { name: "Trending players" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Trending Players" })).toBeTruthy();
-    expect(screen.getByText(/The last 5 are part of the last 20/)).toBeTruthy();
+    expect(screen.getByText("Last 5 games against up to the last 20; the last 5 are part of them.")).toBeTruthy();
     expect(screen.queryByText(/changes in ice time and role/)).toBeNull();
     expect(screen.getByText("+18.4")).toBeTruthy();
     expect(screen.getByText("+22.1 pct")).toBeTruthy();

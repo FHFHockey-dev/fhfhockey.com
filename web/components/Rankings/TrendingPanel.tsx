@@ -140,7 +140,7 @@ export default function TrendingPanel({
         <div>
           <h2>Trending Players</h2>
           <p>
-            Last 5 games against the last 20: changes in ice time and performance. The last 5 are part of the last 20.
+            Last 5 games against up to the last 20; the last 5 are part of them.
           </p>
         </div>
       </div>

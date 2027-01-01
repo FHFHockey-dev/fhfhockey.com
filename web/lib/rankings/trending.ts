@@ -368,8 +368,16 @@ function severityFromMagnitude(
   return "low" as const;
 }
 
+function describeLast20(gamesPlayed: number | null | undefined) {
+  return typeof gamesPlayed === "number" && Number.isInteger(gamesPlayed)
+    && gamesPlayed >= 1 && gamesPlayed <= 20
+    ? `the last ${gamesPlayed} games`
+    : "up to 20 games";
+}
+
 function buildToiOpportunitySignal(
   toiTrend: TrendingToiSummary,
+  last20GamesPlayed?: number | null,
 ): OpportunitySignal | null {
   const deltaSeconds = toiTrend.deltaLast5VsLast20Seconds;
   if (deltaSeconds == null || Math.abs(deltaSeconds) < 30) return null;
@@ -388,7 +396,7 @@ function buildToiOpportunitySignal(
     baselineValue: toiTrend.last20Seconds,
     currentValue: toiTrend.last5Seconds,
     delta: deltaSeconds,
-    evidence: `TOI/G ${positive ? "up" : "down"} ${formatSecondsDelta(deltaSeconds)}. Ice time ${toiTrend.last20Seconds == null || !Number.isFinite(toiTrend.last20Seconds) ? "not available" : formatToiClock(toiTrend.last20Seconds)} over the last 20 games, ${toiTrend.last5Seconds == null || !Number.isFinite(toiTrend.last5Seconds) ? "not available" : formatToiClock(toiTrend.last5Seconds)} over the last 5. The last 5 are part of the last 20.`,
+    evidence: `TOI/G ${positive ? "up" : "down"} ${formatSecondsDelta(deltaSeconds)}. Ice time ${toiTrend.last20Seconds == null || !Number.isFinite(toiTrend.last20Seconds) ? "not available" : formatToiClock(toiTrend.last20Seconds)} over ${describeLast20(last20GamesPlayed)}, ${toiTrend.last5Seconds == null || !Number.isFinite(toiTrend.last5Seconds) ? "not available" : formatToiClock(toiTrend.last5Seconds)} over the last 5. The last-5 window is part of this window.`,
   };
 }
 
@@ -399,6 +407,7 @@ function formatSecondsDelta(value: number) {
 
 function buildShotVolumeOpportunitySignal(
   metrics: TrendingMetricSummary[],
+  last20GamesByMetric?: ReadonlyMap<ContextualRankingMetricKey, number | null>,
 ): OpportunitySignal | null {
   const metric =
     metrics.find((entry) => entry.metricKey === "shot_attempts_per_60") ??
@@ -421,7 +430,7 @@ function buildShotVolumeOpportunitySignal(
     baselineValue: metric.last20?.percentile ?? null,
     currentValue: metric.last5?.percentile ?? null,
     delta: metric.deltaLast5VsLast20,
-    evidence: `${metric.shortLabel} percentile ${formatSigned(metric.deltaLast5VsLast20)} points. ${metric.last20?.percentile == null || !Number.isFinite(metric.last20.percentile) ? "Not available" : metric.last20.percentile.toFixed(1) + "%"} over the last 20 games, ${metric.last5?.percentile == null || !Number.isFinite(metric.last5.percentile) ? "not available" : metric.last5.percentile.toFixed(1) + "%"} over the last 5. The last 5 are part of the last 20.`,
+    evidence: `${metric.shortLabel} percentile ${formatSigned(metric.deltaLast5VsLast20)} points. ${metric.last20?.percentile == null || !Number.isFinite(metric.last20.percentile) ? "Not available" : metric.last20.percentile.toFixed(1) + "%"} over ${describeLast20(last20GamesByMetric?.get(metric.metricKey))}, ${metric.last5?.percentile == null || !Number.isFinite(metric.last5.percentile) ? "not available" : metric.last5.percentile.toFixed(1) + "%"} over the last 5. The last-5 window is part of this window.`,
   };
 }
 
@@ -433,10 +442,12 @@ function formatSigned(value: number) {
 export function buildOpportunitySignals(args: {
   toiTrend: TrendingToiSummary;
   metrics: TrendingMetricSummary[];
+  last20GamesForToi?: number | null;
+  last20GamesByMetric?: ReadonlyMap<ContextualRankingMetricKey, number | null>;
 }) {
   return [
-    buildToiOpportunitySignal(args.toiTrend),
-    buildShotVolumeOpportunitySignal(args.metrics),
+    buildToiOpportunitySignal(args.toiTrend, args.last20GamesForToi),
+    buildShotVolumeOpportunitySignal(args.metrics, args.last20GamesByMetric),
   ].filter((signal): signal is OpportunitySignal => signal != null);
 }
 
@@ -575,7 +586,15 @@ export async function buildTrendingSurface(
     );
     const primaryMetricSummary =
       metrics.find((metric) => metric.metricKey === primaryMetric) ?? null;
-    const opportunitySignals = buildOpportunitySignals({ toiTrend, metrics });
+    const opportunitySignals = buildOpportunitySignals({
+      toiTrend,
+      metrics,
+      last20GamesForToi: primaryRows.last20?.sample.gamesPlayed,
+      last20GamesByMetric: new Map(metricKeys.map((metricKey) => [
+        metricKey,
+        rowMapsByWindowMetric.get(`last20:${metricKey}`)?.get(entityId)?.sample.gamesPlayed ?? null,
+      ])),
+    });
 
     return {
       entity: contextRow?.entity ?? {
