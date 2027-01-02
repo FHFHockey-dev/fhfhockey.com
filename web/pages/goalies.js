@@ -31,6 +31,7 @@ import {
   buildGoalieWeeklySummaryUrl,
 } from "components/Variance/goalieNhlRequests";
 import styles from "styles/Goalies.module.scss";
+import varianceStyles from "./variance/variance.module.scss";
 import { parseISO, format } from "date-fns";
 
 const statColumns = [
@@ -887,11 +888,11 @@ const GoalieTrends = () => {
         <title>Variance Goalies | FHFHockey</title>
         <meta name="description" content="Goalie variance leaderboard and metrics for the selected window." />
       </Head>
-      <div className={styles.headerWrapper}>
+      <div className={styles.headerWrapper} style={{ flexDirection: "column", gap: "4px" }}>
         <h1 className={styles.pageTitle}>
           Variance <span className={styles.spanColorBlue}>Goalies</span>
         </h1>
-        <Link href="/variance">Back to Variance</Link>
+        <Link className={varianceStyles.backLink} href="/variance" style={{ fontSize: "0.75rem" }}>Back to Variance</Link>
       </div>
 
       <div className={styles.controlsWrapper}>

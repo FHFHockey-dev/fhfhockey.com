@@ -202,9 +202,13 @@ const GameLogChart: React.FC<GameLogChartProps> = ({
 
   const status = isLoading ? "Loading game log..." : error || (!playerId ? "Select a player" : gameLogData.length === 0 ? "No game log data available for this season." : null);
 
+  const activeReferences = availableAverages.filter(key => visibleAverages[key]).map(key => referencePeriodNames[key]);
   return (
     <div className={styles.gameLogChartContainer}>
-      {!fill && <p>Games: {seasonId > 0 ? formatSeasonRange(seasonId) : "Season unavailable"}</p>}
+      {(!fill || activeReferences.length > 0) && <p style={{ display: "flex", flexWrap: "wrap", gap: "2px 8px", margin: 0, fontSize: "11px", lineHeight: 1.3, minWidth: 0 }}>
+        <span>Games: {seasonId > 0 ? formatSeasonRange(seasonId) : "Season unavailable"}</span>
+        {activeReferences.length > 0 && <span>Reference: {activeReferences.join(", ")}</span>}
+      </p>}
       <div className={styles.averageToggleButtons}>
         {availableAverages.map((key) => {
           const avgValue = averages[key];
@@ -242,7 +246,7 @@ const GameLogChart: React.FC<GameLogChartProps> = ({
                 aria-pressed={isActive}
                 aria-label={`Toggle ${referencePeriodNames[key]} reference`}
                 // The value is in the band already; the chip names the line only.
-                title={`${key}: ${formatDisplayValue(valueForButton, formattingType)}${suffix ? ` ${suffix}` : ""}`}
+                title={`${referencePeriodNames[key]}: ${formatDisplayValue(valueForButton, formattingType)}${suffix ? ` ${suffix}` : ""}`}
                 onClick={() => handleAverageToggle(key)}
                 className={`${styles.avgButton} ${
                   isActive ? styles.active : ""
@@ -253,7 +257,7 @@ const GameLogChart: React.FC<GameLogChartProps> = ({
                     : {}
                 }
               >
-                {referencePeriodNames[key]}
+                {key}
               </button>
             );
           }

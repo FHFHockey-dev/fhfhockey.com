@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import StatsTableRowChart, { formatGameMeanLabel, gameLogMean, niceGameLogTicks } from "./StatsTableRowChart";
@@ -28,7 +28,7 @@ describe("StatsTableRowChart", () => {
       />
     );
 
-    expect(screen.getByTitle("STD: 12.5%")).toBeTruthy();
+    expect(screen.getByTitle("Season to date: 12.5%")).toBeTruthy();
   });
 
   it("formats TOI averages in mm:ss instead of raw seconds", () => {
@@ -46,7 +46,7 @@ describe("StatsTableRowChart", () => {
       />
     );
 
-    expect(screen.getByTitle("STD: 15:00")).toBeTruthy();
+    expect(screen.getByTitle("Season to date: 15:00")).toBeTruthy();
   });
 
   it("labels the dashed line as a game mean formatted like its stat", () => {
@@ -82,14 +82,29 @@ describe("StatsTableRowChart", () => {
   });
 });
 
-it("labels the actual plotted season and spells out every reference period without changing the count denominator", () => {
-  const { container } = render(<StatsTableRowChart playerId={1} seasonId={20252026} statLabel="Goals" tableType="COUNTS"
+it.each([false, true])("labels the actual plotted season and names all enabled reference periods without changing the count denominator (fill=%s)", (fill) => {
+  const { container } = render(<StatsTableRowChart fill={fill} playerId={1} seasonId={20252026} statLabel="Goals" tableType="COUNTS"
     isLoading={false} error={null} gameLogData={[{date:"2026-01-01",value:2}]} averages={{STD:10,LY:7,L5:5,L10:10,L20:12,"3YA":20,CA:30}}
     gpData={{STD:4,LY:3,L5:5,L10:10,L20:20,"3YA":10,CA:15}} />);
   expect(within(container).getByText("Games: 2025–26")).toBeTruthy();
-  for (const label of ["Season to date","Last season","Career average","3-year average","Last 5 games","Last 10 games","Last 20 games"]) {
-    expect(within(container).getByRole("button",{name:`Toggle ${label} reference`})).toBeTruthy();
-  }
-  expect(within(container).getByTitle("STD: 2.50 /GP")).toBeTruthy();
-  expect(within(container).getByTitle("LY: 2.33 /GP")).toBeTruthy();
+  const periods = [["STD","Season to date"],["LY","Last season"],["CA","Career average"],["3YA","3-year average"],["L5","Last 5 games"],["L10","Last 10 games"],["L20","Last 20 games"]] as const;
+  const buttons = periods.map(([short, full]) => {
+    const button = within(container).getByRole("button",{name:`Toggle ${full} reference`});
+    expect(button.textContent).toBe(short);
+    expect(button.getAttribute("title")).toContain(full);
+    return button;
+  });
+  const reference = () => within(container).queryByText(/^Reference: /)?.textContent;
+  expect(reference()).toBe("Reference: Season to date");
+  fireEvent.click(buttons[0]);
+  expect(reference()).toBeUndefined();
+  fireEvent.click(buttons[0]);
+  fireEvent.click(buttons[1]);
+  fireEvent.click(buttons[2]);
+  expect(reference()).toBe("Reference: Season to date, Last season, Career average");
+  for (const button of buttons.slice(3)) fireEvent.click(button);
+  expect(reference()).toBe("Reference: Season to date, Last season, Career average, 3-year average, Last 5 games, Last 10 games, Last 20 games");
+  expect(buttons.every(button => button.getAttribute("aria-pressed") === "true")).toBe(true);
+  expect(within(container).getByTitle("Season to date: 2.50 /GP")).toBeTruthy();
+  expect(within(container).getByTitle("Last season: 2.33 /GP")).toBeTruthy();
 });
