@@ -34,6 +34,7 @@ import type {
 } from "./skaterTypes";
 
 import styles from "pages/variance/variance.module.scss";
+import { formatSeasonRange } from "components/WiGO/tableUtils";
 
 type TabKey = "value" | "metrics" | "advanced";
 type SortDirection = "ascending" | "descending";
@@ -257,7 +258,9 @@ export default function SkaterLeaderboard({
           <h2 className={styles.tableTitle}>Skater Variance</h2>
           <p className={styles.tableMeta}>
             {seasonId
-              ? `Season ${seasonId} | WGO rows ${gameRows.length} | Yahoo rows ${yahooRows.length} | Weeks ${matchupWeeks.length}`
+              ? process.env.NODE_ENV === "development"
+                ? `Season ${seasonId} | WGO rows ${gameRows.length} | Yahoo rows ${yahooRows.length} | Weeks ${matchupWeeks.length}`
+                : `${formatSeasonRange(seasonId)} season`
               : "Latest available season"}
           </p>
         </div>

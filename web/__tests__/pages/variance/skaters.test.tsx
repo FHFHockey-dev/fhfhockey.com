@@ -3,10 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import VarianceSkatersPage from "pages/variance/skaters";
 
-const { from, nextPage } = vi.hoisted(() => ({ from: vi.fn(), nextPage: vi.fn() }));
+const { from, allRows } = vi.hoisted(() => ({ from: vi.fn(), allRows: vi.fn() }));
 vi.mock("lib/supabase", () => ({ default: { from } }));
 vi.mock("components/SkaterPage/seasonSkaterRows", () => ({
-  fetchSeasonSkaterRowsPage: nextPage
+  fetchSeasonSkaterRows: allRows
 }));
 
 const mapView = "yahoo_nhl_player_map_read";
@@ -44,12 +44,21 @@ async function load({
 }: Fixture = {}) {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   HTMLElement.prototype.scrollTo = vi.fn();
-  for (const [i, ids] of pages.entries()) {
-    nextPage.mockResolvedValueOnce({
-      rows: ids.flatMap(id => [game(id, "2026-12-09"), game(id)]),
-      nextCursor: i + 1 < pages.length ? { date: "2026-12-16", playerId: ids[0] } : null
-    });
-  }
+  // Preserve the old physical 200/1000 WGO boundaries in small invented
+  // multi-batch fixtures, using distinct irrelevant filler appearances so
+  // the unchanged Yahoo identity batching receives its former target groups.
+  const fullRows = pages.flatMap((ids,i) => {
+    const relevant = ids.flatMap(id => [game(id, "2026-12-09"), game(id)]);
+    const target = i===0 ? 200 : 1000;
+    const filler = i+1<pages.length ? Array.from({length:Math.max(0,target-relevant.length)},(_,n)=>{
+      const d=new Date(Date.UTC(2026,8,1+Math.floor(n/6)));
+      return game(9900000+i*10+(n%6),d.toISOString().slice(0,10));
+    }) : [];
+    return [...filler,...relevant];
+  });
+  allRows.mockResolvedValue(fullRows);
+  let yahooBatch = 0;
+  vi.stubEnv("NODE_ENV","development");
   const lookups: Array<[string, string, string[]]> = [];
   from.mockImplementation((table: string) => {
     if (table === "wgo_skater_stats_totals") {
@@ -69,8 +78,8 @@ async function load({
     }
     if (table !== mapView && table !== historyView) throw new Error(table);
     const forPage = (source: Links) =>
-      typeof source === "function" ? source(nextPage.mock.calls.length) : source;
-    let rows = table === mapView ? forPage(links) : players;
+      typeof source === "function" ? source(yahooBatch) : source;
+    let rows = table === mapView ? [] : players;
     let fields: string[], filter: string, countRequested: boolean;
     // Honor projection and predicates. Returning canned rows would hide a wrong ID column.
     return {
@@ -85,13 +94,14 @@ async function load({
       },
       in(column: string, ids: string[]) {
         filter = column;
+        if (column === "nhl_player_id") { yahooBatch++; rows = forPage(links); }
         if (column === "yahoo_player_id") rows = forPage(reverseLinks);
         lookups.push([table, column, ids]);
         rows = rows.filter(row => ids.includes(String(row[column])));
         return this;
       },
       then(resolve: (value: unknown) => void) {
-        const issue = fault?.column === filter && (!fault.page || fault.page === nextPage.mock.calls.length)
+        const issue = fault?.column === filter && (!fault.page || fault.page === yahooBatch)
           ? fault.kind : undefined;
         const data = rows.map(row => Object.fromEntries(fields.map(field => {
           const [alias, name = alias] = field.split(":");
@@ -119,6 +129,7 @@ afterEach(() => {
   cleanup();
   HTMLElement.prototype.scrollTo = originalScrollTo;
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   vi.resetAllMocks();
 });

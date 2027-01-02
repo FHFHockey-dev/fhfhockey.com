@@ -7,8 +7,8 @@ import { DEFAULT_SUPABASE_FILTER_CHUNK_SIZE } from "lib/supabase/pagination";
 import SkaterList from "components/SkaterPage/SkaterList";
 import Spinner from "components/Spinner/Spinner";
 import {
-  fetchSeasonSkaterRowsPage,
-  type SkaterRowsCursor
+  fetchSeasonSkaterRows,
+  type SkaterDaysProgress
 } from "components/SkaterPage/seasonSkaterRows";
 import type {
   SkaterGameRow,
@@ -33,7 +33,7 @@ const YAHOO_SKATER_SELECT_FIELDS = [
 ].join(",");
 
 const INITIAL_PAGE_SIZE = 200;
-// Keyset pages are cheap; 1000 matches the API row cap.
+// Keep the previous Yahoo identity batches on the complete, same-ordered WGO rows.
 const PAGE_SIZE = 1000;
 
 type YahooSkaterHistory = Omit<YahooSkaterRow, "player_id"> & {
@@ -250,14 +250,14 @@ export default function VarianceSkatersPage() {
   const [yahooRows, setYahooRows] = useState<YahooSkaterRow[]>([]);
   const [matchupWeeks, setMatchupWeeks] = useState<SkaterWeek[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [hasMoreRows, setHasMoreRows] = useState(false);
+  const [progress, setProgress] = useState<SkaterDaysProgress | null>(null);
+  const [retry, setRetry] = useState(0);
   const [yahooIncomplete, setYahooIncomplete] = useState(false);
-  const [partialLoadError, setPartialLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    const loadController = new AbortController();
     const loadedPlayerIds = new Set<number>();
     const yahooIdentities = new Map<string, YahooIdentity>();
 
@@ -301,58 +301,9 @@ export default function VarianceSkatersPage() {
       if (!cancelled) setYahooRows(verifiedYahooRows(yahooIdentities));
     };
 
-    const loadRemainingRows = async (
-      nextSeasonId: number,
-      startCursor: SkaterRowsCursor
-    ) => {
-      setLoadingMore(true);
-
-      try {
-        let cursor: SkaterRowsCursor | null = startCursor;
-
-        while (!cancelled && cursor) {
-          const nextPage = await fetchSeasonSkaterRowsPage(
-            supabase,
-            nextSeasonId,
-            cursor,
-            PAGE_SIZE
-          );
-          const nextPlayerIds = collectNewPlayerIds(nextPage.rows);
-          await loadYahooRowsForPlayers(nextSeasonId, nextPlayerIds);
-
-          if (cancelled) {
-            return;
-          }
-
-          if (nextPage.rows.length === 0) {
-            setHasMoreRows(false);
-            return;
-          }
-
-          setGameRows((currentRows) => [...currentRows, ...nextPage.rows]);
-          setHasMoreRows(nextPage.nextCursor !== null);
-          cursor = nextPage.nextCursor;
-        }
-      } catch (loadError) {
-        console.error("Error loading additional skater variance rows:", loadError);
-        if (!cancelled) {
-          setHasMoreRows(false);
-          setPartialLoadError(
-            "Some skater rows could not be loaded. Showing the completed portion."
-          );
-        }
-      } finally {
-        if (!cancelled) {
-          setLoadingMore(false);
-        }
-      }
-    };
-
     const loadRows = async () => {
       setLoading(true);
-      setLoadingMore(false);
-      setHasMoreRows(false);
-      setPartialLoadError(null);
+      setProgress(null);
       setYahooIncomplete(false);
       setError(null);
       setGameRows([]);
@@ -366,39 +317,38 @@ export default function VarianceSkatersPage() {
           throw new Error("No skater season is available.");
         }
 
-        const [firstPage, nextMatchupWeeks] = await Promise.all([
-          fetchSeasonSkaterRowsPage(
-            supabase,
-            latestSeasonId,
-            null,
-            INITIAL_PAGE_SIZE
-          ),
-          fetchYahooMatchupWeeks(latestSeasonId).catch((weekError) => {
-            console.warn("Yahoo matchup weeks are unavailable:", weekError);
-            return [] as SkaterWeek[];
-          })
-        ]);
-
-        await loadYahooRowsForPlayers(
-          latestSeasonId,
-          collectNewPlayerIds(firstPage.rows)
-        );
-
+        // No leaderboard is mounted until the entire observed date range has
+        // passed the bounded daily reader. Keep Yahoo reads out of that pool.
+        const fullRows = await fetchSeasonSkaterRows(supabase, latestSeasonId, {
+          onProgress: (next) => { if (!cancelled) setProgress(next); },
+          isCancelled: () => cancelled,
+          signal: loadController.signal
+        });
+        if (cancelled) return;
+        if (!fullRows.length) {
+          setError("No skater game rows are available for this season.");
+          return;
+        }
+        const nextMatchupWeeks = await fetchYahooMatchupWeeks(latestSeasonId).catch((weekError) => {
+          console.warn("Yahoo matchup weeks are unavailable:", weekError);
+          return [] as SkaterWeek[];
+        });
+        // Retain the old 200/1000 row partition and sequential Yahoo identity
+        // processing; changing it can change proof against conflicting replies.
+        for (let start = 0; start < fullRows.length && !cancelled;) {
+          const end = Math.min(fullRows.length, start + (start === 0 ? INITIAL_PAGE_SIZE : PAGE_SIZE));
+          await loadYahooRowsForPlayers(latestSeasonId, collectNewPlayerIds(fullRows.slice(start, end)));
+          start = end;
+        }
         if (!cancelled) {
           setSeasonId(latestSeasonId);
           setMatchupWeeks(nextMatchupWeeks);
-          setGameRows(firstPage.rows);
-          setHasMoreRows(firstPage.nextCursor !== null);
-          setLoading(false);
-
-          if (firstPage.nextCursor) {
-            void loadRemainingRows(latestSeasonId, firstPage.nextCursor);
-          }
+          setGameRows(fullRows);
         }
       } catch (loadError) {
         console.error("Error loading skater variance rows:", loadError);
         if (!cancelled) {
-          setError("Skater variance data is unavailable.");
+          setError("Season rankings could not be loaded completely. Try again.");
           setGameRows([]);
           setYahooRows([]);
           setMatchupWeeks([]);
@@ -414,8 +364,9 @@ export default function VarianceSkatersPage() {
 
     return () => {
       cancelled = true;
+      loadController.abort();
     };
-  }, []);
+  }, [retry]);
 
   return (
     <>
@@ -443,10 +394,13 @@ export default function VarianceSkatersPage() {
         {loading ? (
           <div className={styles.loadingState}>
             <Spinner center />
-            <p className={styles.statusText}>Loading first skater batch...</p>
+            <p className={styles.statusText} role="status">Loading season rankings…{progress ? ` ${progress.daysDone} of ${progress.totalDays} days` : ""}</p>
           </div>
         ) : error ? (
-          <p className={styles.statusText}>{error}</p>
+          <div className={styles.loadingState}>
+            <p className={styles.statusText} role="alert">{error}</p>
+            <button type="button" className={styles.segmentButton} onClick={() => { setLoading(true); setProgress(null); setError(null); setRetry(value => value + 1); }}>Try again</button>
+          </div>
         ) : (
           <>
             {yahooIncomplete ? (
@@ -460,18 +414,6 @@ export default function VarianceSkatersPage() {
               yahooRows={yahooRows}
               matchupWeeks={matchupWeeks}
             />
-            {partialLoadError ? (
-              <p className={styles.statusText}>{partialLoadError}</p>
-            ) : null}
-            {loadingMore || hasMoreRows ? (
-              <div className={styles.bottomLoadingState}>
-                <Spinner size="small" />
-                <p className={styles.statusText}>
-                  Loading more skater rows in the background...{" "}
-                  {gameRows.length} rows loaded.
-                </p>
-              </div>
-            ) : null}
           </>
         )}
       </main>
